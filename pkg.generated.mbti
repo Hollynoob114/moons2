@@ -16,6 +16,12 @@ pub const MAX_CELL_LEVEL : Int32 = 30
 
 pub const MAX_SI_TI : UInt32 = 2147483648
 
+pub const NUM_FACES : Int32 = 6
+
+pub fn angle_contains_vertex(S2Point, S2Point, S2Point) -> Bool
+
+pub fn area(S2Point, S2Point, S2Point) -> Double
+
 pub fn avg_angle_span(Int32) -> Double
 
 pub fn avg_area(Int32) -> Double
@@ -26,7 +32,15 @@ pub fn avg_edge(Int32) -> Double
 
 pub fn avg_width(Int32) -> Double
 
+pub fn classify_crossing(S2Point, S2Point, S2Point, S2Point) -> CrossingResult
+
 pub fn closest_level_for_edge(Double) -> Int32
+
+pub fn crossing_sign(S2Point, S2Point, S2Point, S2Point) -> Int32
+
+pub fn edge_or_vertex_crossing(S2Point, S2Point, S2Point, S2Point) -> Bool
+
+pub fn expensive_sign(S2Point, S2Point, S2Point) -> Int32
 
 pub fn face_uv_to_xyz(Int32, Double, Double) -> S2Point
 
@@ -35,6 +49,8 @@ pub fn face_xyz_to_uv(Int32, S2Point) -> (Double, Double)?
 pub fn face_xyz_to_uvw(Int32, S2Point) -> S2Point
 
 pub fn get_face(S2Point) -> Int32
+
+pub fn get_intersection(S2Point, S2Point, S2Point, S2Point) -> S2Point
 
 pub fn get_norm(Int32) -> S2Point
 
@@ -78,7 +94,17 @@ pub fn min_level_for_edge(Double) -> Int32
 
 pub fn min_width(Int32) -> Double
 
+pub fn ordered_ccw(S2Point, S2Point, S2Point, S2Point) -> Bool
+
+pub fn robust_cross_prod(S2Point, S2Point) -> S2Point
+
 pub fn si_ti_to_st(UInt32) -> Double
+
+pub fn sign(S2Point, S2Point, S2Point) -> Int32
+
+pub fn sign_checked(S2Point, S2Point, S2Point) -> Result[Int32, S2Error]
+
+pub fn signed_area(S2Point, S2Point, S2Point) -> Double
 
 pub fn st_to_ij(Double) -> Int32
 
@@ -86,11 +112,17 @@ pub fn st_to_si_ti(Double) -> UInt32
 
 pub fn st_to_uv(Double) -> Double
 
+pub fn triage_sign(S2Point, S2Point, S2Point) -> Int32
+
+pub fn turn_angle(S2Point, S2Point, S2Point) -> Double
+
 pub fn uv_to_st(Double) -> Double
 
 pub fn valid_face_xyz_to_uv(Int32, S2Point) -> (Double, Double)
 
 pub fn version() -> String
+
+pub fn vertex_crossing(S2Point, S2Point, S2Point, S2Point) -> Bool
 
 pub fn xyz_to_face_uv(S2Point) -> FaceUV
 
@@ -278,6 +310,66 @@ pub(all) struct S2Cell {
 pub(all) struct S2CellId {
   value : UInt64
 }
+pub fn S2CellId::advance(Self, Int64) -> Self
+pub fn S2CellId::advance_wrap(Self, Int64) -> Self
+pub fn S2CellId::all_neighbors(Self, Int32) -> Array[Self]
+pub fn S2CellId::begin(Int32) -> Self
+pub fn S2CellId::child(Self, Int32) -> Self
+pub fn S2CellId::child_begin(Self) -> Self
+pub fn S2CellId::child_begin_at_level(Self, Int32) -> Self
+pub fn S2CellId::child_end(Self) -> Self
+pub fn S2CellId::child_end_at_level(Self, Int32) -> Self
+pub fn S2CellId::child_position(Self, Int32) -> Int32
+pub fn S2CellId::children(Self) -> Array[Self]
+pub fn S2CellId::common_ancestor_level(Self, Self) -> Int32?
+pub fn S2CellId::contains(Self, Self) -> Bool
+pub fn S2CellId::distance_from_begin(Self) -> Int64
+pub fn S2CellId::edge_neighbors(Self) -> Array[Self]
+pub fn S2CellId::end(Int32) -> Self
+pub fn S2CellId::face(Self) -> Int32
+pub fn S2CellId::from_face(Int32) -> Self
+pub fn S2CellId::from_face_checked(Int32) -> Result[Self, S2Error]
+pub fn S2CellId::from_face_ij(Int32, Int32, Int32) -> Self
+pub fn S2CellId::from_face_ij_same(Int32, Int32, Int32, Bool) -> Self
+pub fn S2CellId::from_face_ij_wrap(Int32, Int32, Int32) -> Self
+pub fn S2CellId::from_face_pos_level(Int32, UInt64, Int32) -> Self
+pub fn S2CellId::from_lat_lng(S2LatLng) -> Self
+pub fn S2CellId::from_point(S2Point) -> Self
+pub fn S2CellId::from_raw(UInt64) -> Self
+pub fn S2CellId::from_token(String) -> Result[Self, S2Error]
+pub fn S2CellId::from_token_lossy(String) -> Self
+pub fn S2CellId::get_center_si_ti(Self) -> (UInt32, UInt32)
+pub fn S2CellId::get_center_st(Self) -> (Double, Double)
+pub fn S2CellId::get_center_uv(Self) -> (Double, Double)
+pub fn S2CellId::immediate_parent(Self) -> Self
+pub fn S2CellId::intersects(Self, Self) -> Bool
+pub fn S2CellId::is_face(Self) -> Bool
+pub fn S2CellId::is_leaf(Self) -> Bool
+pub fn S2CellId::is_valid(Self) -> Bool
+pub fn S2CellId::level(Self) -> Int32
+pub fn S2CellId::level_checked(Self) -> Result[Int32, S2Error]
+pub fn S2CellId::lsb(Self) -> UInt64
+pub fn S2CellId::lsb_for_level(Int32) -> UInt64
+pub fn S2CellId::next(Self) -> Self
+pub fn S2CellId::next_wrap(Self) -> Self
+pub fn S2CellId::none() -> Self
+pub fn S2CellId::parent(Self, Int32) -> Self
+pub fn S2CellId::pos(Self) -> UInt64
+pub fn S2CellId::prev(Self) -> Self
+pub fn S2CellId::prev_wrap(Self) -> Self
+pub fn S2CellId::range_max(Self) -> Self
+pub fn S2CellId::range_min(Self) -> Self
+pub fn S2CellId::sentinel() -> Self
+pub fn S2CellId::size_ij(Self) -> Int32
+pub fn S2CellId::size_ij_for_level(Int32) -> Int32
+pub fn S2CellId::size_st(Self) -> Double
+pub fn S2CellId::size_st_for_level(Int32) -> Double
+pub fn S2CellId::to_face_ij_orientation(Self) -> FaceIJ
+pub fn S2CellId::to_lat_lng(Self) -> S2LatLng
+pub fn S2CellId::to_point(Self) -> S2Point
+pub fn S2CellId::to_point_raw(Self) -> S2Point
+pub fn S2CellId::to_token(Self) -> String
+pub fn S2CellId::vertex_neighbors(Self, Int32) -> Array[Self]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2CellUnion {
