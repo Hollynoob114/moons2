@@ -298,6 +298,39 @@ pub(all) struct S2Cap {
   center : S2Point
   radius : S1ChordAngle
 }
+pub fn S2Cap::add_cap(Self, Self) -> Self
+pub fn S2Cap::add_point(Self, S2Point) -> Self
+pub fn S2Cap::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn S2Cap::area(Self) -> Double
+pub fn S2Cap::center(Self) -> S2Point
+pub fn S2Cap::complement(Self) -> Self
+pub fn S2Cap::contains_cap(Self, Self) -> Bool
+pub fn S2Cap::contains_cell(Self, S2Cell) -> Bool
+pub fn S2Cap::contains_point(Self, S2Point) -> Bool
+pub fn S2Cap::empty() -> Self
+pub fn S2Cap::expanded(Self, S1Angle) -> Self
+pub fn S2Cap::from_center_angle(S2Point, S1Angle) -> Self
+pub fn S2Cap::from_center_area(S2Point, Double) -> Self
+pub fn S2Cap::from_center_chord_angle(S2Point, S1ChordAngle) -> Self
+pub fn S2Cap::from_center_height(S2Point, Double) -> Self
+pub fn S2Cap::from_center_meters(S2Point, Double) -> Self
+pub fn S2Cap::from_point(S2Point) -> Self
+pub fn S2Cap::full() -> Self
+pub fn S2Cap::get_cap_bound(Self) -> Self
+pub fn S2Cap::get_cell_union_bound(Self) -> Array[S2CellId]
+pub fn S2Cap::get_radius(Self) -> S1Angle
+pub fn S2Cap::get_rect_bound(Self) -> S2LatLngRect
+pub fn S2Cap::height(Self) -> Double
+pub fn S2Cap::interior_contains_point(Self, S2Point) -> Bool
+pub fn S2Cap::interior_intersects_cap(Self, Self) -> Bool
+pub fn S2Cap::intersects_cap(Self, Self) -> Bool
+pub fn S2Cap::is_empty(Self) -> Bool
+pub fn S2Cap::is_full(Self) -> Bool
+pub fn S2Cap::is_valid(Self) -> Bool
+pub fn S2Cap::may_intersect(Self, S2Cell) -> Bool
+pub fn S2Cap::radius(Self) -> S1ChordAngle
+pub fn S2Cap::union(Self, Self) -> Self
+pub impl S2Region for S2Cap
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2Cell {
@@ -447,6 +480,46 @@ pub(all) struct S2LatLngRect {
   lat : R1Interval
   lng : S1Interval
 }
+pub fn S2LatLngRect::add_lat_lng(Self, S2LatLng) -> Self
+pub fn S2LatLngRect::add_point(Self, S2Point) -> Self
+pub fn S2LatLngRect::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn S2LatLngRect::area(Self) -> Double
+pub fn S2LatLngRect::center(Self) -> S2LatLng
+pub fn S2LatLngRect::centroid(Self) -> S2Point
+pub fn S2LatLngRect::contains_cell(Self, S2Cell) -> Bool
+pub fn S2LatLngRect::contains_lat_lng(Self, S2LatLng) -> Bool
+pub fn S2LatLngRect::contains_point(Self, S2Point) -> Bool
+pub fn S2LatLngRect::contains_rect(Self, Self) -> Bool
+pub fn S2LatLngRect::empty() -> Self
+pub fn S2LatLngRect::expanded(Self, S2LatLng) -> Self
+pub fn S2LatLngRect::expanded_by_distance(Self, S1Angle) -> Self
+pub fn S2LatLngRect::from_center_size(S2LatLng, S2LatLng) -> Self
+pub fn S2LatLngRect::from_degrees(Double, Double, Double, Double) -> Self
+pub fn S2LatLngRect::from_point(S2LatLng) -> Self
+pub fn S2LatLngRect::from_point_pair(S2LatLng, S2LatLng) -> Self
+pub fn S2LatLngRect::full() -> Self
+pub fn S2LatLngRect::get_cap_bound(Self) -> S2Cap
+pub fn S2LatLngRect::get_cell_union_bound(Self) -> Array[S2CellId]
+pub fn S2LatLngRect::get_rect_bound(Self) -> Self
+pub fn S2LatLngRect::hi(Self) -> S2LatLng
+pub fn S2LatLngRect::interior_contains_rect(Self, Self) -> Bool
+pub fn S2LatLngRect::interior_intersects_rect(Self, Self) -> Bool
+pub fn S2LatLngRect::intersection(Self, Self) -> Self
+pub fn S2LatLngRect::intersects_rect(Self, Self) -> Bool
+pub fn S2LatLngRect::is_empty(Self) -> Bool
+pub fn S2LatLngRect::is_full(Self) -> Bool
+pub fn S2LatLngRect::is_point(Self) -> Bool
+pub fn S2LatLngRect::is_valid(Self) -> Bool
+pub fn S2LatLngRect::lat_hi(Self) -> S1Angle
+pub fn S2LatLngRect::lat_lo(Self) -> S1Angle
+pub fn S2LatLngRect::lng_hi(Self) -> S1Angle
+pub fn S2LatLngRect::lng_lo(Self) -> S1Angle
+pub fn S2LatLngRect::lo(Self) -> S2LatLng
+pub fn S2LatLngRect::may_intersect(Self, S2Cell) -> Bool
+pub fn S2LatLngRect::new(R1Interval, S1Interval) -> Self
+pub fn S2LatLngRect::size(Self) -> S2LatLng
+pub fn S2LatLngRect::union(Self, Self) -> Self
+pub impl S2Region for S2LatLngRect
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2Loop {
