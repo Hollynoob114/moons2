@@ -126,10 +126,10 @@ test "S2Cap: Googleplex 10km golden vector and core algebra" {
   r_assert_close(hemi.area(), 2.0 * @math.PI, 1.0e-14)
   let by_area = @moons2.S2Cap::from_center_area(gplex, cap.area())
   r_assert_rel_close(by_area.radius().length2, cap.radius().length2, 1.0e-12)
-  // Complement involution and add/union/expanded.
+  // Complement involution (angular tolerance accounts for 4 - r2 rounding on tiny caps)
   let comp = cap.complement()
   r_assert_close(cap.area() + comp.area(), 4.0 * @math.PI, 1.0e-12)
-  assert_true(comp.complement().approx_equals(cap))
+  assert_true(comp.complement().approx_equals(cap, max_error=1.0e-12))
   assert_true(!comp.contains_point(gplex))
   assert_true(comp.contains_point(sf_ferry))
   assert_true(cap.contains_cap(pt_cap))
@@ -460,15 +460,21 @@ test "S2Loop: pole-aware containment, area, centroid, normalization, and bounds"
   let bulge_rect = bulge.get_rect_bound()
   assert_true(bulge_rect.lat_hi().degrees() > 54.73)
   assert_true(bulge_rect.lat_hi().degrees() < 54.74)
-  // S2Loop::from_cell exact area & containment on L10 Googleplex cell
+  // S2Loop::from_cell exact area & conservative boundary-contact semantics (B2/T1)
   let gplex_cell = @moons2.S2Cell::from_id(
     @moons2.S2CellId::from_token("808fbb").unwrap(),
   )
   let cell_loop = @moons2.S2Loop::from_cell(gplex_cell)
   r_assert_rel_close(cell_loop.area(), gplex_cell.exact_area(), 1.0e-12)
-  assert_true(cell_loop.contains_cell(gplex_cell))
+  // Coincident cell boundary must conservatively return false for contains_cell and true for may_intersect (B2)
+  assert_true(!cell_loop.contains_cell(gplex_cell))
   assert_true(cell_loop.may_intersect(gplex_cell))
   assert_true(cell_loop.contains_point(gplex_cell.get_center()))
+  // Strictly interior descendant cell away from boundary IS certified contained!
+  let inner_desc = @moons2.S2Cell::from_id(
+    @moons2.S2CellId::from_point(gplex_cell.get_center()).parent(14),
+  )
+  assert_true(cell_loop.contains_cell(inner_desc))
   // Adjacent cell loop shares edge -> disjoint interiors
   let nbr_cell = @moons2.S2Cell::from_id(gplex_cell.id.edge_neighbors()[0])
   let nbr_loop = @moons2.S2Loop::from_cell(nbr_cell)
@@ -542,11 +548,15 @@ test "S2Polygon: nested shell, hole, and island hierarchy + XOR parity" {
     @moons2.S2Polygon::from_oriented_rings([outer_pts, hole_ccw_pts]),
     Err(@moons2.InvalidLoopNesting),
   )
-  // Reject lone CW ring in oriented constructor
-  assert_eq(
-    @moons2.S2Polygon::from_oriented_rings([hole_cw_pts]),
-    Err(@moons2.InvalidLoopNesting),
+  // Lone CW ring represents valid complement polygon > 2*pi per Google S2 InitOriented (B14/T1)
+  let comp_poly = @moons2.S2Polygon::from_oriented_rings([hole_cw_pts]).unwrap()
+  r_assert_rel_close(
+    comp_poly.area(),
+    4.0 * @math.PI - hole_ccw.area(),
+    1.0e-12,
   )
+  assert_true(!comp_poly.contains_point(p_island))
+  assert_true(comp_poly.contains_point(p_out))
   // Reject crossing loops in from_loops
   let cross_a = @moons2.S2Loop::from_lat_lng_degrees([
     (0.0, 0.0),
@@ -991,10 +1001,14 @@ test "GeoJSON export and parser round-trips (Point, Loop, Polygon, Antimeridian 
     _ => fail("expected Feature")
   }
   let fiji_poly = @moons2.parse_geojson_polygon(fiji_gj).unwrap()
-  assert_eq(fiji_poly.num_loops(), 2)
+  // Seam dissolver stitches antimeridian split cleanly with zero gap at +/-180 (T5)
   assert_true(fiji_poly.contains_point(r_ll_pt(0.0, 175.0)))
+  assert_true(fiji_poly.contains_point(r_ll_pt(0.0, 179.999)))
+  assert_true(fiji_poly.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(fiji_poly.contains_point(r_ll_pt(0.0, -179.999)))
   assert_true(fiji_poly.contains_point(r_ll_pt(0.0, -175.0)))
   assert_true(!fiji_poly.contains_point(r_ll_pt(0.0, 0.0)))
+  r_assert_rel_close(fiji_poly.area(), fiji.area(), 1.0e-3)
 
   // Cap & Loop GeoJSON round-trip
   let cap = @moons2.S2Cap::from_center_meters(
@@ -1014,7 +1028,7 @@ test "GeoJSON export and parser round-trips (Point, Loop, Polygon, Antimeridian 
   ]).unwrap()
   let sq_gj = @moons2.loop_to_geojson(sq_loop)
   let sq_rt = @moons2.parse_geojson_loop(sq_gj).unwrap()
-  r_assert_rel_close(sq_rt.area(), sq_loop.area(), 1.0e-12)
+  r_assert_rel_close(sq_rt.area(), sq_loop.area(), 1.0e-3)
 
   // Polygon with hole GeoJSON export -> parse round-trip!
   let harbor = @moons2.S2Polygon::from_oriented_lat_lng_degrees([
@@ -1024,7 +1038,7 @@ test "GeoJSON export and parser round-trips (Point, Loop, Polygon, Antimeridian 
   let harbor_gj = @moons2.polygon_to_geojson(harbor)
   let harbor_rt = @moons2.parse_geojson_polygon(harbor_gj).unwrap()
   assert_eq(harbor_rt.num_loops(), 2)
-  r_assert_rel_close(harbor_rt.area(), harbor.area(), 1.0e-12)
+  r_assert_rel_close(harbor_rt.area(), harbor.area(), 1.0e-3)
   assert_true(!harbor_rt.contains_point(r_ll_pt(29.0, 125.0)))
   assert_true(harbor_rt.contains_point(r_ll_pt(25.5, 124.0)))
 
@@ -1178,5 +1192,1111 @@ test "s2_api: api_inspect_point and api_cover_query across all 4 modes" {
   match @json.parse(@moons2.api_inspect_point(95.0, 0.0, 10)) {
     Object(m) => assert_eq(m.get("ok"), Some(Json::boolean(false)))
     _ => fail("expected error response for invalid lat")
+  }
+}
+
+// ============================================================================
+// 8. GPT-6.2-Astra Adversarial Regression Suite (B1..B25, M1..M14, T1..T8)
+// ============================================================================
+
+///|
+/// Independent planar Cartesian GeoJSON reader helper (T5) verifying ring
+/// closure, signed planar area, and point containment directly on exported GeoJSON.
+fn geojson_ring_signed_area(ring : Array[Json]) -> Double raise {
+  assert_true(ring.length() >= 4)
+  // Verify exact RFC 7946 closure (first == last).
+  assert_eq(ring[0], ring[ring.length() - 1])
+  let n = ring.length() - 1
+  let mut sum = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let (x1, y1) = match ring[i] {
+      Array([Number(x, ..), Number(y, ..)]) => (x, y)
+      _ => fail("expected [lng, lat] coord")
+    }
+    let (x2, y2) = match ring[(i + 1) % n] {
+      Array([Number(x, ..), Number(y, ..)]) => (x, y)
+      _ => fail("expected [lng, lat] coord")
+    }
+    assert_true(x1 >= -180.0 - 1.0e-9 && x1 <= 180.0 + 1.0e-9)
+    assert_true(y1 >= -90.0 - 1.0e-9 && y1 <= 90.0 + 1.0e-9)
+    sum = sum + (x1 * y2 - x2 * y1)
+  }
+  0.5 * sum
+}
+
+///|
+fn geojson_ring_contains_2d(
+  ring : Array[Json],
+  px : Double,
+  py : Double,
+) -> Bool raise {
+  let n = ring.length() - 1
+  let mut inside = false
+  for i = 0; i < n; i = i + 1 {
+    let (x1, y1) = match ring[i] {
+      Array([Number(x, ..), Number(y, ..)]) => (x, y)
+      _ => fail("expected coord")
+    }
+    let (x2, y2) = match ring[(i + 1) % n] {
+      Array([Number(x, ..), Number(y, ..)]) => (x, y)
+      _ => fail("expected coord")
+    }
+    if (y1 > py) != (y2 > py) {
+      let x_int = x1 + (py - y1) * (x2 - x1) / (y2 - y1)
+      if px < x_int {
+        inside = !inside
+      }
+    }
+  }
+  inside
+}
+
+///|
+fn geojson_geom_contains_2d(
+  geom : Json,
+  px : Double,
+  py : Double,
+) -> Bool raise {
+  match geom {
+    Object(g) =>
+      match (g.get("type"), g.get("coordinates")) {
+        (Some(String("Polygon")), Some(Array(rings))) => {
+          if rings.length() == 0 {
+            return false
+          }
+          let ext = match rings[0] {
+            Array(r) => r
+            _ => fail("expected ring")
+          }
+          assert_true(geojson_ring_signed_area(ext) > 0.0)
+          if !geojson_ring_contains_2d(ext, px, py) {
+            return false
+          }
+          for h = 1; h < rings.length(); h = h + 1 {
+            let hole = match rings[h] {
+              Array(r) => r
+              _ => fail("expected hole ring")
+            }
+            assert_true(geojson_ring_signed_area(hole) < 0.0)
+            if geojson_ring_contains_2d(hole, px, py) {
+              return false
+            }
+          }
+          true
+        }
+        (Some(String("MultiPolygon")), Some(Array(polys))) => {
+          for p = 0; p < polys.length(); p = p + 1 {
+            let sub : Map[String, Json] = Map([])
+            sub["type"] = Json::string("Polygon")
+            sub["coordinates"] = polys[p]
+            if geojson_geom_contains_2d(Json::object(sub), px, py) {
+              return true
+            }
+          }
+          false
+        }
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+test "Regression B3, B4, B5, B6, M1, M2, T8: S2Cap numerical and checked edge cases" {
+  let x = @moons2.S2Point::from_raw(1.0, 0.0, 0.0)
+  let neg_x = @moons2.S2Point::from_raw(-1.0, 0.0, 0.0)
+  // B3: two 120-deg caps at +X and -X MUST have interior_intersects_cap == true!
+  let c120_pos = @moons2.S2Cap::from_center_angle(
+    x,
+    @moons2.S1Angle::from_degrees(120.0),
+  )
+  let c120_neg = @moons2.S2Cap::from_center_angle(
+    neg_x,
+    @moons2.S1Angle::from_degrees(120.0),
+  )
+  assert_true(c120_pos.interior_intersects_cap(c120_neg))
+  // Ordinary nonempty cap vs antipodal full cap
+  let small_pos = @moons2.S2Cap::from_center_angle(
+    x,
+    @moons2.S1Angle::from_degrees(10.0),
+  )
+  let full_neg = @moons2.S2Cap::from_center_angle(
+    neg_x,
+    @moons2.S1Angle::from_degrees(180.0),
+  )
+  assert_true(small_pos.interior_intersects_cap(full_neg))
+  // Strictness preserved when radius sum == pi (two antipodal 90-deg hemispheres)
+  let h90_pos = @moons2.S2Cap::from_center_chord_angle(
+    x,
+    @moons2.S1ChordAngle::right(),
+  )
+  let h90_neg = @moons2.S2Cap::from_center_chord_angle(
+    neg_x,
+    @moons2.S1ChordAngle::right(),
+  )
+  assert_true(!h90_pos.interior_intersects_cap(h90_neg))
+
+  // B4: near-antipodal union (1,0,0) and normalize((-1, 1e-9, 0)) MUST contain both!
+  let near_anti = @moons2.S2Point::new(-1.0, 1.0e-9, 0.0).unwrap()
+  let u_near = @moons2.S2Cap::from_point(x).union(
+    @moons2.S2Cap::from_point(near_anti),
+  )
+  assert_true(u_near.contains_point(x))
+  assert_true(u_near.contains_point(near_anti))
+
+  // B5: add_cap upward error bound on equator A=0, B=1, C=3 deg
+  let pt_a = r_ll_pt(0.0, 0.0)
+  let pt_b = r_ll_pt(0.0, 1.0)
+  let pt_c = r_ll_pt(0.0, 3.0)
+  let cap_bc = @moons2.S2Cap::from_point(pt_b).add_point(pt_c)
+  let cap_abc = @moons2.S2Cap::from_point(pt_a).add_cap(cap_bc)
+  assert_true(cap_abc.contains_point(pt_a))
+  assert_true(cap_abc.contains_point(pt_b))
+  assert_true(cap_abc.contains_point(pt_c))
+
+  // B6: near-pole cap get_rect_bound uses direct hypot(x,y) without cos(atan2) precision loss
+  let near_pole = @moons2.S2Point::new(1.0e-10, 0.0, 1.0).unwrap()
+  let tiny_pole_cap = @moons2.S2Cap::from_center_angle(
+    near_pole,
+    @moons2.S1Angle::from_radians(5.0e-11),
+  )
+  let b6_rect = tiny_pole_cap.get_rect_bound()
+  assert_true(b6_rect.lng.contains_point(@math.PI / 6.0 - 1.0e-8))
+  assert_true(!b6_rect.lng.is_full())
+
+  // T8: tiny equatorial cap (r=1e-20 at lng=1 rad) must NOT promote to full longitude
+  let eq_pt = @moons2.S2LatLng::from_radians(0.0, 1.0).to_point()
+  let t8_cap = @moons2.S2Cap::from_center_angle(
+    eq_pt,
+    @moons2.S1Angle::from_radians(1.0e-20),
+  )
+  let t8_rect = t8_cap.get_rect_bound()
+  assert_true(!t8_rect.lng.is_full())
+  assert_true(t8_rect.lng.length() < 1.0e-12)
+  assert_true(t8_rect.contains_point(eq_pt))
+
+  // M1: checked cap constructors reject NaN / zero centers and NaN radii
+  assert_eq(
+    @moons2.S2Cap::from_point_checked(
+      @moons2.S2Point::from_raw(@double.not_a_number, 0.0, 0.0),
+    ),
+    Err(@moons2.NonFiniteValue),
+  )
+  assert_eq(
+    @moons2.S2Cap::from_point_checked(@moons2.S2Point::from_raw(0.0, 0.0, 0.0)),
+    Err(@moons2.ZeroVector),
+  )
+  assert_eq(
+    @moons2.S2Cap::from_center_chord_angle_checked(x, @moons2.S1ChordAngle::{
+      length2: @double.not_a_number,
+    }),
+    Err(@moons2.NonFiniteValue),
+  )
+  assert_true(
+    @moons2.S2Cap::from_center_chord_angle(x, @moons2.S1ChordAngle::{
+      length2: @double.not_a_number,
+    }).is_empty(),
+  )
+  assert_eq(
+    @moons2.S2Cap::from_center_angle_checked(
+      x,
+      @moons2.S1Angle::from_radians(@double.not_a_number),
+    ),
+    Err(@moons2.NonFiniteValue),
+  )
+
+  // M2: approx_equals compares angular radii faithfully (0 vs 1e-8 rad fails at 1e-14 tol!)
+  let c0 = @moons2.S2Cap::from_point(x)
+  let c1e8 = @moons2.S2Cap::from_center_angle(
+    x,
+    @moons2.S1Angle::from_radians(1.0e-8),
+  )
+  assert_true(!c0.approx_equals(c1e8, max_error=1.0e-14))
+  assert_true(c0.approx_equals(c1e8, max_error=1.0e-7))
+}
+
+///|
+test "Regression B7, B8, B9: S2LatLngRect pole cap bound, negative shrink, polar area/centroid" {
+  // B7: north-pole cap bound for [80, 90] x full MUST contain (80, 0) and (80, 137)
+  let arctic80 = @moons2.S2LatLngRect::from_degrees(80.0, -180.0, 90.0, 180.0)
+  let pole_cap = arctic80.get_cap_bound()
+  assert_true(pole_cap.contains_point(r_ll_pt(80.0, 0.0)))
+  assert_true(pole_cap.contains_point(r_ll_pt(80.0, 137.0)))
+  assert_true(pole_cap.contains_point(r_ll_pt(90.0, 0.0)))
+
+  // B8: negative expanded_by_distance preserves interior poles & wide (>180 deg) rects
+  let full_shrunk = @moons2.S2LatLngRect::full().expanded_by_distance(
+    @moons2.S1Angle::from_degrees(-1.0),
+  )
+  assert_true(full_shrunk.is_full())
+  let arctic_shrunk = arctic80.expanded_by_distance(
+    @moons2.S1Angle::from_degrees(-1.0),
+  )
+  assert_true(arctic_shrunk.lng.is_full())
+  r_assert_close(arctic_shrunk.lat_lo().degrees(), 81.0, 1.0e-12)
+  r_assert_close(arctic_shrunk.lat_hi().degrees(), 90.0, 1.0e-12)
+  let wide = @moons2.S2LatLngRect::from_degrees(-90.0, -150.0, 90.0, 150.0)
+  let wide_shrunk = wide.expanded_by_distance(
+    @moons2.S1Angle::from_degrees(-60.0),
+  )
+  assert_true(!wide_shrunk.is_empty())
+  r_assert_close(wide_shrunk.lat_lo().degrees(), -30.0, 1.0e-12)
+  r_assert_close(wide_shrunk.lat_hi().degrees(), 30.0, 1.0e-12)
+  r_assert_close(wide_shrunk.lng_lo().degrees(), -60.0, 1.0e-12)
+  r_assert_close(wide_shrunk.lng_hi().degrees(), 60.0, 1.0e-12)
+
+  // B9: narrow polar band [pi/2 - 1e-9, pi/2] x full has exact non-zero area & centroid z!
+  let half_pi = @math.PI / 2.0
+  let polar_sliver = @moons2.S2LatLngRect::new(
+    @moons2.R1Interval::new(half_pi - 1.0e-9, half_pi),
+    @moons2.S1Interval::full(),
+  )
+  r_assert_rel_close(polar_sliver.area(), @math.PI * 1.0e-18, 1.0e-6)
+  let pc = polar_sliver.centroid()
+  assert_true(pc.z > 0.0)
+  r_assert_rel_close(pc.z, @math.PI * 1.0e-18, 1.0e-6)
+}
+
+///|
+test "Regression B2, B10, B11, B12, M3, T3: S2Loop exactness, poles, thin area, true centroid" {
+  let x = @moons2.S2Point::from_raw(1.0, 0.0, 0.0)
+  let y = @moons2.S2Point::from_raw(0.0, 1.0, 0.0)
+  let z = @moons2.S2Point::from_raw(0.0, 0.0, 1.0)
+
+  // B2: face 0 & face 1 loops must NOT certify contains_cell on their own closed cells
+  let face0 = @moons2.S2Cell::from_face(0)
+  let face1 = @moons2.S2Cell::from_face(1)
+  let loop_f0 = @moons2.S2Loop::from_cell(face0)
+  let loop_f1 = @moons2.S2Loop::from_cell(face1)
+  assert_true(!loop_f0.contains_cell(face0))
+  assert_true(!loop_f1.contains_cell(face1))
+  assert_true(loop_f0.may_intersect(face0))
+  assert_true(loop_f0.may_intersect(face1))
+  // Strictly interior cell inside face 0 IS certified contained!
+  let inner_f0 = @moons2.S2Cell::from_id(
+    @moons2.S2CellId::from_point(x).parent(4),
+  )
+  assert_true(loop_f0.contains_cell(inner_f0))
+
+  // B10: opposite-meridian edge a=normalize((1e-9,0,1)), b=normalize((-2e-9,0,-1)) traverses North Pole!
+  let a10 = @moons2.S2Point::new(1.0e-9, 0.0, 1.0).unwrap()
+  let b10 = @moons2.S2Point::new(-2.0e-9, 0.0, -1.0).unwrap()
+  let c10 = @moons2.S2Point::from_raw(0.0, 1.0, 0.0)
+  let loop10 = @moons2.S2Loop::from_points([a10, b10, c10]).unwrap()
+  let b10_rect = loop10.get_rect_bound()
+  r_assert_close(b10_rect.lat_hi().radians, @math.PI / 2.0, 1.0e-12)
+
+  // B11: thin 160-deg CCW geodesic quad (lat 0 to 1e-20 rad) has exact area 2*tan(80 deg)*1e-20 ~ 1.134256e-19!
+  let lng160 = 160.0 * @math.PI / 180.0
+  let thin_quad = @moons2.S2Loop::from_points([
+    @moons2.S2LatLng::from_radians(0.0, 0.0).to_point(),
+    @moons2.S2LatLng::from_radians(0.0, lng160).to_point(),
+    @moons2.S2LatLng::from_radians(1.0e-20, lng160).to_point(),
+    @moons2.S2LatLng::from_radians(1.0e-20, 0.0).to_point(),
+  ]).unwrap()
+  let thin_area = thin_quad.area()
+  let expected_thin_area = 2.0 * @math.tan(80.0 * @math.PI / 180.0) * 1.0e-20
+  assert_true(thin_area > 0.0)
+  r_assert_rel_close(thin_area, expected_thin_area, 1.0e-12)
+
+  // B12: integrated spherical TrueCentroid has norm strictly < area on small triangle
+  let small_tri = @moons2.S2Loop::from_lat_lng_degrees([
+    (0.0, 0.0),
+    (0.0, 0.5),
+    (0.5, 0.0),
+  ]).unwrap()
+  let tri_area = small_tri.area()
+  let tri_cent = small_tri.centroid()
+  assert_true(tri_cent.norm() < tri_area)
+  r_assert_rel_close(tri_cent.norm(), 3.8077499665629606e-05, 1.0e-10)
+
+  // M3: near-antipodal and thin non-coplanar triangles are VALID (not falsely rejected)
+  let near_anti_pt = @moons2.S2Point::new(-1.0, 5.0e-15, 0.0).unwrap()
+  match @moons2.S2Loop::from_points([x, near_anti_pt, z]) {
+    Ok(_) => ()
+    Err(_) => fail("expected near-antipodal triangle to be valid")
+  }
+  let thin_tri_pt = @moons2.S2Point::new(1.0, 0.0, 5.0e-16).unwrap()
+  match @moons2.S2Loop::from_points([x, y, thin_tri_pt]) {
+    Ok(_) => ()
+    Err(_) => fail("expected thin non-coplanar triangle to be valid")
+  }
+
+  // T3: vertex 1 == S2Point::origin(), cyclic rotation invariance, and nonadjacent duplicate check
+  let orig = @moons2.S2Point::origin()
+  let rot0 = @moons2.S2Loop::from_points([x, orig, y]).unwrap()
+  let rot1 = @moons2.S2Loop::from_points([orig, y, x]).unwrap()
+  let rot2 = @moons2.S2Loop::from_points([y, x, orig]).unwrap()
+  let probes = [
+    orig,
+    x,
+    y,
+    z,
+    z.neg(),
+    @moons2.S2Point::new(1.0, 1.0, 1.0).unwrap(),
+    @moons2.S2Point::new(-1.0, -1.0, -1.0).unwrap(),
+  ]
+  for i = 0; i < probes.length(); i = i + 1 {
+    let p = probes[i]
+    assert_eq(rot0.contains_point(p), rot1.contains_point(p))
+    assert_eq(rot0.contains_point(p), rot2.contains_point(p))
+    assert_eq(rot0.invert().contains_point(p), !rot0.contains_point(p))
+  }
+  // Figure-eight nonadjacent duplicate vertex check
+  let p1 = r_ll_pt(0.0, 0.0)
+  let p2 = r_ll_pt(0.0, 10.0)
+  let p3 = r_ll_pt(10.0, 5.0)
+  let p4 = r_ll_pt(-10.0, 5.0)
+  let p5 = r_ll_pt(0.0, -10.0)
+  assert_eq(
+    @moons2.S2Loop::from_points([p1, p2, p3, p1, p4, p5]),
+    Err(@moons2.DuplicateVertex(3)),
+  )
+}
+
+///|
+test "Regression B2, B13, B14, M13, M14, T2: S2Polygon validity, DFS preorder, snapshot, depth-3" {
+  let x = @moons2.S2Point::from_raw(1.0, 0.0, 0.0)
+  let y = @moons2.S2Point::from_raw(0.0, 1.0, 0.0)
+  let z = @moons2.S2Point::from_raw(0.0, 0.0, 1.0)
+
+  // B13: reject adjacent face loops sharing an edge, [L, L.invert()], and [full(), L]
+  let f0 = @moons2.S2Loop::from_cell(@moons2.S2Cell::from_face(0))
+  let f1 = @moons2.S2Loop::from_cell(@moons2.S2Cell::from_face(1))
+  assert_eq(
+    @moons2.S2Polygon::from_loops([f0, f1]),
+    Err(@moons2.InvalidLoopNesting),
+  )
+  let oct = @moons2.S2Loop::from_points([x, y, z]).unwrap()
+  assert_eq(
+    @moons2.S2Polygon::from_loops([oct, oct.invert()]),
+    Err(@moons2.InvalidLoopNesting),
+  )
+  assert_eq(
+    @moons2.S2Polygon::from_loops([@moons2.S2Loop::full(), oct]),
+    Err(@moons2.InvalidLoopNesting),
+  )
+  // Full loop alone IS valid!
+  let full_poly = @moons2.S2Polygon::from_loops([@moons2.S2Loop::full()]).unwrap()
+  assert_true(full_poly.is_full())
+  r_assert_close(full_poly.area(), 4.0 * @math.PI, 1.0e-13)
+
+  // B14: reversed octant as sole oriented S2 ring -> valid complement polygon area 7*pi/2
+  let rev_oct = @moons2.S2Polygon::from_oriented_rings([[x, z, y]]).unwrap()
+  r_assert_close(rev_oct.area(), 3.5 * @math.PI, 1.0e-12)
+  let in_oct = @moons2.S2Point::new(1.0, 1.0, 1.0).unwrap()
+  let out_oct = @moons2.S2Point::new(-1.0, -1.0, -1.0).unwrap()
+  assert_true(!rev_oct.contains_point(in_oct))
+  assert_true(rev_oct.contains_point(out_oct))
+  // B14b: two disjoint CW holes -> multi-hole sphere complement area 4*pi - h1 - h2
+  let cw_h1 = [x, z, y]
+  let cw_h2 = [x.neg(), y.neg(), z.neg()]
+  let two_hole_comp = @moons2.S2Polygon::from_oriented_rings([cw_h1, cw_h2]).unwrap()
+  r_assert_close(two_hole_comp.area(), 3.0 * @math.PI, 1.0e-12)
+  assert_true(!two_hole_comp.contains_point(in_oct))
+  assert_true(!two_hole_comp.contains_point(out_oct))
+  assert_true(
+    two_hole_comp.contains_point(@moons2.S2Point::new(1.0, -1.0, 1.0).unwrap()),
+  )
+
+  // B2: shell with cell-shaped hole MUST NOT prune coincident hole cell!
+  let big_shell = @moons2.S2Loop::from_lat_lng_degrees([
+    (36.0, -124.0),
+    (36.0, -120.0),
+    (39.0, -120.0),
+    (39.0, -124.0),
+  ]).unwrap()
+  let hole_cell = @moons2.S2Cell::from_id(
+    @moons2.S2CellId::from_token("808fbb").unwrap(),
+  )
+  let hole_loop = @moons2.S2Loop::from_cell(hole_cell)
+  let poly_cell_hole = @moons2.S2Polygon::from_loops([big_shell, hole_loop]).unwrap()
+  assert_true(poly_cell_hole.may_intersect(hole_cell))
+  assert_true(!poly_cell_hole.contains_cell(hole_cell))
+
+  // M13: DFS preorder keeps subtrees contiguous ([A, B, H] -> [A, H, B])
+  let shell_a = @moons2.S2Loop::from_lat_lng_degrees([
+    (0.0, 0.0),
+    (0.0, 20.0),
+    (20.0, 20.0),
+    (20.0, 0.0),
+  ]).unwrap()
+  let shell_b = @moons2.S2Loop::from_lat_lng_degrees([
+    (0.0, 40.0),
+    (0.0, 60.0),
+    (20.0, 60.0),
+    (20.0, 40.0),
+  ]).unwrap()
+  let hole_a = @moons2.S2Loop::from_lat_lng_degrees([
+    (5.0, 5.0),
+    (5.0, 15.0),
+    (15.0, 15.0),
+    (15.0, 5.0),
+  ]).unwrap()
+  let dfs_poly = @moons2.S2Polygon::from_loops([shell_a, shell_b, hole_a]).unwrap()
+  assert_eq(dfs_poly.num_loops(), 3)
+  assert_eq(dfs_poly.loops[0].depth, 0)
+  assert_eq(dfs_poly.loops[0].parent_index, None)
+  assert_eq(dfs_poly.loops[1].depth, 1)
+  assert_eq(dfs_poly.loops[1].parent_index, Some(0))
+  assert_eq(dfs_poly.loops[2].depth, 0)
+  assert_eq(dfs_poly.loops[2].parent_index, None)
+
+  // M14: snapshot isolates polygon from post-construction mutation of source S2Loop.vertices
+  let src_loop = @moons2.S2Loop::from_points([x, y, z]).unwrap()
+  let snap_poly = @moons2.S2Polygon::from_loop(src_loop)
+  src_loop.vertices[0] = z.neg()
+  assert_eq(snap_poly.loops[0].ring.vertex(0), x)
+  assert_true(snap_poly.contains_point(in_oct))
+
+  // T2: 4-level concentric nesting (depth 0 shell -> depth 1 hole -> depth 2 island -> depth 3 lake)
+  let c = r_ll_pt(20.0, 20.0)
+  let d0 = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(c, 16.0 * @math.PI / 180.0, 16),
+  ).unwrap()
+  let d1 = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(c, 10.0 * @math.PI / 180.0, 16),
+  ).unwrap()
+  let d2 = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(c, 5.0 * @math.PI / 180.0, 16),
+  ).unwrap()
+  let d3 = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(c, 1.5 * @math.PI / 180.0, 16),
+  ).unwrap()
+  let deep = @moons2.S2Polygon::from_loops([d3, d1, d2, d0]).unwrap()
+  assert_eq(deep.num_loops(), 4)
+  assert_eq(deep.loops[0].depth, 0)
+  assert_eq(deep.loops[1].depth, 1)
+  assert_eq(deep.loops[2].depth, 2)
+  assert_eq(deep.loops[3].depth, 3)
+  assert_true(!deep.contains_point(r_ll_pt(20.0, 20.0))) // inside depth-3 lake
+  assert_true(deep.contains_point(r_ll_pt(23.0, 20.0))) // inside depth-2 island
+  assert_true(!deep.contains_point(r_ll_pt(27.5, 20.0))) // inside depth-1 hole
+  assert_true(deep.contains_point(r_ll_pt(33.0, 20.0))) // inside depth-0 shell
+  let cell_in_d3 = @moons2.S2Cell::from_id(
+    @moons2.S2CellId::from_point(r_ll_pt(20.0, 20.0)).parent(10),
+  )
+  assert_true(!deep.may_intersect(cell_in_d3))
+  assert_true(!deep.contains_cell(cell_in_d3))
+  // Cell enclosing the entire depth-3 lake (larger than 1.5 deg) must FAIL contains_cell!
+  let cell_enclosing_d3 = @moons2.S2Cell::from_id(
+    @moons2.S2CellId::from_point(r_ll_pt(20.0, 20.0)).parent(4),
+  )
+  assert_true(!deep.contains_cell(cell_enclosing_d3))
+  assert_true(deep.may_intersect(cell_enclosing_d3))
+}
+
+///|
+test "Regression B1, B15, B16, B17, B18, M4, M5, T4, T6: CellUnion, Coverer, Budgets" {
+  // B1: non-convex equatorial corridor [-60, +60] buffered by 40 deg MUST NOT contain face 0!
+  let seg_a = r_ll_pt(0.0, -60.0)
+  let seg_b = r_ll_pt(0.0, 60.0)
+  let cov_l0 = @moons2.S2RegionCoverer::new({
+    min_level: 0,
+    max_level: 0,
+    level_mod: 1,
+    max_cells: 6,
+  }).unwrap()
+  let b1_int = cov_l0
+    .cover_polyline_checked(
+      [seg_a, seg_b],
+      @moons2.S1Angle::from_degrees(40.0),
+      interior=true,
+    )
+    .unwrap()
+  // Face 0 northern midpoint (45N, 0) is outside 40 deg corridor -> face 0 MUST NOT be emitted!
+  assert_eq(b1_int.length(), 0)
+  // At finer level (L4..L6), interior covering succeeds and every emitted cell stays strictly inside!
+  let cov_l5 = @moons2.S2RegionCoverer::new({
+    min_level: 4,
+    max_level: 6,
+    level_mod: 1,
+    max_cells: 16,
+  }).unwrap()
+  let b1_fine = cov_l5
+    .cover_polyline_checked(
+      [seg_a, seg_b],
+      @moons2.S1Angle::from_degrees(40.0),
+      interior=true,
+    )
+    .unwrap()
+  assert_true(b1_fine.length() > 0)
+  for i = 0; i < b1_fine.length(); i = i + 1 {
+    let cell = @moons2.S2Cell::from_id(b1_fine[i])
+    for k = 0; k < 4; k = k + 1 {
+      let d = @moons2.point_to_edge_distance(cell.get_vertex(k), seg_a, seg_b).degrees()
+      assert_true(d <= 40.0 + 1.0e-9)
+    }
+  }
+
+  // M4: checked polyline rejects zero vector and antipodal waypoints
+  let x = @moons2.S2Point::from_raw(1.0, 0.0, 0.0)
+  let y = @moons2.S2Point::from_raw(0.0, 1.0, 0.0)
+  assert_eq(
+    cov_l0.cover_polyline_checked(
+      [x, @moons2.S2Point::from_raw(0.0, 0.0, 0.0), y],
+      @moons2.S1Angle::from_degrees(1.0),
+    ),
+    Err(@moons2.ZeroVector),
+  )
+  assert_eq(
+    cov_l0.cover_polyline_checked(
+      [x, x.neg()],
+      @moons2.S1Angle::from_degrees(1.0),
+    ),
+    Err(@moons2.AntipodalEdge(0)),
+  )
+
+  // B17: zero-width finite-polyline interior short-circuits to Ok([]) even with max_work=10!
+  let cov_deep = @moons2.S2RegionCoverer::new({
+    min_level: 0,
+    max_level: 20,
+    level_mod: 1,
+    max_cells: 8,
+  }).unwrap()
+  assert_eq(
+    cov_deep.cover_polyline_checked(
+      [seg_a, seg_b],
+      @moons2.S1Angle::zero(),
+      interior=true,
+      max_work=10,
+    ),
+    Ok([]),
+  )
+  // B17: tiny work budget triggers ResourceLimit cleanly
+  assert_eq(
+    cov_deep.get_covering_checked(@moons2.S2Cap::full(), max_work=3),
+    Err(@moons2.ResourceLimit),
+  )
+
+  // B15 & T6: from_ids_raw handles unsorted/duplicate inputs safely; from_ids_verbatim validates
+  let f0_id = @moons2.S2CellId::from_face(0)
+  let f1_id = @moons2.S2CellId::from_face(1)
+  let raw_unsorted = @moons2.S2CellUnion::from_ids_raw([f1_id, f0_id])
+  assert_true(raw_unsorted.contains_id(f1_id))
+  assert_true(raw_unsorted.contains_id(f0_id))
+  assert_true(raw_unsorted.contains_id(f0_id.range_min()))
+  assert_true(raw_unsorted.contains_id(f1_id.range_max()))
+  assert_true(!raw_unsorted.contains_id(@moons2.S2CellId::from_face(2)))
+  let raw_dup = @moons2.S2CellUnion::from_ids_raw([f0_id, f0_id])
+  r_assert_close(
+    raw_dup.exact_area(),
+    @moons2.S2Cell::from_id(f0_id).exact_area(),
+    1.0e-13,
+  )
+  assert_eq(
+    @moons2.S2CellUnion::from_ids_verbatim([f1_id, f0_id]),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.S2CellUnion::from_ids_verbatim([@moons2.S2CellId::none()]),
+    Err(@moons2.InvalidCellId(0UL)),
+  )
+
+  // M5 & B17: denormalize_checked rejects out-of-range options and excessive expansion
+  let u_face0 = @moons2.S2CellUnion::from_ids([f0_id])
+  assert_eq(u_face0.denormalize_checked(-1, 1), Err(@moons2.InvalidLevel(-1)))
+  assert_eq(
+    u_face0.denormalize_checked(0, 4),
+    Err(@moons2.InvalidCovererOptions),
+  )
+  assert_eq(
+    u_face0.denormalize_checked(20, 1, max_cells=100),
+    Err(@moons2.ResourceLimit),
+  )
+  // Valid level-30 cap when no finer congruent level exists (L29 with min=0, mod=3 -> 30)
+  let l29 = @moons2.S2CellId::from_point(x).parent(29)
+  let d30 = @moons2.S2CellUnion::from_ids([l29])
+    .denormalize_checked(0, 3)
+    .unwrap()
+  assert_eq(d30.length(), 4)
+  assert_eq(d30[0].level(), 30)
+
+  // B16: get_fast_covering honors max_cells via common ancestor merge & rounds UP off-lattice bounds
+  let c_a = f0_id.child(0).child(0)
+  let c_b = f0_id.child(3).child(3)
+  let two_l2 = @moons2.S2CellUnion::from_ids([c_a, c_b])
+  let cov_one = @moons2.S2RegionCoverer::new({
+    min_level: 0,
+    max_level: 30,
+    level_mod: 1,
+    max_cells: 1,
+  }).unwrap()
+  let fast_one = cov_one.get_fast_covering(two_l2)
+  assert_eq(fast_one.length(), 1)
+  assert_eq(fast_one[0], f0_id)
+  // Off-lattice level-1 cell with level_mod=3 rounds UP to level 0 (1 cell, NOT 16 L3 cells!)
+  let one_l1 = @moons2.S2Cell::from_id(f0_id.child(0))
+  let cov_m3 = @moons2.S2RegionCoverer::new({
+    min_level: 0,
+    max_level: 30,
+    level_mod: 3,
+    max_cells: 8,
+  }).unwrap()
+  let fast_m3 = cov_m3.get_fast_covering(one_l1)
+  assert_eq(fast_m3, [f0_id])
+
+  // T4: explicit mixed-priority heap ordering with equal-priority ascending S2CellId tie-break
+  let id_c0 = f0_id.child(0)
+  let id_c2 = f0_id.child(2)
+  let id_c3 = f0_id.child(3)
+  let popped = @moons2.debug_sort_coverer_priorities(
+    [
+      (2, 2, 0, c_b), // deeper level -> lower priority
+      (1, 2, 1, id_c3), // level 1, 2 children, 1 terminal
+      (1, 2, 0, id_c2), // level 1, 2 children, 0 terminals (beats 1 terminal!)
+      (1, 1, 0, id_c0), // level 1, 1 child (beats 2 children!)
+      (1, 2, 0, id_c0), // tie with id_c2 -> smaller S2CellId pops first!
+    ],
+    1,
+  )
+  assert_eq(popped, [id_c0, id_c0, id_c2, id_c3, c_b])
+
+  // B18: injected tiny resource limits return ResourceLimit
+  assert_eq(
+    @moons2.S2Loop::from_points_with_limit(
+      [x, y, @moons2.S2Point::from_raw(0.0, 0.0, 1.0), x.add(y).normalize()],
+      max_vertices=3,
+    ),
+    Err(@moons2.ResourceLimit),
+  )
+  assert_eq(
+    @moons2.S2Polygon::from_loops_with_limit(
+      [
+        @moons2.S2Loop::from_cell(@moons2.S2Cell::from_face(0)),
+        @moons2.S2Loop::from_cell(@moons2.S2Cell::from_face(3)),
+      ],
+      max_loops=1,
+    ),
+    Err(@moons2.ResourceLimit),
+  )
+}
+
+///|
+test "Regression B19, B20, B21, B22, B23, M6, M7, M8, T5: GeoJSON holes, poles, world, strict parsing" {
+  // B19: antimeridian-straddling shell [170E..170W] x [-10..10] WITH uncut hole [173..176] x [-2..2]
+  let anti_shell = @moons2.S2Loop::from_lat_lng_degrees([
+    (-10.0, 170.0),
+    (-10.0, 180.0),
+    (-10.0, -170.0),
+    (10.0, -170.0),
+    (10.0, 180.0),
+    (10.0, 170.0),
+  ]).unwrap()
+  let uncut_hole = @moons2.S2Loop::from_lat_lng_degrees([
+    (-2.0, 173.0),
+    (-2.0, 176.0),
+    (2.0, 176.0),
+    (2.0, 173.0),
+  ]).unwrap()
+  let poly_b19 = @moons2.S2Polygon::from_loops([anti_shell, uncut_hole]).unwrap()
+  let gj_b19 = @moons2.polygon_to_geojson(poly_b19)
+  match @json.parse(gj_b19) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      // Independent Cartesian reader: hole center [174, 0] MUST be EXCLUDED!
+      assert_true(!geojson_geom_contains_2d(geom, 174.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 171.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, -175.0, 0.0))
+    }
+    _ => fail("expected Feature")
+  }
+  // B19b: antimeridian-straddling shell WITH antimeridian-crossing hole [175E..175W] x [-4..4]
+  let cut_hole = @moons2.S2Loop::from_lat_lng_degrees([
+    (-4.0, 175.0),
+    (-4.0, 180.0),
+    (-4.0, -175.0),
+    (4.0, -175.0),
+    (4.0, 180.0),
+    (4.0, 175.0),
+  ]).unwrap()
+  let poly_cut_hole = @moons2.S2Polygon::from_loops([anti_shell, cut_hole]).unwrap()
+  let gj_cut_hole = @moons2.polygon_to_geojson(poly_cut_hole)
+  match @json.parse(gj_cut_hole) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      assert_true(!geojson_geom_contains_2d(geom, 178.0, 0.0))
+      assert_true(!geojson_geom_contains_2d(geom, -178.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 172.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, -172.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 178.0, 7.0))
+    }
+    _ => fail("expected Feature")
+  }
+  // B19c: CCW concave C-shape straddling antimeridian (spine on [-178,-175], 2 disconnected arms on [175,180])
+  let c_shape = @moons2.S2Loop::from_lat_lng_degrees([
+    (-10.0, 175.0),
+    (-10.0, 180.0),
+    (-10.0, -175.0),
+    (10.0, -175.0),
+    (10.0, 180.0),
+    (10.0, 175.0),
+    (4.0, 175.0),
+    (4.0, 180.0),
+    (4.0, -178.0),
+    (-4.0, -178.0),
+    (-4.0, 180.0),
+    (-4.0, 175.0),
+  ]).unwrap()
+  assert_true(c_shape.is_normalized())
+  let c_gj = @moons2.loop_to_geojson(c_shape)
+  match @json.parse(c_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      // Both [175,180] arms inside, concave bay [177, 0] outside, [-178,-175] spine inside!
+      assert_true(geojson_geom_contains_2d(geom, 177.0, 7.0))
+      assert_true(geojson_geom_contains_2d(geom, 177.0, -7.0))
+      assert_true(!geojson_geom_contains_2d(geom, 177.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, -176.5, 0.0))
+    }
+    _ => fail("expected concave C-shape Feature")
+  }
+
+  // B20: Polar Face 2 export has large positive Cartesian area and covers [0, 89]!
+  let face2_gj = @moons2.cell_to_geojson_feature(@moons2.S2Cell::from_face(2))
+  match @json.parse(face2_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      assert_true(geojson_geom_contains_2d(geom, 0.0, 89.0))
+      assert_true(geojson_geom_contains_2d(geom, 120.0, 60.0))
+      assert_true(!geojson_geom_contains_2d(geom, 0.0, 0.0))
+    }
+    _ => fail("expected Face 2 Feature")
+  }
+  // B20b: > 2*pi reversed small equatorial loop exports as World minus CW hole
+  let small_eq = @moons2.S2Loop::from_lat_lng_degrees([
+    (-5.0, -5.0),
+    (-5.0, 5.0),
+    (5.0, 5.0),
+    (5.0, -5.0),
+  ]).unwrap()
+  let comp_gj = @moons2.loop_to_geojson(small_eq.invert())
+  match @json.parse(comp_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      assert_true(!geojson_geom_contains_2d(geom, 0.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 50.0, 50.0))
+    }
+    _ => fail("expected complement Feature")
+  }
+
+  // B21: full S2Polygon exports as canonical full-world Polygon (NOT null!) and round-trips!
+  let full_poly = @moons2.S2Polygon::from_loop(@moons2.S2Loop::full())
+  let full_gj = @moons2.polygon_to_geojson(full_poly)
+  match @json.parse(full_gj) {
+    Object(f) =>
+      match f.get("geometry") {
+        Some(Object(g)) =>
+          assert_eq(g.get("type"), Some(Json::string("Polygon")))
+        _ => fail("expected full-world Polygon geometry, not null")
+      }
+    _ => fail("expected Feature")
+  }
+  let full_rt = @moons2.parse_geojson_polygon(full_gj).unwrap()
+  assert_true(full_rt.is_full())
+
+  // B22: reject 2 disjoint rings in a single GeoJSON Polygon AND nested FeatureCollection features!
+  let disjoint_in_poly = "{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[10,0],[10,10],[0,10],[0,0]],[[20,0],[30,0],[30,10],[20,10],[20,0]]]}"
+  assert_eq(
+    @moons2.parse_geojson_polygon(disjoint_in_poly),
+    Err(@moons2.InvalidLoopNesting),
+  )
+  let nested_fc = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[20,0],[20,20],[0,20],[0,0]]]}},{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[5,5],[15,5],[15,15],[5,15],[5,5]]]}}]}"
+  assert_eq(
+    @moons2.parse_geojson_polygon(nested_fc),
+    Err(@moons2.InvalidLoopNesting),
+  )
+
+  // B23: Cartesian-to-geodesic edge tessellation prevents 54.7 deg bulge on [-45,45] -> [45,45]!
+  let rect_b23 = "{\"type\":\"Polygon\",\"coordinates\":[[[-45,10],[45,10],[45,45],[-45,45],[-45,10]]]}"
+  let poly_b23 = @moons2.parse_geojson_polygon(rect_b23).unwrap()
+  assert_true(!poly_b23.contains_point(r_ll_pt(50.0, 0.0)))
+  assert_true(poly_b23.contains_point(r_ll_pt(44.5, 0.0)))
+
+  // M6 & M7: strict RFC 7946 ring & structural rejections
+  assert_eq(
+    @moons2.parse_geojson_loop(
+      "{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[0,1]]]}",
+    ),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_loop(
+      "{\"type\":\"Polygon\",\"coordinates\":[[[0,0,5],[1,0,5],[0,1,5],[0,0,6]]]}",
+    ),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_point(
+      "{\"type\":\"Point\",\"coordinates\":[1,2,\"bad\"]}",
+    ),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_point("{\"type\":\"Point\",\"coordinates\":[300,0]}"),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_polygon("null"),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_polygon(
+      "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[0,1],[0,0]]]}}",
+    ),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_polygon(
+      "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[0,1],[0,0]]]}]}",
+    ),
+    Err(@moons2.InvalidCoordinates),
+  )
+  assert_eq(
+    @moons2.parse_geojson_loop(
+      "{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[10,0],[10,10],[0,10],[0,0]],[[1,1],[2,1],[1,2]]]}",
+    ),
+    Err(@moons2.InvalidCoordinates),
+  )
+
+  // M8: 0D point cap / point rect emit Point; 1D rect emits LineString / MultiLineString
+  let zero_cap_gj = @moons2.cap_to_geojson(
+    @moons2.S2Cap::from_point(r_ll_pt(10.0, 20.0)),
+  )
+  match @json.parse(zero_cap_gj) {
+    Object(f) =>
+      match f.get("geometry") {
+        Some(Object(g)) => assert_eq(g.get("type"), Some(Json::string("Point")))
+        _ => fail("expected Point geometry for 0-radius cap")
+      }
+    _ => fail("expected Feature")
+  }
+  let pt_rect_gj = @moons2.rect_to_geojson(
+    @moons2.S2LatLngRect::from_point(@moons2.S2LatLng::from_degrees(10.0, 20.0)),
+  )
+  match @json.parse(pt_rect_gj) {
+    Object(f) =>
+      match f.get("geometry") {
+        Some(Object(g)) => assert_eq(g.get("type"), Some(Json::string("Point")))
+        _ => fail("expected Point geometry for point rect")
+      }
+    _ => fail("expected Feature")
+  }
+  let line_rect_gj = @moons2.rect_to_geojson(
+    @moons2.S2LatLngRect::from_degrees(0.0, 170.0, 0.0, -170.0),
+  )
+  match @json.parse(line_rect_gj) {
+    Object(f) =>
+      match f.get("geometry") {
+        Some(Object(g)) =>
+          assert_eq(g.get("type"), Some(Json::string("MultiLineString")))
+        _ => fail("expected MultiLineString for wrapped 1D rect")
+      }
+    _ => fail("expected Feature")
+  }
+
+  // B18: injected byte limit and deep JSON nesting > 32 return ResourceLimit
+  assert_eq(
+    @moons2.parse_geojson_polygon_with_limit(rect_b23, max_bytes=16),
+    Err(@moons2.ResourceLimit),
+  )
+  let sb_deep = StringBuilder()
+  for _i = 0; _i < 40; _i = _i + 1 {
+    sb_deep.write_string("[")
+  }
+  sb_deep.write_string("0")
+  for _i = 0; _i < 40; _i = _i + 1 {
+    sb_deep.write_string("]")
+  }
+  assert_eq(
+    @moons2.parse_geojson_polygon(sb_deep.to_string()),
+    Err(@moons2.ResourceLimit),
+  )
+}
+
+///|
+test "Regression B24, B25, M9, M10, M11, M12, T6: s2_api strict typing, sound verify, route area" {
+  // B25: incomplete 9-leaf cover of 10-deg cap MUST be rejected by sound verifier!
+  let center = r_ll_pt(0.0, 0.0)
+  let cap10 = @moons2.S2Cap::from_center_angle(
+    center,
+    @moons2.S1Angle::from_degrees(10.0),
+  )
+  let leaf_ids : Array[@moons2.S2CellId] = [
+    @moons2.S2CellId::from_point(center),
+  ]
+  let half_r = 5.0 * @math.PI / 180.0
+  let u = center.ortho()
+  let v = center.cross(u).normalize()
+  for k = 0; k < 8; k = k + 1 {
+    let th = k.to_double() * (@math.PI / 4.0)
+    let dir = u.mul(@math.cos(th)).add(v.mul(@math.sin(th)))
+    let pt = center
+      .mul(@math.cos(half_r))
+      .add(dir.mul(@math.sin(half_r)))
+      .normalize()
+    leaf_ids.push(@moons2.S2CellId::from_point(pt))
+  }
+  let incomplete_union = @moons2.S2CellUnion::from_ids(leaf_ids)
+  assert_eq(
+    @moons2.verify_exterior_covering_sound(cap10, incomplete_union),
+    Some(false),
+  )
+  // Real covering IS formally proven Some(true)!
+  let real_cov = @moons2.S2RegionCoverer::default().get_cell_union(cap10)
+  assert_eq(@moons2.verify_exterior_covering_sound(cap10, real_cov), Some(true))
+
+  // B24: 1-waypoint route with 120-deg radius has exact cap area 3*pi * R^2 km2 (NOT 2*pi!)
+  let rad120_km = 120.0 * (@math.PI / 180.0) * 6371.01
+  let one_wp_req = "{\"mode\":\"route\",\"points\":[[0,0]],\"corridor_km\":" +
+    rad120_km.to_string() +
+    ",\"max_cells\":8}"
+  match @json.parse(@moons2.api_cover_query(one_wp_req)) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(true)))
+      match m.get("region_area_km2") {
+        Some(Number(a, ..)) =>
+          r_assert_rel_close(a, 3.0 * @math.PI * 6371.01 * 6371.01, 1.0e-10)
+        _ => fail("expected exact region_area_km2 for 1-waypoint route")
+      }
+      // M8: 1-waypoint route GeoJSON geometry is Point (NOT 1-position LineString!)
+      match m.get("geojson") {
+        Some(Object(fc)) =>
+          match fc.get("features") {
+            Some(Array(fs)) =>
+              match fs[0] {
+                Object(rf) =>
+                  match rf.get("geometry") {
+                    Some(Object(g)) =>
+                      assert_eq(g.get("type"), Some(Json::string("Point")))
+                    _ => fail("expected Point geom for 1-waypoint route")
+                  }
+                _ => fail("expected route feature")
+              }
+            _ => fail("expected features")
+          }
+        _ => fail("expected geojson")
+      }
+    }
+    _ => fail("expected ok response")
+  }
+
+  // B24: retraced [A, B, A] route returns null region_area_km2 & cover_ratio (no double-count)
+  let retrace_req = "{\"mode\":\"route\",\"points\":[[0,0],[0,10],[0,0]],\"corridor_km\":50,\"max_cells\":12}"
+  match @json.parse(@moons2.api_cover_query(retrace_req)) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(true)))
+      assert_eq(m.get("region_area_km2"), Some(Json::null()))
+      assert_eq(m.get("cover_ratio"), Some(Json::null()))
+    }
+    _ => fail("expected ok response for retraced route")
+  }
+
+  // M11: 0-radius point cap returns cover_ratio: null (not 0.0!)
+  let zero_cap_req = "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":0,\"min_level\":4,\"max_level\":10,\"max_cells\":4}"
+  match @json.parse(@moons2.api_cover_query(zero_cap_req)) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(true)))
+      assert_eq(m.get("cover_ratio"), Some(Json::null()))
+    }
+    _ => fail("expected ok response for 0-radius cap")
+  }
+
+  // M12: antimeridian-crossing route emits MultiLineString in GeoJSON (no tear across Greenwich!)
+  let anti_route_req = "{\"mode\":\"route\",\"a_lat\":0,\"a_lng\":179,\"b_lat\":0,\"b_lng\":-179,\"corridor_km\":50,\"max_cells\":8}"
+  match @json.parse(@moons2.api_cover_query(anti_route_req)) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(true)))
+      match m.get("geojson") {
+        Some(Object(fc)) =>
+          match fc.get("features") {
+            Some(Array(fs)) => {
+              match fs[0] {
+                Object(rf) =>
+                  match rf.get("geometry") {
+                    Some(Object(g)) =>
+                      assert_eq(
+                        g.get("type"),
+                        Some(Json::string("MultiLineString")),
+                      )
+                    _ => fail("expected MultiLineString for antimeridian route")
+                  }
+                _ => fail("expected route feature")
+              }
+              // Hilbert path feature (last feature) also splits cleanly across antimeridian!
+              match fs[fs.length() - 1] {
+                Object(hf) =>
+                  match hf.get("geometry") {
+                    Some(Object(g)) =>
+                      match g.get("type") {
+                        Some(String("MultiLineString"))
+                        | Some(String("LineString")) => ()
+                        _ =>
+                          fail(
+                            "expected LineString/MultiLineString for hilbert_path",
+                          )
+                      }
+                    _ => fail("expected hilbert_path geometry")
+                  }
+                _ => fail("expected hilbert_path feature")
+              }
+            }
+            _ => fail("expected features")
+          }
+        _ => fail("expected geojson")
+      }
+    }
+    _ => fail("expected antimeridian route response")
+  }
+
+  // M10: huge finite radius_km (1e306) saturates cleanly to full cap without Inf overflow!
+  let huge_cap_req = "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":1e306,\"max_cells\":6}"
+  match @json.parse(@moons2.api_cover_query(huge_cap_req)) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(true)))
+      match m.get("region_area_km2") {
+        Some(Number(a, ..)) =>
+          r_assert_rel_close(a, 4.0 * @math.PI * 6371.01 * 6371.01, 1.0e-10)
+        _ => fail("expected full sphere area for huge finite radius_km")
+      }
+    }
+    _ => fail("expected ok:true for saturating huge radius_km")
+  }
+  // B18: deep JSON nesting > 32 in api_cover_query returns error_code ResourceLimit
+  let deep_api = StringBuilder()
+  deep_api.write_string("{\"mode\":\"cap\",\"x\":")
+  for _i = 0; _i < 40; _i = _i + 1 {
+    deep_api.write_string("[")
+  }
+  deep_api.write_string("1")
+  for _i = 0; _i < 40; _i = _i + 1 {
+    deep_api.write_string("]")
+  }
+  deep_api.write_string("}")
+  match @json.parse(@moons2.api_cover_query(deep_api.to_string())) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(false)))
+      assert_eq(m.get("error_code"), Some(Json::string("ResourceLimit")))
+    }
+    _ => fail("expected ResourceLimit error for deeply nested api_cover_query")
+  }
+
+  // M9, M10, T6: table-driven strict malformed field & domain rejections
+  match @json.parse(@moons2.api_inspect_point(0.0, 721.0, 10)) {
+    Object(m) => assert_eq(m.get("ok"), Some(Json::boolean(false)))
+    _ => fail("expected error for lng=721")
+  }
+  let bad_requests : Array[String] = [
+    "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":10,\"max_level\":7.5}",
+    "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":10,\"max_cells\":\"8\"}",
+    "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":10,\"interior\":2}", "{\"mode\":\"route\",\"a_lat\":0,\"a_lng\":0,\"b_lat\":0,\"b_lng\":10,\"corridor_km\":\"bad\"}",
+    "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":10,\"radius_meters\":10000}",
+    "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":10,\"max_work\":2}", "{\"mode\":\"unknown\"}",
+  ]
+  for i = 0; i < bad_requests.length(); i = i + 1 {
+    match @json.parse(@moons2.api_cover_query(bad_requests[i])) {
+      Object(m) => assert_eq(m.get("ok"), Some(Json::boolean(false)))
+      _ => fail("expected ok:false for malformed request index \{i}")
+    }
   }
 }

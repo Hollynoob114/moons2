@@ -716,35 +716,6 @@ priv struct S2PolylineCorridor {
 }
 
 ///|
-fn[R : S2Region] S2RegionCoverer::get_covering_internal(
-  self : S2RegionCoverer,
-  region : R,
-  interior : Bool,
-) -> Array[S2CellId] {
-  match
-    self.get_covering_internal_checked(
-      region,
-      interior,
-      DEFAULT_COVERER_MAX_WORK,
-      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
-    ) {
-    Ok(ids) => ids
-    Err(_) => []
-  }
-}
-
-///|
-fn S2PolylineCorridor::new(
-  points : Array[S2Point],
-  radius : S1Angle,
-) -> S2PolylineCorridor {
-  match S2PolylineCorridor::new_checked(points, radius) {
-    Ok(c) => c
-    Err(_) => { points: [], radius: S1ChordAngle::negative(), }
-  }
-}
-
-///|
 /// Checked constructor for `S2PolylineCorridor`: validates finite non-zero
 /// waypoints, non-negative finite width, waypoint count limit, collapses
 /// consecutive identical waypoints, and rejects antipodal adjacent segments.

@@ -1,5 +1,6 @@
 ///|
 /// High-level single-round-trip JSON API (`api_inspect_point`, `api_cover_query`)
+/// and sound exterior covering verifier (`verify_exterior_covering_sound`)
 /// tailored for `bridge/bridge.mbt`, `web/studio.js`, and CLI integrations.
 
 ///|
@@ -26,10 +27,13 @@ fn bit_slice(bin64 : String, start : Int32, len : Int32) -> String {
 }
 
 ///|
-fn api_error_json(message : String) -> String {
+fn api_error_json(message : String, error_code~ : String = "") -> String {
   let obj : Map[String, Json] = Map([])
   obj["ok"] = Json::boolean(false)
   obj["error"] = Json::string(message)
+  if error_code.length() > 0 {
+    obj["error_code"] = Json::string(error_code)
+  }
   Json::object(obj).stringify()
 }
 
@@ -50,14 +54,15 @@ fn cell_summary_json(id : S2CellId) -> (Json, (Double, Double), Double) {
   obj["id_hex"] = Json::string(u64_to_hex16(id.value))
   obj["face"] = Json::number(cell.face.to_double())
   obj["level"] = Json::number(cell.level.to_double())
-  obj["area_km2"] = Json::number(area_km2)
+  obj["area_km2"] = safe_json_number(area_km2)
   obj["center"] = json_coord(c_lng, c_lat)
   obj["vertices"] = Json::array(verts)
   (Json::object(obj), (c_lng, c_lat), area_km2)
 }
 
 ///|
-/// Inspects the S2 cell containing `(lat, lng)` (degrees) at `level` (`0..30`).
+/// Inspects the S2 cell containing `(lat, lng)` (degrees in `[-90, 90] x [-180, 180]`)
+/// at `level` (`0..30`).
 ///
 /// Returns a JSON string with:
 /// - `ok`, `token`, `id_hex`, `binary`, `bits: { face, hilbert, sentinel, trailing_zeros }`
@@ -66,13 +71,25 @@ fn cell_summary_json(id : S2CellId) -> (Json, (Double, Double), Double) {
 /// - `edge_neighbors` (4 tokens), `all_neighbors` (7 at cube corners or 8 elsewhere).
 pub fn api_inspect_point(lat : Double, lng : Double, level : Int32) -> String {
   if !lat.is_finite() || !lng.is_finite() {
-    return api_error_json("non-finite coordinates")
+    return api_error_json("non-finite coordinates", error_code="NonFiniteValue")
   }
   if lat < -90.0 || lat > 90.0 {
-    return api_error_json("latitude out of range [-90, 90]")
+    return api_error_json(
+      "latitude out of range [-90, 90]",
+      error_code="InvalidCoordinates",
+    )
+  }
+  if lng < -180.0 || lng > 180.0 {
+    return api_error_json(
+      "longitude out of range [-180, 180]",
+      error_code="InvalidCoordinates",
+    )
   }
   if level < 0 || level > MAX_CELL_LEVEL {
-    return api_error_json("level out of range [0, 30]")
+    return api_error_json(
+      "level out of range [0, 30]",
+      error_code="InvalidLevel",
+    )
   }
   let leaf = S2CellId::from_lat_lng(S2LatLng::from_degrees(lat, lng))
   let id = leaf.parent(level)
@@ -112,8 +129,8 @@ pub fn api_inspect_point(lat : Double, lng : Double, level : Int32) -> String {
   obj["bits"] = Json::object(bits)
   obj["face"] = Json::number(cell.face.to_double())
   obj["level"] = Json::number(level.to_double())
-  obj["area_sr"] = Json::number(area_sr)
-  obj["area_km2"] = Json::number(area_km2)
+  obj["area_sr"] = safe_json_number(area_sr)
+  obj["area_km2"] = safe_json_number(area_km2)
   obj["center"] = json_coord(center_ll.lng_degrees(), center_ll.lat_degrees())
   obj["vertices"] = Json::array(verts)
   obj["edge_neighbors"] = Json::array(edge_arr)
@@ -122,65 +139,272 @@ pub fn api_inspect_point(lat : Double, lng : Double, level : Int32) -> String {
 }
 
 // ============================================================================
-// api_cover_query Helpers
+// Sound Covering Verification (B25)
 // ============================================================================
 
 ///|
-fn req_num(obj : Map[String, Json], key : String) -> Double? {
+/// Mathematically sound exterior covering verifier: proves `region ⊆ union`
+/// by recursively partitioning the 6 cube faces and pruning cells that are
+/// either contained in `union` (`union.contains_id`) or disjoint from `region`
+/// (`!region.may_intersect`).
+///
+/// Returns:
+/// - `Some(true)`: formally proven `region ⊆ union` (zero false positives)
+/// - `Some(false)`: definite uncovered witness found (`region ⊈ union`)
+/// - `None`: `max_steps` exhausted without completing proof (undetermined)
+pub fn[R : S2Region] verify_exterior_covering_sound(
+  region : R,
+  union : S2CellUnion,
+  max_steps~ : Int32 = 4096,
+) -> Bool? {
+  if max_steps < 6 {
+    return None
+  }
+  let stack : Array[S2Cell] = []
+  for face = 0; face < NUM_FACES; face = face + 1 {
+    stack.push(S2Cell::from_face(face))
+  }
+  let mut steps = 0
+  while stack.length() > 0 {
+    steps = steps + 1
+    if steps > max_steps {
+      return None
+    }
+    let cell = stack.pop().unwrap()
+    if union.contains_id(cell.id) {
+      continue
+    }
+    if !region.may_intersect(cell) {
+      continue
+    }
+    if !union.intersects_id(cell.id) {
+      if region.contains_cell(cell) || region.contains_point(cell.get_center()) {
+        return Some(false)
+      }
+    }
+    if cell.level >= MAX_CELL_LEVEL {
+      if region.contains_point(cell.get_center()) {
+        return Some(false)
+      }
+      return None
+    }
+    let kids = cell.children()
+    for i = 0; i < kids.length(); i = i + 1 {
+      stack.push(kids[i])
+    }
+  }
+  Some(true)
+}
+
+///|
+priv struct CoverVerification {
+  containment_verified : Bool
+  verification_mode : String
+  samples_checked : Int32
+  samples_passed : Bool
+}
+
+///|
+fn[R : S2Region] verify_covering_honest(
+  region : R,
+  ids : Array[S2CellId],
+  interior : Bool,
+  samples : Array[S2Point],
+) -> CoverVerification {
+  if interior {
+    let mut all_ok = true
+    for i = 0; i < ids.length(); i = i + 1 {
+      if !region.contains_cell(S2Cell::from_id(ids[i])) {
+        all_ok = false
+        break
+      }
+    }
+    return {
+      containment_verified: all_ok,
+      verification_mode: "sound_interior",
+      samples_checked: ids.length(),
+      samples_passed: all_ok,
+    }
+  }
+  let union = S2CellUnion::from_ids(ids)
+  let mut sample_ok = true
+  let mut checked = 0
+  for i = 0; i < samples.length(); i = i + 1 {
+    if region.contains_point(samples[i]) {
+      checked = checked + 1
+      if !union.contains_point(samples[i]) {
+        sample_ok = false
+      }
+    }
+  }
+  if !sample_ok {
+    return {
+      containment_verified: false,
+      verification_mode: "sound_exterior",
+      samples_checked: checked,
+      samples_passed: false,
+    }
+  }
+  match verify_exterior_covering_sound(region, union) {
+    Some(true) =>
+      {
+        containment_verified: true,
+        verification_mode: "sound_exterior",
+        samples_checked: checked,
+        samples_passed: true,
+      }
+    Some(false) =>
+      {
+        containment_verified: false,
+        verification_mode: "sound_exterior",
+        samples_checked: checked,
+        samples_passed: sample_ok,
+      }
+    None =>
+      {
+        containment_verified: false,
+        verification_mode: "undetermined",
+        samples_checked: checked,
+        samples_passed: sample_ok,
+      }
+  }
+}
+
+// ============================================================================
+// Strict Request Field Parsers (M9, M10)
+// ============================================================================
+
+///|
+fn req_opt_num_strict(
+  obj : Map[String, Json],
+  key : String,
+) -> Result[Double?, String] {
   match obj.get(key) {
-    Some(Number(v, ..)) => if v.is_finite() { Some(v) } else { None }
-    _ => None
+    None => Ok(None)
+    Some(Number(v, ..)) =>
+      if v.is_finite() {
+        Ok(Some(v))
+      } else {
+        Err("field '" + key + "' must be finite")
+      }
+    Some(_) => Err("field '" + key + "' must be a finite number")
   }
 }
 
 ///|
-fn req_int(obj : Map[String, Json], key : String, default_val : Int32) -> Int32 {
+fn req_int_strict(
+  obj : Map[String, Json],
+  key : String,
+  default_val : Int32,
+  min_val : Int32,
+  max_val : Int32,
+) -> Result[Int32, String] {
   match obj.get(key) {
-    Some(Number(v, ..)) => if v.is_finite() { v.to_int() } else { default_val }
-    _ => default_val
+    None => Ok(default_val)
+    Some(Number(v, ..)) =>
+      if !v.is_finite() ||
+        v.floor() != v ||
+        v < min_val.to_double() ||
+        v > max_val.to_double() {
+        Err(
+          "field '" +
+          key +
+          "' must be an integer in [" +
+          min_val.to_string() +
+          ", " +
+          max_val.to_string() +
+          "]",
+        )
+      } else {
+        Ok(v.to_int())
+      }
+    Some(_) => Err("field '" + key + "' must be an integer")
   }
 }
 
 ///|
-fn req_bool(obj : Map[String, Json], key : String, default_val : Bool) -> Bool {
+fn req_bool_strict(
+  obj : Map[String, Json],
+  key : String,
+  default_val : Bool,
+) -> Result[Bool, String] {
   match obj.get(key) {
-    Some(True) => true
-    Some(False) => false
-    Some(Number(v, ..)) => v != 0.0
-    _ => default_val
+    None => Ok(default_val)
+    Some(True) => Ok(true)
+    Some(False) => Ok(false)
+    Some(_) => Err("field '" + key + "' must be a boolean")
   }
 }
 
 ///|
-fn req_string(obj : Map[String, Json], key : String) -> String? {
+fn req_string_strict(
+  obj : Map[String, Json],
+  key : String,
+) -> Result[String?, String] {
   match obj.get(key) {
-    Some(String(s)) => Some(s)
-    _ => None
+    None => Ok(None)
+    Some(String(s)) => Ok(Some(s))
+    Some(_) => Err("field '" + key + "' must be a string")
   }
 }
 
 ///|
-fn parse_lat_lng_pair_json(j : Json, lng_first : Bool) -> S2Point? {
+/// Resolves one numeric value from a list of mutually exclusive alias keys,
+/// rejecting malformed values and conflicting simultaneous aliases (M9).
+fn req_num_aliases_strict(
+  obj : Map[String, Json],
+  keys : Array[String],
+) -> Result[(String, Double)?, String] {
+  let mut found : (String, Double)? = None
+  for i = 0; i < keys.length(); i = i + 1 {
+    let k = keys[i]
+    match req_opt_num_strict(obj, k) {
+      Err(e) => return Err(e)
+      Ok(Some(v)) =>
+        match found {
+          None => found = Some((k, v))
+          Some((prev_k, _)) =>
+            return Err("conflicting fields '" + prev_k + "' and '" + k + "'")
+        }
+      Ok(None) => ()
+    }
+  }
+  Ok(found)
+}
+
+///|
+fn parse_lat_lng_pair_strict(
+  j : Json,
+  lng_first : Bool,
+) -> Result[(Double, Double), String] {
   match j {
     Array(pair) => {
-      if pair.length() < 2 {
-        return None
+      if pair.length() < 2 || pair.length() > 4 {
+        return Err("coordinate pair must have 2..4 numeric ordinates")
       }
-      let a = match pair[0] {
-        Number(v, ..) => v
-        _ => return None
+      let vals : Array[Double] = []
+      for i = 0; i < pair.length(); i = i + 1 {
+        match pair[i] {
+          Number(v, ..) =>
+            if !v.is_finite() {
+              return Err("non-finite coordinate value")
+            } else {
+              vals.push(v)
+            }
+          _ => return Err("coordinate ordinates must be numbers")
+        }
       }
-      let b = match pair[1] {
-        Number(v, ..) => v
-        _ => return None
+      let (lat, lng) = if lng_first {
+        (vals[1], vals[0])
+      } else {
+        (vals[0], vals[1])
       }
-      let (lat, lng) = if lng_first { (b, a) } else { (a, b) }
-      if !lat.is_finite() || !lng.is_finite() || lat < -90.0 || lat > 90.0 {
-        return None
+      if lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0 {
+        return Err("coordinates out of range [-90, 90] x [-180, 180]")
       }
-      Some(S2LatLng::from_degrees(lat, lng).to_point())
+      Ok((lat, lng))
     }
-    _ => None
+    _ => Err("coordinate must be an array")
   }
 }
 
@@ -189,24 +413,39 @@ fn build_cover_response_json(
   mode : String,
   interior : Bool,
   ids : Array[S2CellId],
-  region_area_sr : Double,
-  containment_verified : Bool,
+  region_area_sr : Double?,
+  verification : CoverVerification,
   region_feature : Json?,
 ) -> String {
   let cell_items : Array[Json] = []
   let hilbert_path : Array[Json] = []
+  let hilbert_deg : Array[(Double, Double)] = []
   let mut total_area_km2 = 0.0
   for i = 0; i < ids.length(); i = i + 1 {
     let (item, (c_lng, c_lat), area_km2) = cell_summary_json(ids[i])
     cell_items.push(item)
     hilbert_path.push(json_coord(c_lng, c_lat))
+    hilbert_deg.push((c_lng, c_lat))
     total_area_km2 = total_area_km2 + area_km2
   }
-  let region_area_km2 = region_area_sr * STERADIANS_TO_KM2
-  let cover_ratio = if region_area_km2 > 0.0 {
-    total_area_km2 / region_area_km2
-  } else {
-    0.0
+  let (region_area_json, cover_ratio_json) : (Json, Json) = match
+    region_area_sr {
+    None => (Json::null(), Json::null())
+    Some(sr) => {
+      let r_km2 = sr * STERADIANS_TO_KM2
+      let area_j = safe_json_number(r_km2)
+      let ratio_j = if r_km2 > 0.0 {
+        let ratio = total_area_km2 / r_km2
+        if ratio.is_finite() {
+          Json::number(ratio)
+        } else {
+          Json::null()
+        }
+      } else {
+        Json::null()
+      }
+      (area_j, ratio_j)
+    }
   }
   let features : Array[Json] = []
   match region_feature {
@@ -216,14 +455,18 @@ fn build_cover_response_json(
   for i = 0; i < ids.length(); i = i + 1 {
     features.push(cell_to_geojson_feature_json(S2Cell::from_id(ids[i])))
   }
-  if hilbert_path.length() >= 2 {
-    let line_geom : Map[String, Json] = Map([])
-    line_geom["type"] = Json::string("LineString")
-    line_geom["coordinates"] = Json::array(hilbert_path)
+  if hilbert_deg.length() >= 2 {
+    // Split GeoJSON Hilbert path cleanly across +/-180 deg (M12) while keeping
+    // the top-level `hilbert_path` ordered center array intact for clients.
     let line_props : Map[String, Json] = Map([])
     line_props["kind"] = Json::string("hilbert_path")
     line_props["cell_count"] = Json::number(ids.length().to_double())
-    features.push(make_feature_json(Json::object(line_geom), line_props))
+    features.push(
+      make_feature_json(
+        split_antimeridian_linestring_json(hilbert_deg),
+        line_props,
+      ),
+    )
   }
   let res : Map[String, Json] = Map([])
   res["ok"] = Json::boolean(true)
@@ -232,49 +475,37 @@ fn build_cover_response_json(
   res["cell_count"] = Json::number(ids.length().to_double())
   res["cells"] = Json::array(cell_items)
   res["hilbert_path"] = Json::array(hilbert_path)
-  res["total_area_km2"] = Json::number(total_area_km2)
-  res["region_area_km2"] = Json::number(region_area_km2)
-  res["cover_ratio"] = Json::number(cover_ratio)
-  res["containment_verified"] = Json::boolean(containment_verified)
+  res["total_area_km2"] = safe_json_number(total_area_km2)
+  res["region_area_km2"] = region_area_json
+  res["cover_ratio"] = cover_ratio_json
+  res["containment_verified"] = Json::boolean(verification.containment_verified)
+  res["verification_mode"] = Json::string(verification.verification_mode)
+  res["samples_checked"] = Json::number(
+    verification.samples_checked.to_double(),
+  )
+  res["samples_passed"] = Json::boolean(verification.samples_passed)
   res["geojson"] = make_feature_collection_json(features)
   Json::object(res).stringify()
 }
 
 ///|
-fn[R : S2Region] verify_covering_samples(
-  region : R,
-  ids : Array[S2CellId],
-  interior : Bool,
-  samples : Array[S2Point],
-) -> Bool {
-  if interior {
-    for i = 0; i < ids.length(); i = i + 1 {
-      if !region.contains_cell(S2Cell::from_id(ids[i])) {
-        return false
-      }
-    }
-    true
-  } else {
-    let union = S2CellUnion::from_ids(ids)
-    for i = 0; i < samples.length(); i = i + 1 {
-      if region.contains_point(samples[i]) && !union.contains_point(samples[i]) {
-        return false
-      }
-    }
-    true
-  }
-}
-
-///|
-/// Unified single-round-trip covering query API accepting JSON requests for
-/// `"cap"`, `"rect"`, `"polygon"`, and `"route"` modes.
+/// Unified single-round-trip covering query API accepting strict JSON requests
+/// for `"cap"`, `"rect"`, `"polygon"`, and `"route"` modes.
 ///
-/// Request schema:
-/// `{ mode: "cap"|"rect"|"polygon"|"route", ...params, min_level?, max_level?, level_mod?, max_cells?, interior? }`
-///
-/// Response schema:
-/// `{ ok, mode, interior, cell_count, cells: [{ token, id_hex, face, level, area_km2, center: [lng,lat], vertices: [[lng,lat]...] }], hilbert_path: [[lng,lat]...], total_area_km2, region_area_km2, cover_ratio, containment_verified, geojson }`.
+/// Enforces request byte/nesting/work/output resource budgets (`ResourceLimit`),
+/// strict JSON field typing (rejecting fractional ints, string numbers, numeric
+/// booleans, and conflicting aliases), canonical `[-90, 90] x [-180, 180]` bounds,
+/// exact sound containment verification (`verification_mode`, `containment_verified`,
+/// `samples_checked`, `samples_passed`), `null` for undefined `cover_ratio` or
+/// multi-segment route area, and antimeridian-cut GeoJSON lines/polygons.
 pub fn api_cover_query(json_request : String) -> String {
+  if json_request.length() > MAX_GEOJSON_BYTES ||
+    json_exceeds_depth(json_request, MAX_GEOJSON_NESTING_DEPTH) {
+    return api_error_json(
+      "request exceeds maximum byte or nesting budget",
+      error_code="ResourceLimit",
+    )
+  }
   let root = @json.parse(json_request) catch {
     _ => return api_error_json("invalid JSON request")
   }
@@ -282,55 +513,128 @@ pub fn api_cover_query(json_request : String) -> String {
     Object(m) => m
     _ => return api_error_json("request must be a JSON object")
   }
-  let mode = match req_string(obj, "mode") {
-    Some(m) => m
-    None => return api_error_json("missing required field: mode")
+  let mode = match req_string_strict(obj, "mode") {
+    Ok(Some(m)) => m
+    Ok(None) => return api_error_json("missing required field: mode")
+    Err(e) => return api_error_json(e)
   }
-  let min_level = req_int(obj, "min_level", 0)
-  let max_level = req_int(obj, "max_level", MAX_CELL_LEVEL)
-  let level_mod = req_int(obj, "level_mod", 1)
-  let max_cells = req_int(obj, "max_cells", 8)
-  let interior = req_bool(obj, "interior", false)
+  let min_level = match req_int_strict(obj, "min_level", 0, 0, MAX_CELL_LEVEL) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let max_level = match
+    req_int_strict(obj, "max_level", MAX_CELL_LEVEL, 0, MAX_CELL_LEVEL) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let level_mod = match req_int_strict(obj, "level_mod", 1, 1, 3) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let max_cells = match
+    req_int_strict(obj, "max_cells", 8, 1, DEFAULT_COVERER_MAX_OUTPUT_CELLS) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let interior = match req_bool_strict(obj, "interior", false) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let max_work = match
+    req_int_strict(
+      obj,
+      "max_work",
+      DEFAULT_COVERER_MAX_WORK,
+      1,
+      DEFAULT_COVERER_MAX_WORK,
+    ) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let max_output_cells = match
+    req_int_strict(
+      obj,
+      "max_output_cells",
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+      1,
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+    ) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
   let coverer = match
     S2RegionCoverer::new({ min_level, max_level, level_mod, max_cells, }) {
     Ok(c) => c
-    Err(_) => return api_error_json("invalid coverer options")
+    Err(_) =>
+      return api_error_json(
+        "invalid coverer options",
+        error_code="InvalidCovererOptions",
+      )
   }
   match mode {
     "cap" => {
-      let lat = match req_num(obj, "lat") {
-        Some(v) => v
-        None => return api_error_json("cap mode requires numeric lat")
+      let lat = match req_opt_num_strict(obj, "lat") {
+        Ok(Some(v)) => v
+        Ok(None) => return api_error_json("cap mode requires numeric lat")
+        Err(e) => return api_error_json(e)
       }
-      let lng = match req_num(obj, "lng") {
-        Some(v) => v
-        None => return api_error_json("cap mode requires numeric lng")
+      let lng = match req_opt_num_strict(obj, "lng") {
+        Ok(Some(v)) => v
+        Ok(None) => return api_error_json("cap mode requires numeric lng")
+        Err(e) => return api_error_json(e)
       }
-      if lat < -90.0 || lat > 90.0 {
-        return api_error_json("lat out of range [-90, 90]")
+      if lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0 {
+        return api_error_json(
+          "cap center out of range [-90, 90] x [-180, 180]",
+          error_code="InvalidCoordinates",
+        )
       }
-      let radius_m = match req_num(obj, "radius_meters") {
-        Some(m) => m
-        None =>
-          match req_num(obj, "radius_km") {
-            Some(km) => km * 1000.0
-            None =>
-              match req_num(obj, "radius_m") {
-                Some(m) => m
-                None =>
-                  return api_error_json(
-                    "cap mode requires radius_km or radius_meters",
-                  )
-              }
+      let rad_angle = match
+        req_num_aliases_strict(obj, ["radius_meters", "radius_km", "radius_m"]) {
+        Err(e) => return api_error_json(e)
+        Ok(None) =>
+          return api_error_json("cap mode requires radius_km or radius_meters")
+        Ok(Some((key, raw_val))) => {
+          if raw_val < 0.0 {
+            return api_error_json("radius must be non-negative")
           }
-      }
-      if radius_m < 0.0 {
-        return api_error_json("radius must be non-negative")
+          if key == "radius_km" {
+            // Saturate before multiplication to avoid finite-km * 1000 overflow (M10).
+            if raw_val >= @math.PI * EARTH_RADIUS_KM {
+              S1Angle::from_radians(@math.PI)
+            } else {
+              S1Angle::from_radians(raw_val / EARTH_RADIUS_KM)
+            }
+          } else if raw_val >= @math.PI * EARTH_RADIUS_METERS {
+            S1Angle::from_radians(@math.PI)
+          } else {
+            S1Angle::from_radians(raw_val / EARTH_RADIUS_METERS)
+          }
+        }
       }
       let center = S2LatLng::from_degrees(lat, lng).to_point()
-      let cap = S2Cap::from_center_meters(center, radius_m)
-      let ids = coverer.cover_cap(cap, interior~)
-      // Sample center + 8 points at 50% radius for containment check.
+      let cap = match S2Cap::from_center_angle_checked(center, rad_angle) {
+        Ok(c) => c
+        Err(_) => return api_error_json("invalid cap parameters")
+      }
+      let ids = match
+        (if interior {
+          coverer.get_interior_covering_checked(
+            cap,
+            max_work~,
+            max_output_cells~,
+          )
+        } else {
+          coverer.get_covering_checked(cap, max_work~, max_output_cells~)
+        }) {
+        Ok(arr) => arr
+        Err(ResourceLimit) =>
+          return api_error_json(
+            "covering exceeded resource budget",
+            error_code="ResourceLimit",
+          )
+        Err(_) => return api_error_json("covering failed")
+      }
       let samples : Array[S2Point] = [center]
       let half_r = 0.5 * cap.radius.radians()
       if half_r > 0.0 && half_r < @math.PI {
@@ -347,54 +651,70 @@ pub fn api_cover_query(json_request : String) -> String {
           )
         }
       }
-      let verified = verify_covering_samples(cap, ids, interior, samples)
+      let verification = verify_covering_honest(cap, ids, interior, samples)
       build_cover_response_json(
         "cap",
         interior,
         ids,
-        cap.area(),
-        verified,
+        Some(cap.area()),
+        verification,
         Some(cap_to_geojson_json(cap)),
       )
     }
     "rect" => {
-      let lat_lo = match req_num(obj, "lat_lo") {
-        Some(v) => v
-        None =>
-          match req_num(obj, "sw_lat") {
-            Some(v) => v
-            None => return api_error_json("rect mode requires lat_lo or sw_lat")
-          }
+      let lat_lo = match req_num_aliases_strict(obj, ["lat_lo", "sw_lat"]) {
+        Ok(Some((_, v))) => v
+        Ok(None) => return api_error_json("rect mode requires lat_lo or sw_lat")
+        Err(e) => return api_error_json(e)
       }
-      let lng_lo = match req_num(obj, "lng_lo") {
-        Some(v) => v
-        None =>
-          match req_num(obj, "sw_lng") {
-            Some(v) => v
-            None => return api_error_json("rect mode requires lng_lo or sw_lng")
-          }
+      let lng_lo = match req_num_aliases_strict(obj, ["lng_lo", "sw_lng"]) {
+        Ok(Some((_, v))) => v
+        Ok(None) => return api_error_json("rect mode requires lng_lo or sw_lng")
+        Err(e) => return api_error_json(e)
       }
-      let lat_hi = match req_num(obj, "lat_hi") {
-        Some(v) => v
-        None =>
-          match req_num(obj, "ne_lat") {
-            Some(v) => v
-            None => return api_error_json("rect mode requires lat_hi or ne_lat")
-          }
+      let lat_hi = match req_num_aliases_strict(obj, ["lat_hi", "ne_lat"]) {
+        Ok(Some((_, v))) => v
+        Ok(None) => return api_error_json("rect mode requires lat_hi or ne_lat")
+        Err(e) => return api_error_json(e)
       }
-      let lng_hi = match req_num(obj, "lng_hi") {
-        Some(v) => v
-        None =>
-          match req_num(obj, "ne_lng") {
-            Some(v) => v
-            None => return api_error_json("rect mode requires lng_hi or ne_lng")
-          }
+      let lng_hi = match req_num_aliases_strict(obj, ["lng_hi", "ne_lng"]) {
+        Ok(Some((_, v))) => v
+        Ok(None) => return api_error_json("rect mode requires lng_hi or ne_lng")
+        Err(e) => return api_error_json(e)
       }
-      if lat_lo < -90.0 || lat_hi > 90.0 || lat_lo > lat_hi {
-        return api_error_json("invalid rect latitude bounds")
+      if lat_lo > lat_hi {
+        return api_error_json(
+          "rect lat_lo must be <= lat_hi",
+          error_code="InvalidCoordinates",
+        )
       }
-      let rect = S2LatLngRect::from_degrees(lat_lo, lng_lo, lat_hi, lng_hi)
-      let ids = coverer.cover_rect(rect, interior~)
+      let rect = match
+        S2LatLngRect::from_degrees_checked(lat_lo, lng_lo, lat_hi, lng_hi) {
+        Ok(r) => r
+        Err(_) =>
+          return api_error_json(
+            "rect bounds out of range [-90, 90] x [-180, 180]",
+            error_code="InvalidCoordinates",
+          )
+      }
+      let ids = match
+        (if interior {
+          coverer.get_interior_covering_checked(
+            rect,
+            max_work~,
+            max_output_cells~,
+          )
+        } else {
+          coverer.get_covering_checked(rect, max_work~, max_output_cells~)
+        }) {
+        Ok(arr) => arr
+        Err(ResourceLimit) =>
+          return api_error_json(
+            "covering exceeded resource budget",
+            error_code="ResourceLimit",
+          )
+        Err(_) => return api_error_json("covering failed")
+      }
       let samples : Array[S2Point] = []
       if !rect.is_empty() {
         samples.push(rect.center().to_point())
@@ -410,85 +730,208 @@ pub fn api_cover_query(json_request : String) -> String {
           }
         }
       }
-      let verified = verify_covering_samples(rect, ids, interior, samples)
+      let verification = verify_covering_honest(rect, ids, interior, samples)
       build_cover_response_json(
         "rect",
         interior,
         ids,
-        rect.area(),
-        verified,
+        Some(rect.area()),
+        verification,
         Some(rect_to_geojson_json(rect)),
       )
     }
     "polygon" => {
-      let poly : S2Polygon = match obj.get("geojson") {
-        Some(String(gj)) =>
-          match parse_geojson_polygon(gj) {
-            Ok(p) => p
-            Err(_) => return api_error_json("invalid GeoJSON polygon")
-          }
-        Some(geom_json) => {
-          let loops : Array[S2Loop] = []
-          match collect_polygon_loops_from_geom(geom_json, loops) {
-            Ok(_) =>
-              match S2Polygon::from_loops(loops) {
-                Ok(p) => p
-                Err(_) => return api_error_json("invalid polygon loop nesting")
-              }
-            Err(_) => return api_error_json("invalid GeoJSON geometry object")
-          }
-        }
-        None => {
-          // Support rings: [[[lat, lng], ...], ...] (default) or coordinates: [[[lng, lat], ...]] (RFC 7946).
-          let (raw_rings, lng_first) = match obj.get("coordinates") {
-            Some(Array(r)) => (r, true)
-            _ =>
-              match obj.get("rings") {
-                Some(Array(r)) => (r, req_bool(obj, "lng_first", false))
-                _ =>
-                  return api_error_json(
-                    "polygon mode requires rings, coordinates, or geojson",
-                  )
-              }
-          }
-          let loops : Array[S2Loop] = []
-          for r = 0; r < raw_rings.length(); r = r + 1 {
-            match raw_rings[r] {
-              Array(items) => {
-                let pts : Array[S2Point] = []
-                for i = 0; i < items.length(); i = i + 1 {
-                  match parse_lat_lng_pair_json(items[i], lng_first) {
-                    Some(pt) =>
-                      if pts.length() == 0 || pts[pts.length() - 1] != pt {
-                        pts.push(pt)
-                      }
-                    None => return api_error_json("invalid polygon vertex")
-                  }
+      // Reject conflicting polygon source fields (M9).
+      let has_gj = obj.get("geojson") is Some(_)
+      let has_coords = obj.get("coordinates") is Some(_)
+      let has_rings = obj.get("rings") is Some(_)
+      let source_count = (if has_gj { 1 } else { 0 }) +
+        (if has_coords { 1 } else { 0 }) +
+        (if has_rings { 1 } else { 0 })
+      if source_count == 0 {
+        return api_error_json(
+          "polygon mode requires rings, coordinates, or geojson",
+        )
+      }
+      if source_count > 1 {
+        return api_error_json(
+          "polygon mode accepts only one of rings, coordinates, or geojson",
+        )
+      }
+      let poly : S2Polygon = if has_gj {
+        match obj.get("geojson").unwrap() {
+          String(gj) =>
+            match parse_geojson_polygon(gj) {
+              Ok(p) => p
+              Err(ResourceLimit) =>
+                return api_error_json(
+                  "GeoJSON polygon exceeds resource budget",
+                  error_code="ResourceLimit",
+                )
+              Err(_) => return api_error_json("invalid GeoJSON polygon")
+            }
+          geom_json => {
+            let comps : Array[(S2Loop, Array[S2Loop])] = []
+            match
+              collect_geojson_polygon_components(
+                geom_json,
+                true,
+                MAX_POLYGON_LOOPS,
+                MAX_POLYGON_TOTAL_VERTICES,
+                comps,
+              ) {
+              Ok(_) =>
+                match
+                  build_s2_polygon_from_geojson_components(
+                    comps,
+                    MAX_POLYGON_LOOPS,
+                    MAX_POLYGON_TOTAL_VERTICES,
+                  ) {
+                  Ok(p) => p
+                  Err(ResourceLimit) =>
+                    return api_error_json(
+                      "GeoJSON polygon exceeds resource budget",
+                      error_code="ResourceLimit",
+                    )
+                  Err(_) =>
+                    return api_error_json("invalid GeoJSON polygon nesting")
                 }
-                if pts.length() > 1 && pts[pts.length() - 1] == pts[0] {
-                  let _ = pts.pop()
-                }
-                match S2Loop::from_points(pts) {
-                  Ok(l) => loops.push(l.normalize())
-                  Err(_) => return api_error_json("invalid polygon ring")
-                }
-              }
-              _ => return api_error_json("invalid ring array")
+              Err(ResourceLimit) =>
+                return api_error_json(
+                  "GeoJSON polygon exceeds resource budget",
+                  error_code="ResourceLimit",
+                )
+              Err(_) => return api_error_json("invalid GeoJSON geometry object")
             }
           }
-          match S2Polygon::from_loops(loops) {
-            Ok(p) => p
-            Err(_) => return api_error_json("invalid polygon nesting")
+        }
+      } else if has_coords {
+        // Strict RFC 7946 Polygon `coordinates` array (`[ext, hole1, ...]`) (B22, M6).
+        match obj.get("coordinates").unwrap() {
+          Array(rings_json) =>
+            match
+              parse_single_geojson_polygon_coords(
+                rings_json,
+                MAX_POLYGON_LOOPS,
+                MAX_LOOP_VERTICES,
+              ) {
+              Ok(comp) =>
+                match
+                  build_s2_polygon_from_geojson_components(
+                    [comp],
+                    MAX_POLYGON_LOOPS,
+                    MAX_POLYGON_TOTAL_VERTICES,
+                  ) {
+                  Ok(p) => p
+                  Err(ResourceLimit) =>
+                    return api_error_json(
+                      "polygon exceeds resource budget",
+                      error_code="ResourceLimit",
+                    )
+                  Err(_) => return api_error_json("invalid polygon nesting")
+                }
+              Err(ResourceLimit) =>
+                return api_error_json(
+                  "polygon exceeds resource budget",
+                  error_code="ResourceLimit",
+                )
+              Err(_) =>
+                return api_error_json(
+                  "invalid RFC 7946 Polygon coordinates array",
+                )
+            }
+          _ => return api_error_json("coordinates must be an array of rings")
+        }
+      } else {
+        // Custom open-ring shorthand `rings: [[[lat, lng], ...], ...]` (or `lng_first: true`).
+        let lng_first = match req_bool_strict(obj, "lng_first", false) {
+          Ok(v) => v
+          Err(e) => return api_error_json(e)
+        }
+        match obj.get("rings").unwrap() {
+          Array(raw_rings) => {
+            if raw_rings.length() > MAX_POLYGON_LOOPS {
+              return api_error_json(
+                "polygon ring count exceeds budget",
+                error_code="ResourceLimit",
+              )
+            }
+            let loops : Array[S2Loop] = []
+            let mut total_verts = 0
+            for r = 0; r < raw_rings.length(); r = r + 1 {
+              match raw_rings[r] {
+                Array(items) => {
+                  total_verts = total_verts + items.length()
+                  if total_verts > MAX_POLYGON_TOTAL_VERTICES {
+                    return api_error_json(
+                      "polygon vertex count exceeds budget",
+                      error_code="ResourceLimit",
+                    )
+                  }
+                  let deg_pts : Array[(Double, Double)] = []
+                  for i = 0; i < items.length(); i = i + 1 {
+                    match parse_lat_lng_pair_strict(items[i], lng_first) {
+                      Ok(ll) =>
+                        if deg_pts.length() == 0 ||
+                          deg_pts[deg_pts.length() - 1] != ll {
+                          deg_pts.push(ll)
+                        }
+                      Err(e) => return api_error_json(e)
+                    }
+                  }
+                  if deg_pts.length() > 1 &&
+                    deg_pts[deg_pts.length() - 1] == deg_pts[0] {
+                    let _ = deg_pts.pop()
+                  }
+                  match S2Loop::from_lat_lng_degrees(deg_pts) {
+                    Ok(l) => loops.push(l.normalize())
+                    Err(ResourceLimit) =>
+                      return api_error_json(
+                        "ring exceeds vertex budget",
+                        error_code="ResourceLimit",
+                      )
+                    Err(_) => return api_error_json("invalid polygon ring")
+                  }
+                }
+                _ => return api_error_json("each ring must be an array")
+              }
+            }
+            match S2Polygon::from_loops(loops) {
+              Ok(p) => p
+              Err(ResourceLimit) =>
+                return api_error_json(
+                  "polygon exceeds resource budget",
+                  error_code="ResourceLimit",
+                )
+              Err(_) => return api_error_json("invalid polygon nesting")
+            }
           }
+          _ => return api_error_json("rings must be an array")
         }
       }
-      let ids = coverer.cover_polygon(poly, interior~)
+      let ids = match
+        (if interior {
+          coverer.get_interior_covering_checked(
+            poly,
+            max_work~,
+            max_output_cells~,
+          )
+        } else {
+          coverer.get_covering_checked(poly, max_work~, max_output_cells~)
+        }) {
+        Ok(arr) => arr
+        Err(ResourceLimit) =>
+          return api_error_json(
+            "covering exceeded resource budget",
+            error_code="ResourceLimit",
+          )
+        Err(_) => return api_error_json("covering failed")
+      }
       let samples : Array[S2Point] = []
       let c = poly.centroid()
       if c.norm2() > 0.0 {
         samples.push(c.normalize())
       }
-      // Sample midpoints slightly shifted inside each shell.
       for i = 0; i < poly.loops.length(); i = i + 1 {
         let nl = poly.loops[i]
         if (nl.depth & 1) == 0 && nl.ring.num_vertices() >= 3 {
@@ -498,112 +941,216 @@ pub fn api_cover_query(json_request : String) -> String {
           }
         }
       }
-      let verified = verify_covering_samples(poly, ids, interior, samples)
+      let verification = verify_covering_honest(poly, ids, interior, samples)
       build_cover_response_json(
         "polygon",
         interior,
         ids,
-        poly.area(),
-        verified,
+        Some(poly.area()),
+        verification,
         Some(polygon_to_geojson_json(poly)),
       )
     }
     "route" => {
-      let corridor_km = match req_num(obj, "corridor_km") {
-        Some(v) => v
-        None =>
-          match req_num(obj, "radius_km") {
-            Some(v) => v
-            None =>
-              match req_num(obj, "radius_meters") {
-                Some(m) => m / 1000.0
-                None => 50.0
-              }
+      let radius_rad = match
+        req_num_aliases_strict(obj, [
+          "corridor_km", "radius_km", "radius_meters",
+        ]) {
+        Err(e) => return api_error_json(e)
+        Ok(None) => 50.0 / EARTH_RADIUS_KM
+        Ok(Some((key, raw_val))) => {
+          if raw_val < 0.0 {
+            return api_error_json("corridor width must be non-negative")
           }
-      }
-      if corridor_km < 0.0 {
-        return api_error_json("corridor_km must be non-negative")
-      }
-      let pts : Array[S2Point] = []
-      match obj.get("points") {
-        Some(Array(arr)) => {
-          let lng_first = req_bool(obj, "lng_first", false)
-          for i = 0; i < arr.length(); i = i + 1 {
-            match parse_lat_lng_pair_json(arr[i], lng_first) {
-              Some(pt) => pts.push(pt)
-              None => return api_error_json("invalid route waypoint")
+          if key == "radius_meters" {
+            if raw_val >= @math.PI * EARTH_RADIUS_METERS {
+              @math.PI
+            } else {
+              raw_val / EARTH_RADIUS_METERS
             }
+          } else if raw_val >= @math.PI * EARTH_RADIUS_KM {
+            @math.PI
+          } else {
+            raw_val / EARTH_RADIUS_KM
           }
         }
-        _ =>
-          // Support two-endpoint form: a_lat, a_lng, b_lat, b_lng.
-          match
-            (
-              req_num(obj, "a_lat"),
-              req_num(obj, "a_lng"),
-              req_num(obj, "b_lat"),
-              req_num(obj, "b_lng"),
-            ) {
-            (Some(alat), Some(alng), Some(blat), Some(blng)) => {
-              if alat < -90.0 || alat > 90.0 || blat < -90.0 || blat > 90.0 {
-                return api_error_json("route latitude out of range")
-              }
-              pts.push(S2LatLng::from_degrees(alat, alng).to_point())
-              pts.push(S2LatLng::from_degrees(blat, blng).to_point())
-            }
-            _ =>
+      }
+      let has_points = obj.get("points") is Some(_)
+      let has_ab = obj.get("a_lat") is Some(_) ||
+        obj.get("a_lng") is Some(_) ||
+        obj.get("b_lat") is Some(_) ||
+        obj.get("b_lng") is Some(_)
+      if has_points && has_ab {
+        return api_error_json(
+          "route mode accepts either points or (a_lat, a_lng, b_lat, b_lng), not both",
+        )
+      }
+      let deg_waypoints : Array[(Double, Double)] = []
+      if has_points {
+        let lng_first = match req_bool_strict(obj, "lng_first", false) {
+          Ok(v) => v
+          Err(e) => return api_error_json(e)
+        }
+        match obj.get("points").unwrap() {
+          Array(arr) => {
+            if arr.length() > MAX_POLYLINE_POINTS {
               return api_error_json(
-                "route mode requires points array or (a_lat, a_lng, b_lat, b_lng)",
+                "route waypoint count exceeds budget",
+                error_code="ResourceLimit",
               )
+            }
+            for i = 0; i < arr.length(); i = i + 1 {
+              match parse_lat_lng_pair_strict(arr[i], lng_first) {
+                Ok(ll) => deg_waypoints.push(ll)
+                Err(e) => return api_error_json(e)
+              }
+            }
           }
+          _ => return api_error_json("points must be an array")
+        }
+      } else {
+        let alat = match req_opt_num_strict(obj, "a_lat") {
+          Ok(Some(v)) => v
+          Ok(None) => return api_error_json("route requires points or a_lat")
+          Err(e) => return api_error_json(e)
+        }
+        let alng = match req_opt_num_strict(obj, "a_lng") {
+          Ok(Some(v)) => v
+          Ok(None) => return api_error_json("route requires points or a_lng")
+          Err(e) => return api_error_json(e)
+        }
+        let blat = match req_opt_num_strict(obj, "b_lat") {
+          Ok(Some(v)) => v
+          Ok(None) => return api_error_json("route requires points or b_lat")
+          Err(e) => return api_error_json(e)
+        }
+        let blng = match req_opt_num_strict(obj, "b_lng") {
+          Ok(Some(v)) => v
+          Ok(None) => return api_error_json("route requires points or b_lng")
+          Err(e) => return api_error_json(e)
+        }
+        if alat < -90.0 ||
+          alat > 90.0 ||
+          blat < -90.0 ||
+          blat > 90.0 ||
+          alng < -180.0 ||
+          alng > 180.0 ||
+          blng < -180.0 ||
+          blng > 180.0 {
+          return api_error_json(
+            "route coordinates out of range [-90, 90] x [-180, 180]",
+            error_code="InvalidCoordinates",
+          )
+        }
+        deg_waypoints.push((alat, alng))
+        deg_waypoints.push((blat, blng))
       }
-      if pts.length() == 0 {
-        return api_error_json("route requires at least 1 point")
+      if deg_waypoints.length() == 0 {
+        return api_error_json("route requires at least 1 waypoint")
       }
-      let radius_rad = corridor_km * 1000.0 / EARTH_RADIUS_METERS
+      // Check geographic antipodes prior to trig conversion (M4).
+      let pts : Array[S2Point] = []
+      let mut prev_deg : (Double, Double)? = None
+      for i = 0; i < deg_waypoints.length(); i = i + 1 {
+        let cur = deg_waypoints[i]
+        match prev_deg {
+          Some(prev) => {
+            if prev == cur {
+              continue
+            }
+            if are_geographic_antipodes(prev.0, prev.1, cur.0, cur.1) {
+              return api_error_json(
+                "route contains antipodal consecutive waypoints",
+                error_code="AntipodalEdge",
+              )
+            }
+          }
+          None => ()
+        }
+        prev_deg = Some(cur)
+        pts.push(S2LatLng::from_degrees(cur.0, cur.1).to_point())
+      }
       let radius_angle = S1Angle::from_radians(radius_rad)
-      let corridor = S2PolylineCorridor::new(pts, radius_angle)
-      let ids = coverer.get_covering_internal(corridor, interior)
-      // Sample waypoints + midpoints along each great-circle segment.
+      let corridor = match S2PolylineCorridor::new_checked(pts, radius_angle) {
+        Ok(c) => c
+        Err(AntipodalEdge(_)) =>
+          return api_error_json(
+            "route contains antipodal consecutive waypoints",
+            error_code="AntipodalEdge",
+          )
+        Err(ResourceLimit) =>
+          return api_error_json(
+            "route exceeds waypoint budget",
+            error_code="ResourceLimit",
+          )
+        Err(_) => return api_error_json("invalid route parameters")
+      }
+      let ids = if interior && corridor.radius.length2 <= 0.0 {
+        []
+      } else {
+        match
+          coverer.get_covering_internal_checked(
+            corridor, interior, max_work, max_output_cells,
+          ) {
+          Ok(arr) => arr
+          Err(ResourceLimit) =>
+            return api_error_json(
+              "covering exceeded resource budget",
+              error_code="ResourceLimit",
+            )
+          Err(_) => return api_error_json("covering failed")
+        }
+      }
       let samples : Array[S2Point] = []
-      let line_coords : Array[Json] = []
-      let mut total_arc = 0.0
-      for i = 0; i < pts.length(); i = i + 1 {
-        samples.push(pts[i])
-        let ll = S2LatLng::from_point(pts[i])
-        line_coords.push(json_coord(ll.lng_degrees(), ll.lat_degrees()))
-        if i + 1 < pts.length() {
-          let a = pts[i]
-          let b = pts[i + 1]
-          let seg_len = a.angle(b)
-          total_arc = total_arc + seg_len
-          let mid = a.add(b)
+      for i = 0; i < corridor.points.length(); i = i + 1 {
+        samples.push(corridor.points[i])
+        if i + 1 < corridor.points.length() {
+          let mid = corridor.points[i].add(corridor.points[i + 1])
           if mid.norm2() > 0.0 {
             samples.push(mid.normalize())
           }
         }
       }
-      // Exact spherical capsule area estimate: 2 * L * sin(r) + 2*pi*(1 - cos(r)).
-      let r_clamped = Double::min(m_pi_2, radius_rad)
-      let region_area_sr = Double::min(
-        4.0 * @math.PI,
-        2.0 * total_arc * @math.sin(r_clamped) +
-        2.0 * @math.PI * (1.0 - @math.cos(r_clamped)),
+      // Honest exact spherical area for route corridor (B24):
+      // - full radius >= pi -> 4*pi
+      // - 1 distinct waypoint -> exact S2Cap area (e.g. 120 deg -> 3*pi)
+      // - 2 distinct waypoints with r <= pi/2 -> exact single-segment capsule
+      //   2 * L * sin(r) + 4 * pi * sin^2(r/2) (cancellation-free!)
+      // - multi-segment routes (e.g. [A, B, A]) or r > pi/2 on segments -> None (JSON null).
+      let region_area_sr : Double? = if radius_rad >= @math.PI {
+        Some(4.0 * @math.PI)
+      } else if corridor.points.length() == 1 {
+        Some(S2Cap::from_center_angle(corridor.points[0], radius_angle).area())
+      } else if corridor.points.length() == 2 && radius_rad <= m_pi_2 {
+        let seg_len = corridor.points[0].angle(corridor.points[1])
+        let sin_half = @math.sin(0.5 * radius_rad)
+        let cap_area = 4.0 * @math.PI * sin_half * sin_half
+        Some(
+          Double::min(
+            4.0 * @math.PI,
+            2.0 * seg_len * @math.sin(radius_rad) + cap_area,
+          ),
+        )
+      } else {
+        None
+      }
+      let verification = verify_covering_honest(
+        corridor, ids, interior, samples,
       )
-      let verified = verify_covering_samples(corridor, ids, interior, samples)
-      let route_geom : Map[String, Json] = Map([])
-      route_geom["type"] = Json::string("LineString")
-      route_geom["coordinates"] = Json::array(line_coords)
+      // Dimension-aware + geodesic-tessellated + antimeridian-cut route geometry (M8, M12).
+      let route_geom = geodesic_polyline_to_geojson_geom(corridor.points)
       let route_props : Map[String, Json] = Map([])
       route_props["kind"] = Json::string("s2_route")
-      route_props["corridor_km"] = Json::number(corridor_km)
+      route_props["corridor_km"] = safe_json_number(
+        radius_rad * EARTH_RADIUS_KM,
+      )
       build_cover_response_json(
         "route",
         interior,
         ids,
         region_area_sr,
-        verified,
-        Some(make_feature_json(Json::object(route_geom), route_props)),
+        verification,
+        Some(make_feature_json(route_geom, route_props)),
       )
     }
     _ => api_error_json("unsupported mode: " + mode)

@@ -9,11 +9,31 @@ import {
 // Values
 pub const DBL_EPSILON : Double = 2.220446049250313e-16
 
+pub const DEFAULT_COVERER_MAX_OUTPUT_CELLS : Int32 = 100000
+
+pub const DEFAULT_COVERER_MAX_WORK : Int32 = 200000
+
+pub const DEFAULT_MAX_DENORMALIZE_CELLS : Int32 = 100000
+
 pub const EARTH_RADIUS_METERS : Double = 6371010.0
+
+pub const GEOJSON_TESSELLATION_TOLERANCE_DEG : Double = 0.01
 
 pub const LIMIT_IJ : Int32 = 1073741824
 
 pub const MAX_CELL_LEVEL : Int32 = 30
+
+pub const MAX_GEOJSON_BYTES : Int32 = 2097152
+
+pub const MAX_GEOJSON_SEGMENTS : Int32 = 4096
+
+pub const MAX_LOOP_VERTICES : Int32 = 8192
+
+pub const MAX_POLYGON_LOOPS : Int32 = 512
+
+pub const MAX_POLYGON_TOTAL_VERTICES : Int32 = 16384
+
+pub const MAX_POLYLINE_POINTS : Int32 = 4096
 
 pub const MAX_SI_TI : UInt32 = 2147483648
 
@@ -58,6 +78,8 @@ pub fn classify_crossing(S2Point, S2Point, S2Point, S2Point) -> CrossingResult
 pub fn closest_level_for_edge(Double) -> Int32
 
 pub fn crossing_sign(S2Point, S2Point, S2Point, S2Point) -> Int32
+
+pub fn debug_sort_coverer_priorities(Array[(Int32, Int32, Int32, S2CellId)], Int32) -> Array[S2CellId]
 
 pub fn edge_or_vertex_crossing(S2Point, S2Point, S2Point, S2Point) -> Bool
 
@@ -127,6 +149,8 @@ pub fn parse_geojson_point(String) -> Result[S2Point, S2Error]
 
 pub fn parse_geojson_polygon(String) -> Result[S2Polygon, S2Error]
 
+pub fn parse_geojson_polygon_with_limit(String, max_bytes? : Int32, max_loops? : Int32, max_total_vertices? : Int32) -> Result[S2Polygon, S2Error]
+
 pub fn point_to_edge_distance(S2Point, S2Point, S2Point) -> S1ChordAngle
 
 pub fn polygon_to_geojson(S2Polygon) -> String
@@ -160,6 +184,8 @@ pub fn turn_angle(S2Point, S2Point, S2Point) -> Double
 pub fn uv_to_st(Double) -> Double
 
 pub fn valid_face_xyz_to_uv(Int32, S2Point) -> (Double, Double)
+
+pub fn[R : S2Region] verify_exterior_covering_sound(R, S2CellUnion, max_steps? : Int32) -> Bool?
 
 pub fn version() -> String
 
@@ -350,11 +376,17 @@ pub fn S2Cap::contains_point(Self, S2Point) -> Bool
 pub fn S2Cap::empty() -> Self
 pub fn S2Cap::expanded(Self, S1Angle) -> Self
 pub fn S2Cap::from_center_angle(S2Point, S1Angle) -> Self
+pub fn S2Cap::from_center_angle_checked(S2Point, S1Angle) -> Result[Self, S2Error]
 pub fn S2Cap::from_center_area(S2Point, Double) -> Self
+pub fn S2Cap::from_center_area_checked(S2Point, Double) -> Result[Self, S2Error]
 pub fn S2Cap::from_center_chord_angle(S2Point, S1ChordAngle) -> Self
+pub fn S2Cap::from_center_chord_angle_checked(S2Point, S1ChordAngle) -> Result[Self, S2Error]
 pub fn S2Cap::from_center_height(S2Point, Double) -> Self
+pub fn S2Cap::from_center_height_checked(S2Point, Double) -> Result[Self, S2Error]
 pub fn S2Cap::from_center_meters(S2Point, Double) -> Self
+pub fn S2Cap::from_center_meters_checked(S2Point, Double) -> Result[Self, S2Error]
 pub fn S2Cap::from_point(S2Point) -> Self
+pub fn S2Cap::from_point_checked(S2Point) -> Result[Self, S2Error]
 pub fn S2Cap::full() -> Self
 pub fn S2Cap::get_cap_bound(Self) -> Self
 pub fn S2Cap::get_cell_union_bound(Self) -> Array[S2CellId]
@@ -483,11 +515,13 @@ pub fn S2CellUnion::contains_id(Self, S2CellId) -> Bool
 pub fn S2CellUnion::contains_point(Self, S2Point) -> Bool
 pub fn S2CellUnion::contains_union(Self, Self) -> Bool
 pub fn S2CellUnion::denormalize(Self, Int32, Int32) -> Array[S2CellId]
+pub fn S2CellUnion::denormalize_checked(Self, Int32, Int32, max_cells? : Int32) -> Result[Array[S2CellId], S2Error]
 pub fn S2CellUnion::difference(Self, Self) -> Self
 pub fn S2CellUnion::empty() -> Self
 pub fn S2CellUnion::exact_area(Self) -> Double
 pub fn S2CellUnion::from_ids(Array[S2CellId]) -> Self
 pub fn S2CellUnion::from_ids_raw(Array[S2CellId]) -> Self
+pub fn S2CellUnion::from_ids_verbatim(Array[S2CellId]) -> Result[Self, S2Error]
 pub fn S2CellUnion::from_tokens(Array[String]) -> Result[Self, S2Error]
 pub fn S2CellUnion::get_cap_bound(Self) -> S2Cap
 pub fn S2CellUnion::get_cell_union_bound(Self) -> Array[S2CellId]
@@ -562,6 +596,7 @@ pub fn S2LatLngRect::expanded(Self, S2LatLng) -> Self
 pub fn S2LatLngRect::expanded_by_distance(Self, S1Angle) -> Self
 pub fn S2LatLngRect::from_center_size(S2LatLng, S2LatLng) -> Self
 pub fn S2LatLngRect::from_degrees(Double, Double, Double, Double) -> Self
+pub fn S2LatLngRect::from_degrees_checked(Double, Double, Double, Double) -> Result[Self, S2Error]
 pub fn S2LatLngRect::from_point(S2LatLng) -> Self
 pub fn S2LatLngRect::from_point_pair(S2LatLng, S2LatLng) -> Self
 pub fn S2LatLngRect::full() -> Self
@@ -603,6 +638,7 @@ pub fn S2Loop::empty() -> Self
 pub fn S2Loop::from_cell(S2Cell) -> Self
 pub fn S2Loop::from_lat_lng_degrees(Array[(Double, Double)]) -> Result[Self, S2Error]
 pub fn S2Loop::from_points(Array[S2Point]) -> Result[Self, S2Error]
+pub fn S2Loop::from_points_with_limit(Array[S2Point], max_vertices? : Int32) -> Result[Self, S2Error]
 pub fn S2Loop::full() -> Self
 pub fn S2Loop::get_cap_bound(Self) -> S2Cap
 pub fn S2Loop::get_cell_union_bound(Self) -> Array[S2CellId]
@@ -662,12 +698,14 @@ pub fn S2Polygon::contains_point(Self, S2Point) -> Bool
 pub fn S2Polygon::empty() -> Self
 pub fn S2Polygon::from_loop(S2Loop) -> Self
 pub fn S2Polygon::from_loops(Array[S2Loop]) -> Result[Self, S2Error]
+pub fn S2Polygon::from_loops_with_limit(Array[S2Loop], max_loops? : Int32, max_total_vertices? : Int32) -> Result[Self, S2Error]
 pub fn S2Polygon::from_oriented_lat_lng_degrees(Array[Array[(Double, Double)]]) -> Result[Self, S2Error]
 pub fn S2Polygon::from_oriented_rings(Array[Array[S2Point]]) -> Result[Self, S2Error]
 pub fn S2Polygon::get_cap_bound(Self) -> S2Cap
 pub fn S2Polygon::get_cell_union_bound(Self) -> Array[S2CellId]
 pub fn S2Polygon::get_rect_bound(Self) -> S2LatLngRect
 pub fn S2Polygon::is_empty(Self) -> Bool
+pub fn S2Polygon::is_full(Self) -> Bool
 pub fn S2Polygon::may_intersect(Self, S2Cell) -> Bool
 pub fn S2Polygon::num_loops(Self) -> Int32
 pub impl S2Region for S2Polygon
@@ -680,13 +718,17 @@ pub fn S2RegionCoverer::cover_cap(Self, S2Cap, interior? : Bool) -> Array[S2Cell
 pub fn S2RegionCoverer::cover_loop(Self, S2Loop, interior? : Bool) -> Array[S2CellId]
 pub fn S2RegionCoverer::cover_polygon(Self, S2Polygon, interior? : Bool) -> Array[S2CellId]
 pub fn S2RegionCoverer::cover_polyline(Self, Array[S2Point], S1Angle, interior? : Bool) -> Array[S2CellId]
+pub fn S2RegionCoverer::cover_polyline_checked(Self, Array[S2Point], S1Angle, interior? : Bool, max_work? : Int32, max_output_cells? : Int32) -> Result[Array[S2CellId], S2Error]
 pub fn S2RegionCoverer::cover_rect(Self, S2LatLngRect, interior? : Bool) -> Array[S2CellId]
 pub fn S2RegionCoverer::default() -> Self
 pub fn[R : S2Region] S2RegionCoverer::get_cell_union(Self, R) -> S2CellUnion
 pub fn[R : S2Region] S2RegionCoverer::get_covering(Self, R) -> Array[S2CellId]
+pub fn[R : S2Region] S2RegionCoverer::get_covering_checked(Self, R, max_work? : Int32, max_output_cells? : Int32) -> Result[Array[S2CellId], S2Error]
 pub fn[R : S2Region] S2RegionCoverer::get_fast_covering(Self, R) -> Array[S2CellId]
+pub fn[R : S2Region] S2RegionCoverer::get_fast_covering_checked(Self, R, max_output_cells? : Int32) -> Result[Array[S2CellId], S2Error]
 pub fn[R : S2Region] S2RegionCoverer::get_interior_cell_union(Self, R) -> S2CellUnion
 pub fn[R : S2Region] S2RegionCoverer::get_interior_covering(Self, R) -> Array[S2CellId]
+pub fn[R : S2Region] S2RegionCoverer::get_interior_covering_checked(Self, R, max_work? : Int32, max_output_cells? : Int32) -> Result[Array[S2CellId], S2Error]
 pub fn S2RegionCoverer::new(CovererOptions) -> Result[Self, S2Error]
 pub fn S2RegionCoverer::options(Self) -> CovererOptions
 pub fn S2RegionCoverer::true_max_level(Self) -> Int32
