@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.wasm binary
+web/engine/* linguist-generated=true linguist-vendored=true linguist-detectable=false
+web/engine/moons2.js linguist-generated=true linguist-vendored=true linguist-detectable=false
+web/engine/moons2.wasm linguist-generated=true linguist-vendored=true linguist-detectable=false

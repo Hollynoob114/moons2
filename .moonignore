@@ -1,0 +1,10 @@
+web/
+docs/
+scripts/
+README.md
+README_ZH.md
+.github/
+.githooks/
+.hallmark/
+.serena/
+AGENTS.md

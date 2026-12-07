@@ -1,0 +1,93 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: false
+    steps:
+      - name: Preserve LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC for native release builds
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - name: moon check (all targets, deny-warn)
+        run: moon check --deny-warn --target all
+
+      - name: moon fmt --check
+        run: moon fmt --check
+
+      - name: README parity check
+        shell: bash
+        run: |
+          if [ -f README.mbt.md ] && [ -f README.md ]; then
+            diff -u README.mbt.md README.md
+          fi
+
+      - name: moon test --target wasm-gc --release
+        run: moon test --target wasm-gc --release
+
+      - name: moon test --target js --release
+        run: moon test --target js --release
+
+      - name: moon test --target wasm --release
+        run: moon test --target wasm --release
+
+      - name: moon test --target native --release
+        run: moon test --target native --release
+
+  browser-smoke:
+    name: browser smoke (ubuntu-latest)
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Detect browser smoke script
+        id: smoke
+        shell: bash
+        run: |
+          if [ -f scripts/smoke-studio.mjs ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Playwright Chromium
+        if: steps.smoke.outputs.exists == 'true'
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run MoonS2 browser smoke test
+        if: steps.smoke.outputs.exists == 'true'
+        run: node scripts/smoke-studio.mjs

@@ -1,0 +1,172 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hollynoob114/moons2"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn version() -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct CovererOptions {
+  min_level : Int32
+  max_level : Int32
+  level_mod : Int32
+  max_cells : Int32
+}
+pub fn CovererOptions::default(min_level? : Int32, max_level? : Int32, level_mod? : Int32, max_cells? : Int32) -> Self
+pub impl Default for CovererOptions
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CrossingResult {
+  Disjoint
+  SharedVertex
+  ProperCrossing
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FaceIJ {
+  face : Int32
+  i : Int32
+  j : Int32
+  orientation : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FaceUV {
+  face : Int32
+  u : Double
+  v : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LoopKind {
+  EmptyLoop
+  FullLoop
+  VertexLoop
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NestedLoop {
+  ring : S2Loop
+  depth : Int32
+  parent_index : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct R1Interval {
+  lo : Double
+  hi : Double
+}
+
+#derive(Compare, Eq, @debug.Debug)
+pub(all) struct S1Angle {
+  radians : Double
+}
+
+#derive(Compare, Eq, @debug.Debug)
+pub(all) struct S1ChordAngle {
+  length2 : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S1Interval {
+  lo : Double
+  hi : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2Cap {
+  center : S2Point
+  radius : S1ChordAngle
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2Cell {
+  id : S2CellId
+  face : Int32
+  level : Int32
+  orientation : Int32
+  uv : UVRect
+}
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct S2CellId {
+  value : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2CellUnion {
+  cells : Array[S2CellId]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum S2Error {
+  InvalidCellId(UInt64)
+  InvalidToken(String)
+  InvalidFace(Int32)
+  InvalidLevel(Int32)
+  InvalidCoordinates
+  NonFiniteValue
+  ZeroVector
+  NonUnitVector
+  DuplicateVertex(Int32)
+  AntipodalEdge(Int32)
+  SelfIntersection(Int32, Int32)
+  InvalidLoopNesting
+  InvalidCovererOptions
+  ResourceLimit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2LatLng {
+  lat : S1Angle
+  lng : S1Angle
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2LatLngRect {
+  lat : R1Interval
+  lng : S1Interval
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2Loop {
+  kind : LoopKind
+  vertices : Array[S2Point]
+  origin_inside : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2Point {
+  x : Double
+  y : Double
+  z : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct S2Polygon {
+  loops : Array[NestedLoop]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UVRect {
+  u : R1Interval
+  v : R1Interval
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait S2Region {
+  fn contains_point(Self, S2Point) -> Bool
+  fn contains_cell(Self, S2Cell) -> Bool
+  fn may_intersect(Self, S2Cell) -> Bool
+  fn get_cap_bound(Self) -> S2Cap
+  fn get_rect_bound(Self) -> S2LatLngRect
+  fn get_cell_union_bound(Self) -> Array[S2CellId]
+}
