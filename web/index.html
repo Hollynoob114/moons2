@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en" data-sheet="observatory">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MoonS2 Globe Studio</title>
+  <link rel="icon" href="./moons2.ico" type="image/x-icon">
+  <meta name="description" content="Interactive 3D spherical geometry observatory for Google S2 cell indexing, region covering, and 64-bit Hilbert curve inspection in MoonBit.">
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(location.search);
+        var sheet = params.get("sheet") || localStorage.getItem("moons2.sheet") || "observatory";
+        if (sheet === "observatory" || sheet === "cyanotype" || sheet === "parchment") {
+          document.documentElement.dataset.sheet = sheet;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./studio.css">
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-group">
+          <a class="brand-mark" href="./" aria-label="MoonS2 Globe Studio">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5"></circle>
+              <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
+              <line x1="2.5" y1="12" x2="21.5" y2="12"></line>
+            </svg>
+            <h1 class="brand-title">MoonS2</h1>
+          </a>
+          <span id="engine-badge" class="engine-badge" role="status" aria-live="polite" data-state="pending">Engine pending</span>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="segmented" role="group" data-i18n-aria="aria.projection" aria-label="Map projection">
+            <button type="button" class="seg-btn" data-proj="3d" aria-pressed="true" data-i18n="proj.3d">3D Globe</button>
+            <button type="button" class="seg-btn" data-proj="2d" aria-pressed="false" data-i18n="proj.2d">2D Map</button>
+          </div>
+
+          <div class="segmented sheet-segmented" role="group" data-i18n-aria="aria.sheet" aria-label="Cartographic sheet">
+            <button type="button" class="seg-btn" data-sheet-btn="observatory" aria-pressed="true" data-i18n="sheet.observatory">Observatory</button>
+            <button type="button" class="seg-btn" data-sheet-btn="cyanotype" aria-pressed="false" data-i18n="sheet.cyanotype">Cyanotype</button>
+            <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
+          </div>
+
+          <button type="button" id="lang-toggle" class="btn-secondary" aria-label="Switch language">中文</button>
+          <button type="button" id="dock-toggle" class="btn-secondary dock-toggle-btn" aria-expanded="false" aria-controls="control-dock" data-i18n="controls.toggle">Controls</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-pane" data-i18n-aria="aria.stage" aria-label="Interactive spherical geometry stage">
+        <canvas id="globe-canvas" class="globe-canvas" role="img" data-i18n-aria="aria.canvas" aria-label="Interactive 3D orthographic globe rendering S2 geometry regions and Hilbert cells"></canvas>
+
+        <div class="preset-bar" role="toolbar" data-i18n-aria="aria.presets" aria-label="Curated S2 geometry presets">
+          <button type="button" class="preset-chip" data-preset="beijing" aria-pressed="true" data-i18n="preset.beijing">Beijing 80 km</button>
+          <button type="button" class="preset-chip" data-preset="googleplex" aria-pressed="false" data-i18n="preset.googleplex">Googleplex 10 km</button>
+          <button type="button" class="preset-chip" data-preset="fiji" aria-pressed="false" data-i18n="preset.fiji">Fiji ±180°</button>
+          <button type="button" class="preset-chip" data-preset="north_pole" aria-pressed="false" data-i18n="preset.north_pole">North Pole</button>
+          <button type="button" class="preset-chip" data-preset="trans_pacific" aria-pressed="false" data-i18n="preset.trans_pacific">Beijing to SF</button>
+          <button type="button" class="preset-chip" data-preset="ring_harbor" aria-pressed="false" data-i18n="preset.ring_harbor">Ring Harbor</button>
+        </div>
+
+        <div class="stage-hud" aria-label="Globe telemetry">
+          <span class="hud-item mono" id="hud-coords">39.9042°, 116.4074°</span>
+          <span class="hud-divider" aria-hidden="true"></span>
+          <span class="hud-item mono" id="hud-zoom">1.04×</span>
+          <span class="hud-divider" aria-hidden="true"></span>
+          <button type="button" id="btn-reset-view" class="hud-btn" data-i18n="hud.reset">Reset view</button>
+          <button type="button" id="btn-pause-curve" class="hud-btn" aria-pressed="false" data-i18n="hud.pause">Pause curve</button>
+        </div>
+
+        <section class="bit-inspector" aria-live="polite" data-i18n-aria="aria.inspector" aria-label="64-bit S2CellId inspector">
+          <div class="bit-inspector-head">
+            <h2 class="bit-inspector-title" data-i18n="inspector.title">S2CellId inspector</h2>
+            <button type="button" id="inspector-token" class="token-pill" disabled data-i18n="inspector.none">None</button>
+          </div>
+          <p id="inspector-empty" class="bit-empty" data-i18n="inspector.pending">Waiting for MoonBit WASM-GC engine to compute cell tokens.</p>
+          <dl id="inspector-meta" class="bit-meta-grid" hidden>
+            <div class="bit-meta-item">
+              <dt data-i18n="inspector.face">Face</dt>
+              <dd id="meta-face">0</dd>
+            </div>
+            <div class="bit-meta-item">
+              <dt data-i18n="inspector.level">Level</dt>
+              <dd id="meta-level">0</dd>
+            </div>
+            <div class="bit-meta-item">
+              <dt data-i18n="inspector.area">Area</dt>
+              <dd id="meta-area">0 km²</dd>
+            </div>
+          </dl>
+          <div id="inspector-bits" class="bit-layout" hidden>
+            <div class="bit-bar">
+              <span id="bits-face" class="bit-seg bit-seg-face" title="3-bit cube face">000</span>
+              <span id="bits-hilbert" class="bit-seg bit-seg-hilbert" title="Hilbert curve bits">00</span>
+              <span id="bits-sentinel" class="bit-seg bit-seg-sentinel" title="Sentinel LSB">1</span>
+              <span id="bits-zero" class="bit-seg bit-seg-zero" title="Trailing zero padding">0</span>
+            </div>
+            <div class="bit-legend">
+              <span data-i18n="inspector.legendFace">3b face</span>
+              <span data-i18n="inspector.legendHilbert">2L Hilbert</span>
+              <span data-i18n="inspector.legendSentinel">1 sentinel</span>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <aside id="control-dock" class="control-dock" data-mobile-collapsed="false" data-i18n-aria="aria.dock" aria-label="Coverer and layer controls">
+        <section class="dock-section dock-sheet-section">
+          <h2 class="dock-heading" data-i18n="dock.sheet">Sheet</h2>
+          <div class="segmented" role="group" data-i18n-aria="aria.sheet" aria-label="Cartographic sheet">
+            <button type="button" class="seg-btn" data-sheet-btn="observatory" aria-pressed="true" data-i18n="sheet.observatory">Observatory</button>
+            <button type="button" class="seg-btn" data-sheet-btn="cyanotype" aria-pressed="false" data-i18n="sheet.cyanotype">Cyanotype</button>
+            <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
+          </div>
+        </section>
+
+        <section class="dock-section">
+          <h2 class="dock-heading" data-i18n="dock.mode">Query mode</h2>
+          <div class="mode-grid" role="group" data-i18n-aria="aria.mode" aria-label="Query mode">
+            <button type="button" class="seg-btn" data-mode="cap" aria-pressed="true" data-i18n="mode.cap">Cap</button>
+            <button type="button" class="seg-btn" data-mode="rect" aria-pressed="false" data-i18n="mode.rect">Rect</button>
+            <button type="button" class="seg-btn" data-mode="polygon" aria-pressed="false" data-i18n="mode.polygon">Polygon</button>
+            <button type="button" class="seg-btn" data-mode="inspect" aria-pressed="false" data-i18n="mode.inspect">Inspect</button>
+          </div>
+
+          <div id="cap-radius-row" class="param-row">
+            <div class="param-header">
+              <label class="param-label" for="input-radius" data-i18n="param.radius">Cap radius</label>
+              <output id="val-radius" class="param-value" for="input-radius">80 km</output>
+            </div>
+            <input id="input-radius" class="range-input" type="range" min="5" max="2000" step="5" value="80">
+          </div>
+
+          <div id="inspect-level-row" class="param-row" hidden>
+            <div class="param-header">
+              <label class="param-label" for="input-inspect-level" data-i18n="param.inspectLevel">Inspect level</label>
+              <output id="val-inspect-level" class="param-value" for="input-inspect-level">12</output>
+            </div>
+            <input id="input-inspect-level" class="range-input" type="range" min="0" max="30" step="1" value="12">
+          </div>
+
+          <div id="polygon-actions" class="mode-actions" hidden>
+            <button type="button" id="btn-poly-undo" class="btn-secondary" data-i18n="poly.undo">Undo vertex</button>
+            <button type="button" id="btn-poly-clear" class="btn-secondary" data-i18n="poly.clear">Clear</button>
+          </div>
+        </section>
+
+        <section class="dock-section">
+          <h2 class="dock-heading" data-i18n="dock.coverer">Region coverer</h2>
+          <div class="param-list">
+            <div class="param-row">
+              <div class="param-header">
+                <label class="param-label" for="input-max-cells" data-i18n="param.maxCells">Max cells</label>
+                <output id="val-max-cells" class="param-value" for="input-max-cells">16</output>
+              </div>
+              <input id="input-max-cells" class="range-input" type="range" min="1" max="64" step="1" value="16">
+            </div>
+
+            <div class="param-pair">
+              <div class="param-row">
+                <div class="param-header">
+                  <label class="param-label" for="input-min-level" data-i18n="param.minLevel">Min level</label>
+                  <output id="val-min-level" class="param-value" for="input-min-level">6</output>
+                </div>
+                <input id="input-min-level" class="range-input" type="range" min="0" max="20" step="1" value="6">
+              </div>
+
+              <div class="param-row">
+                <div class="param-header">
+                  <label class="param-label" for="input-max-level" data-i18n="param.maxLevel">Max level</label>
+                  <output id="val-max-level" class="param-value" for="input-max-level">14</output>
+                </div>
+                <input id="input-max-level" class="range-input" type="range" min="0" max="24" step="1" value="14">
+              </div>
+            </div>
+          </div>
+
+          <label class="toggle-item">
+            <input id="toggle-interior" type="checkbox">
+            <span data-i18n="param.interior">Interior covering only</span>
+          </label>
+        </section>
+
+        <section class="dock-section">
+          <h2 class="dock-heading" data-i18n="dock.layers">Layers</h2>
+          <div class="toggle-list">
+            <label class="toggle-item">
+              <input id="layer-hilbert" type="checkbox" checked>
+              <span data-i18n="layer.hilbert">Hilbert curve</span>
+            </label>
+            <label class="toggle-item">
+              <input id="layer-cube" type="checkbox">
+              <span data-i18n="layer.cube">Cube faces</span>
+            </label>
+            <label class="toggle-item">
+              <input id="layer-coast" type="checkbox" checked>
+              <span data-i18n="layer.coast">Coastlines</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="dock-section">
+          <h2 class="dock-heading" data-i18n="dock.summary">Covering summary</h2>
+          <dl class="summary-grid">
+            <div class="summary-item">
+              <dt data-i18n="summary.cells">Cells</dt>
+              <dd id="stat-cells">Pending</dd>
+            </div>
+            <div class="summary-item">
+              <dt data-i18n="summary.levels">Level range</dt>
+              <dd id="stat-levels">Pending</dd>
+            </div>
+            <div class="summary-item">
+              <dt data-i18n="summary.area">Total area</dt>
+              <dd id="stat-area">Pending</dd>
+            </div>
+            <div class="summary-item">
+              <dt data-i18n="summary.time">Solve time</dt>
+              <dd id="stat-time">Pending</dd>
+            </div>
+          </dl>
+
+          <div class="action-row">
+            <button type="button" id="btn-export-geojson" class="btn-primary" data-i18n="action.export">Export GeoJSON</button>
+            <button type="button" id="btn-copy-tokens" class="btn-secondary" disabled data-i18n="action.copy">Copy tokens</button>
+          </div>
+          <p id="status-note" class="status-note" role="status" aria-live="polite"></p>
+        </section>
+
+        <details class="secondary-details">
+          <summary data-i18n="details.heading">Coordinates, tokens, and engine</summary>
+          <div class="details-body">
+            <div id="coord-editor" class="coord-grid"></div>
+            <ul id="cell-list" class="cell-list"></ul>
+            <button type="button" id="btn-reload-engine" class="btn-secondary" data-i18n="action.reloadEngine">Reconnect engine</button>
+          </div>
+        </details>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="./studio.js"></script>
+</body>
+</html>

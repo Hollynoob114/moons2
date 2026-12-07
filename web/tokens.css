@@ -1,0 +1,187 @@
+:root {
+  color-scheme: dark;
+
+  /* Spacing scale (strict Hallmark scale) */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  /* Fixed app-screen type scale (1.15 - 1.2 ratio, no fluid heads) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.35rem;
+  --text-2xl: 1.6rem;
+  --text-3xl: 1.9rem;
+  --text-display-s: 1.35rem;
+  --text-display: 1.5rem;
+  --text-section: 1.05rem;
+  --text-title: 0.9375rem;
+  --text-lead: 0.9375rem;
+
+  /* Typography: 3 offline instrument families (display, body, outlier mono for code/tokens only) */
+  --font-display: "Bahnschrift", "DIN Alternate", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-body: "Segoe UI Variable Text", "Segoe UI Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-outlier: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+  --tracking-display: -0.02em;
+
+  /* Motion tokens */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  /* Layout metrics */
+  --container: 1520px;
+  --gutter: 16px;
+  --gap-columns: 16px;
+  --section-gap-s: 64px;
+  --section-gap: 96px;
+  --section-gap-l: 120px;
+  --topbar-height: 56px;
+  --dock-width: 348px;
+  --control-height: 36px;
+
+  /* Surface geometry */
+  --radius-card: 6px;
+  --radius-control: 4px;
+  --radius-inner: 2px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+  --shadow-card: none;
+
+  /* Z-index ladder */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* Sheet 1 (Default): Observatory Night — slate-indigo paper + meridian brass accent */
+  --color-paper: oklch(15.5% 0.015 245);
+  --color-paper-2: oklch(19.5% 0.014 245);
+  --color-paper-3: oklch(24.0% 0.014 245);
+  --color-ink: oklch(93.5% 0.010 85);
+  --color-ink-2: oklch(80.0% 0.012 240);
+  --color-muted: oklch(67.0% 0.014 240);
+  --color-rule: oklch(32.0% 0.015 245);
+  --color-accent: oklch(73.0% 0.145 58);
+  --color-accent-hover: oklch(78.0% 0.140 58);
+  --color-accent-ink: oklch(16.0% 0.016 245);
+  --color-focus: oklch(79.0% 0.180 62);
+  --color-error: oklch(68.0% 0.170 25);
+  --color-success: oklch(72.0% 0.125 158);
+  --color-scrim: oklch(12.0% 0.015 245 / 0.72);
+  --color-panel-glass: oklch(18.5% 0.015 245 / 0.92);
+
+  /* Cartographic canvas tokens (Observatory Night) */
+  --globe-space: oklch(13.5% 0.015 245);
+  --globe-ocean: oklch(18.5% 0.024 246);
+  --globe-land: oklch(26.5% 0.018 240);
+  --globe-coast: oklch(52.0% 0.022 238);
+  --globe-graticule: oklch(28.5% 0.016 245);
+  --globe-meridian-special: oklch(56.0% 0.070 58);
+  --globe-cube-face: oklch(65.0% 0.075 198);
+  --globe-rim: oklch(44.0% 0.026 242);
+  --globe-cell-fill: oklch(62.0% 0.095 178);
+  --globe-cell-stroke: oklch(77.0% 0.105 178);
+  --globe-cell-active: oklch(78.0% 0.155 58);
+  --globe-hilbert: oklch(76.0% 0.150 62);
+  --globe-region: oklch(68.0% 0.165 30);
+  --globe-probe: oklch(86.0% 0.120 82);
+  --globe-bit-face: oklch(73.0% 0.145 58);
+  --globe-bit-hilbert: oklch(72.0% 0.105 178);
+  --globe-bit-sentinel: oklch(68.0% 0.165 30);
+  --globe-bit-zero: oklch(56.0% 0.014 240);
+}
+
+/* Sheet 2: Atlantis Cyanotype — archival Prussian blueprint + drafting ochre */
+[data-sheet="cyanotype"] {
+  color-scheme: dark;
+  --color-paper: oklch(22.0% 0.062 244);
+  --color-paper-2: oklch(26.5% 0.058 244);
+  --color-paper-3: oklch(31.5% 0.054 244);
+  --color-ink: oklch(95.5% 0.008 220);
+  --color-ink-2: oklch(84.5% 0.016 225);
+  --color-muted: oklch(73.5% 0.020 228);
+  --color-rule: oklch(41.0% 0.045 242);
+  --color-accent: oklch(83.0% 0.125 84);
+  --color-accent-hover: oklch(87.5% 0.120 84);
+  --color-accent-ink: oklch(20.0% 0.050 244);
+  --color-focus: oklch(87.0% 0.165 86);
+  --color-error: oklch(74.0% 0.165 26);
+  --color-success: oklch(78.0% 0.115 162);
+  --color-scrim: oklch(18.0% 0.055 244 / 0.72);
+  --color-panel-glass: oklch(25.0% 0.058 244 / 0.92);
+
+  --globe-space: oklch(19.5% 0.064 244);
+  --globe-ocean: oklch(25.5% 0.068 244);
+  --globe-land: oklch(34.0% 0.056 240);
+  --globe-coast: oklch(82.0% 0.024 222);
+  --globe-graticule: oklch(37.5% 0.048 242);
+  --globe-meridian-special: oklch(74.0% 0.085 84);
+  --globe-cube-face: oklch(80.0% 0.055 206);
+  --globe-rim: oklch(64.0% 0.042 232);
+  --globe-cell-fill: oklch(74.0% 0.075 196);
+  --globe-cell-stroke: oklch(88.0% 0.045 205);
+  --globe-cell-active: oklch(85.0% 0.135 84);
+  --globe-hilbert: oklch(84.0% 0.135 84);
+  --globe-region: oklch(74.0% 0.160 32);
+  --globe-probe: oklch(93.0% 0.085 90);
+  --globe-bit-face: oklch(83.0% 0.125 84);
+  --globe-bit-hilbert: oklch(82.0% 0.075 196);
+  --globe-bit-sentinel: oklch(74.0% 0.160 32);
+  --globe-bit-zero: oklch(65.0% 0.025 232);
+}
+
+/* Sheet 3: Atlas Parchment — cotton vellum + Prussian sea-cobalt ink */
+[data-sheet="parchment"] {
+  color-scheme: light;
+  --color-paper: oklch(94.8% 0.012 96);
+  --color-paper-2: oklch(91.4% 0.014 96);
+  --color-paper-3: oklch(87.2% 0.016 96);
+  --color-ink: oklch(21.0% 0.018 250);
+  --color-ink-2: oklch(33.5% 0.018 250);
+  --color-muted: oklch(44.5% 0.016 250);
+  --color-rule: oklch(77.5% 0.018 96);
+  --color-accent: oklch(42.0% 0.135 248);
+  --color-accent-hover: oklch(37.0% 0.140 248);
+  --color-accent-ink: oklch(96.0% 0.008 96);
+  --color-focus: oklch(44.0% 0.180 248);
+  --color-error: oklch(48.0% 0.180 26);
+  --color-success: oklch(44.0% 0.120 154);
+  --color-scrim: oklch(22.0% 0.018 250 / 0.45);
+  --color-panel-glass: oklch(93.8% 0.013 96 / 0.94);
+
+  --globe-space: oklch(93.0% 0.013 96);
+  --globe-ocean: oklch(88.5% 0.024 230);
+  --globe-land: oklch(94.5% 0.018 92);
+  --globe-coast: oklch(42.0% 0.026 245);
+  --globe-graticule: oklch(79.5% 0.020 225);
+  --globe-meridian-special: oklch(48.0% 0.095 28);
+  --globe-cube-face: oklch(46.0% 0.095 248);
+  --globe-rim: oklch(54.0% 0.032 240);
+  --globe-cell-fill: oklch(46.0% 0.115 248);
+  --globe-cell-stroke: oklch(36.0% 0.125 248);
+  --globe-cell-active: oklch(52.0% 0.165 32);
+  --globe-hilbert: oklch(46.0% 0.130 58);
+  --globe-region: oklch(50.0% 0.175 28);
+  --globe-probe: oklch(36.0% 0.140 248);
+  --globe-bit-face: oklch(42.0% 0.135 248);
+  --globe-bit-hilbert: oklch(44.0% 0.110 176);
+  --globe-bit-sentinel: oklch(50.0% 0.175 28);
+  --globe-bit-zero: oklch(55.0% 0.015 245);
+}
