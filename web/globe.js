@@ -1,12 +1,14 @@
 // High-DPI HTML5 Canvas renderer for MoonS2 Cartographic Observatory.
-// Supports 3D Orthographic Globe and 2D Equirectangular Map with exact spherical
-// horizon clipping, antimeridian splitting, 6 S2 cube faces, covered cells, and Hilbert curve.
+// Supports 3D Orthographic Globe and 2D Equirectangular Map with horizon arc
+// classification, ordered antimeridian/polar cutting, all 12 S2 cube-face edges,
+// oriented unit-normal cell picking, and on-demand cached rendering.
 
-import { WORLD_COASTLINES } from "./world_coastlines.js";
+import { WORLD_COASTLINE_FEATURES } from "./world_coastlines.js";
 
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
 const EARTH_RADIUS_KM = 6371.01;
+const MASK_64 = 0xffffffffffffffffn;
 
 // Official Google S2 cube face to unit-sphere mapping (faces 0..5).
 function faceUvToXyz(face, u, v) {
@@ -23,6 +25,17 @@ function faceUvToXyz(face, u, v) {
   }
   const len = Math.hypot(x, y, z) || 1;
   return [x / len, y / len, z / len];
+}
+
+function faceUvToCorner(face, u, v) {
+  switch (face) {
+    case 0: return [1, u, v];
+    case 1: return [-u, 1, v];
+    case 2: return [-u, -v, 1];
+    case 3: return [-1, -v, -u];
+    case 4: return [v, -1, -u];
+    default: return [v, u, -1];
+  }
 }
 
 export function latLngToXyz(latDeg, lngDeg) {
@@ -55,14 +68,19 @@ function normalize(v) {
   return [v[0] / len, v[1] / len, v[2] / len];
 }
 
-function wrapLng(lng) {
-  let x = ((lng + 180) % 360 + 360) % 360 - 180;
+export function wrapLng(lng) {
+  let x = (((lng + 180) % 360) + 360) % 360 - 180;
   if (x === -180 && lng > 0) x = 180;
   return x;
 }
 
-function slerp(a, b, t) {
+function isAntipodal(a, b) {
+  return dot(a, b) <= -1 + 1e-9;
+}
+
+function slerpSafe(a, b, t) {
   const d = Math.max(-1, Math.min(1, dot(a, b)));
+  if (d <= -1 + 1e-9) return null;
   const omega = Math.acos(d);
   if (omega < 1e-5) {
     return normalize([
@@ -88,16 +106,34 @@ function subdivideGeodesic(pointsXyz, maxStepDeg = 3.0, closed = false) {
   for (let i = 0; i < count; i++) {
     const a = pointsXyz[i];
     const b = pointsXyz[(i + 1) % pointsXyz.length];
+    if (isAntipodal(a, b)) continue;
     const angleDeg = Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * RAD;
     const steps = Math.max(1, Math.ceil(angleDeg / maxStepDeg));
     for (let s = 0; s < steps; s++) {
-      out.push(s === 0 ? a : slerp(a, b, s / steps));
+      const pt = s === 0 ? a : slerpSafe(a, b, s / steps);
+      if (pt) out.push(pt);
     }
   }
-  if (!closed) {
+  if (!closed && pointsXyz.length > 0) {
     out.push(pointsXyz[pointsXyz.length - 1]);
   }
   return out;
+}
+
+// Compute 64-bit S2CellId range_min / range_max to detect true S2 curve contiguity (B14).
+function parseCellIdBigInt(idHex) {
+  const clean = String(idHex || "").replace(/^0x/i, "").trim();
+  if (!/^[0-9a-fA-F]{16}$/.test(clean)) return null;
+  return BigInt(`0x${clean}`);
+}
+
+function areCellsContiguous(idA, idB) {
+  if (idA === null || idB === null || idA >= idB) return false;
+  const lsbA = idA & ((~idA + 1n) & MASK_64);
+  const lsbB = idB & ((~idB + 1n) & MASK_64);
+  const maxA = (idA | (lsbA - 1n)) & MASK_64;
+  const minB = (idB - (lsbB - 1n)) & MASK_64;
+  return maxA + 2n === minB;
 }
 
 // Build a spherical circle of unit-sphere points around (latDeg, lngDeg) with radiusKm.
@@ -123,32 +159,57 @@ export function sampleCapBoundary(latDeg, lngDeg, radiusKm, samples = 144) {
     ringXyz.push(p);
     ringLatLng.push(xyzToLatLng(p));
   }
-  return { ringXyz, ringLatLng, alpha };
+  return { ringXyz, ringLatLng, center, cosA, alpha };
 }
 
-// Build great-circle route center points and an approximate spherical corridor boundary.
-export function sampleRouteGeometry(aLat, aLng, bLat, bLng, corridorKm, steps = 72) {
+// Build great-circle route centerline and spherical capsule boundary at halfWidthKm from route (B15, M08).
+export function sampleRouteGeometry(aLat, aLng, bLat, bLng, halfWidthKm, steps = 72) {
   const pA = latLngToXyz(aLat, aLng);
   const pB = latLngToXyz(bLat, bLng);
+  const d = dot(pA, pB);
+
+  // Guard antipodal route (M08)
+  if (d <= -1 + 1e-9) {
+    return {
+      invalid: true,
+      arcXyz: [],
+      arcLatLng: [],
+      corridorXyz: [],
+      corridorLatLng: [],
+      containsPoint: () => false,
+    };
+  }
+
+  // Coincident endpoints collapse cleanly to a spherical cap around pA (M08)
+  if (d >= 1 - 1e-11) {
+    const cap = sampleCapBoundary(aLat, aLng, Math.max(1, halfWidthKm), 96);
+    return {
+      invalid: false,
+      arcXyz: [pA],
+      arcLatLng: [[aLat, aLng]],
+      corridorXyz: cap.ringXyz,
+      corridorLatLng: cap.ringLatLng,
+      containsPoint: (p) => dot(p, pA) >= cap.cosA,
+    };
+  }
+
   const arcXyz = [];
   const arcLatLng = [];
   for (let i = 0; i <= steps; i++) {
-    const p = slerp(pA, pB, i / steps);
-    arcXyz.push(p);
-    arcLatLng.push(xyzToLatLng(p));
+    const p = slerpSafe(pA, pB, i / steps);
+    if (p) {
+      arcXyz.push(p);
+      arcLatLng.push(xyzToLatLng(p));
+    }
   }
-  const offsetRad = Math.max(1e-4, corridorKm / EARTH_RADIUS_KM);
+  const offsetRad = Math.min(Math.PI * 0.49, Math.max(1e-4, halfWidthKm / EARTH_RADIUS_KM));
   const cosO = Math.cos(offsetRad);
   const sinO = Math.sin(offsetRad);
-  let normal = cross(pA, pB);
-  if (Math.hypot(normal[0], normal[1], normal[2]) < 1e-6) {
-    normal = [0, 0, 1];
-  } else {
-    normal = normalize(normal);
-  }
+  const normal = normalize(cross(pA, pB));
+
   const leftSide = [];
   const rightSide = [];
-  for (let i = 0; i <= steps; i++) {
+  for (let i = 0; i < arcXyz.length; i++) {
     const p = arcXyz[i];
     leftSide.push([
       p[0] * cosO + normal[0] * sinO,
@@ -161,7 +222,6 @@ export function sampleRouteGeometry(aLat, aLng, bLat, bLng, corridorKm, steps = 
       p[2] * cosO - normal[2] * sinO,
     ]);
   }
-  // Semicircular endcaps around endpoints A and B
   const startCap = [];
   const endCap = [];
   const tanA = normalize(cross(normal, pA));
@@ -180,76 +240,155 @@ export function sampleRouteGeometry(aLat, aLng, bLat, bLng, corridorKm, steps = 
       pB[1] * cosO + dB[1] * sinO,
       pB[2] * cosO + dB[2] * sinO,
     ]);
-    const dA = [
+    const dAUnit = normalize([
       -normal[0] * c - tanA[0] * s,
       -normal[1] * c - tanA[1] * s,
       -normal[2] * c - tanA[2] * s,
-    ];
+    ]);
     startCap.push([
-      pA[0] * cosO + dA[0] * sinO,
-      pA[1] * cosO + dA[1] * sinO,
-      pA[2] * cosO + dA[2] * sinO,
+      pA[0] * cosO + dAUnit[0] * sinO,
+      pA[1] * cosO + dAUnit[1] * sinO,
+      pA[2] * cosO + dAUnit[2] * sinO,
     ]);
   }
   const corridorXyz = [...leftSide, ...endCap, ...rightSide.reverse(), ...startCap];
   const corridorLatLng = corridorXyz.map(xyzToLatLng);
-  return { arcXyz, arcLatLng, corridorXyz, corridorLatLng };
+
+  const containsPoint = (p) => {
+    // Distance from p to geodesic segment (pA, pB)
+    const sinDist = Math.abs(dot(p, normal));
+    const proj = [
+      p[0] - dot(p, normal) * normal[0],
+      p[1] - dot(p, normal) * normal[1],
+      p[2] - dot(p, normal) * normal[2],
+    ];
+    const onArc = dot(cross(normal, pA), proj) >= 0 && dot(cross(pB, normal), proj) >= 0;
+    if (onArc) {
+      return sinDist <= sinO && dot(p, arcXyz[Math.floor(arcXyz.length / 2)]) > -0.5;
+    }
+    return dot(p, pA) >= cosO || dot(p, pB) >= cosO;
+  };
+
+  return { invalid: false, arcXyz, arcLatLng, corridorXyz, corridorLatLng, containsPoint };
 }
 
-// Precompute world coastline rings in both [lng, lat] and unit XYZ.
-const PREPARED_COASTLINES = WORLD_COASTLINES.map((ring) => {
-  const isAntarctica = ring.length > 8 && Math.abs(ring[0][0] - ring[ring.length - 1][0]) > 350;
-  const xyz = ring.map(([lng, lat]) => latLngToXyz(lat, lng));
-  return { ring, xyz, isAntarctica };
-});
+// Compute spherical point-in-ring parity using a deterministic reference point.
+// Computes signed solid angle around a non-coplanar ray (exact for small/medium/polar rings).
+function pointInSphericalRing(p, ringXyz, poleInsideRef) {
+  if (ringXyz.length < 3) return false;
+  // Use north pole [0,0,1] or south pole [0,0,-1] as reference with known inclusion.
+  // Ray from ref to p: count spherical crossings with each edge (a, b).
+  const ref = [0, 0, 1];
+  if (Math.abs(p[2] - 1) < 1e-10) return Boolean(poleInsideRef);
+  let inside = Boolean(poleInsideRef);
+  for (let i = 0; i < ringXyz.length; i++) {
+    const a = ringXyz[i];
+    const b = ringXyz[(i + 1) % ringXyz.length];
+    if (sphericalSegmentsCross(ref, p, a, b)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
 
-// Precompute the 12 unique edges of the 6 S2 cube faces and their 6 face centers.
-const S2_CUBE_EDGES = (() => {
-  const specs = [
-    [0, -1, -1, 1, -1],
-    [0, 1, -1, 1, 1],
-    [0, 1, 1, -1, 1],
-    [0, -1, 1, -1, -1],
-    [3, -1, -1, 1, -1],
-    [3, 1, -1, 1, 1],
-    [3, 1, 1, -1, 1],
-    [3, -1, 1, -1, -1],
-    [1, 1, -1, 1, 1],
-    [1, -1, -1, -1, 1],
-    [4, 1, -1, 1, 1],
-    [4, -1, -1, -1, 1],
-  ];
+function sphericalSegmentsCross(a, b, c, d) {
+  const ab = cross(a, b);
+  const cd = cross(c, d);
+  if (Math.hypot(ab[0], ab[1], ab[2]) < 1e-12 || Math.hypot(cd[0], cd[1], cd[2]) < 1e-12) {
+    return false;
+  }
+  const s1 = dot(ab, c);
+  const s2 = dot(ab, d);
+  if ((s1 > 0 && s2 > 0) || (s1 < 0 && s2 < 0)) return false;
+  if (s1 === 0 && s2 === 0) return false;
+  const s3 = dot(cd, a);
+  const s4 = dot(cd, b);
+  if ((s3 > 0 && s4 > 0) || (s3 < 0 && s4 < 0)) return false;
+  if (s3 === 0 && s4 === 0) return false;
+  // Require proper intersection hemisphere agreement
+  const x = cross(ab, cd);
+  const refMid = [a[0] + b[0] + c[0] + d[0], a[1] + b[1] + c[1] + d[1], a[2] + b[2] + c[2] + d[2]];
+  const sign = dot(x, refMid) >= 0 ? 1 : -1;
+  const ix = [x[0] * sign, x[1] * sign, x[2] * sign];
+  const nAb = cross(a, ix);
+  const nIb = cross(ix, b);
+  const nCd = cross(c, ix);
+  const nId = cross(ix, d);
+  return dot(nAb, ab) >= -1e-12 && dot(nIb, ab) >= -1e-12 && dot(nCd, cd) >= -1e-12 && dot(nId, cd) >= -1e-12;
+}
+
+// Determine whether North Pole [0, 0, 1] is enclosed by a closed spherical ring using
+// exact azimuth winding around the Z axis (signed longitude turn / 2*pi).
+function ringEnclosesPole(latLngRing, north = true) {
+  if (latLngRing.length < 3) return false;
+  let totalTurn = 0;
+  for (let i = 0; i < latLngRing.length; i++) {
+    const [, lng0] = latLngRing[i];
+    const [, lng1] = latLngRing[(i + 1) % latLngRing.length];
+    let d = lng1 - lng0;
+    while (d > 180) d -= 360;
+    while (d < -180) d += 360;
+    totalTurn += d;
+  }
+  if (Math.abs(totalTurn) < 180) return false;
+  // Verify hemisphere by checking average signed z of unit-sphere vertices
+  let sumZ = 0;
+  for (const [lat] of latLngRing) sumZ += Math.sin(lat * DEG);
+  return north ? sumZ > 0 : sumZ < 0;
+}
+
+// Build ALL 12 unique edges of the 6 S2 cube faces by enumerating all 4 edges on all 6 faces
+// and deduplicating by canonical integer cube corners in {-1, +1}^3 (B09).
+export const S2_CUBE_GRAPH = (() => {
   const edges = [];
   const seen = new Set();
-  for (const [f, u0, v0, u1, v1] of specs) {
-    const a = faceUvToXyz(f, u0, v0);
-    const b = faceUvToXyz(f, u1, v1);
-    const ka = a.map((n) => n.toFixed(3)).join(",");
-    const kb = b.map((n) => n.toFixed(3)).join(",");
-    const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const pts = [];
-    const steps = 28;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const p = faceUvToXyz(f, u0 + (u1 - u0) * t, v0 + (v1 - v0) * t);
-      pts.push({ xyz: p, ll: xyzToLatLng(p) });
+  const vertexDegrees = new Map();
+  const faceCorners = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ];
+  for (let f = 0; f < 6; f++) {
+    for (let e = 0; e < 4; e++) {
+      const [u0, v0] = faceCorners[e];
+      const [u1, v1] = faceCorners[(e + 1) % 4];
+      const c0 = faceUvToCorner(f, u0, v0);
+      const c1 = faceUvToCorner(f, u1, v1);
+      const k0 = c0.join(",");
+      const k1 = c1.join(",");
+      const key = k0 < k1 ? `${k0}|${k1}` : `${k1}|${k0}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      vertexDegrees.set(k0, (vertexDegrees.get(k0) || 0) + 1);
+      vertexDegrees.set(k1, (vertexDegrees.get(k1) || 0) + 1);
+      const pts = [];
+      const steps = 28;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const p = faceUvToXyz(f, u0 + (u1 - u0) * t, v0 + (v1 - v0) * t);
+        pts.push({ xyz: p, ll: xyzToLatLng(p) });
+      }
+      edges.push(pts);
     }
-    edges.push(pts);
   }
-  return edges;
+  return {
+    edges,
+    vertexCount: vertexDegrees.size,
+    vertexDegrees: Array.from(vertexDegrees.values()),
+  };
 })();
+
+const S2_CUBE_EDGES = S2_CUBE_GRAPH.edges;
 
 const S2_FACE_CENTERS = [0, 1, 2, 3, 4, 5].map((face) => {
   const xyz = faceUvToXyz(face, 0, 0);
   return { face, label: `F${face}`, xyz, ll: xyzToLatLng(xyz) };
 });
 
-// 1D Sutherland-Hodgman clip of unwrapped [lng, lat] polygon to [-180, +180].
+// 1D Sutherland-Hodgman clip of unwrapped [lng, lat] polygon to [minX, maxX].
 function clipPolyX(poly, minX, maxX) {
   let pts = poly;
-  // Clip against x >= minX
   let out = [];
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];
@@ -268,7 +407,6 @@ function clipPolyX(poly, minX, maxX) {
   }
   pts = out;
   if (pts.length < 3) return [];
-  // Clip against x <= maxX
   out = [];
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];
@@ -288,63 +426,24 @@ function clipPolyX(poly, minX, maxX) {
   return out.length >= 3 ? out : [];
 }
 
-// Unwrap a [lat, lng] ring into continuous [lng, lat] coordinates and slice across [-180, 180].
-function splitRingFor2D(latLngRing) {
-  if (latLngRing.length < 3) return [];
-  const unwrapped = [];
-  let prevLng = latLngRing[0][1];
-  unwrapped.push([prevLng, latLngRing[0][0]]);
-  for (let i = 1; i < latLngRing.length; i++) {
-    let lng = latLngRing[i][1];
-    while (lng - prevLng > 180) lng -= 360;
-    while (lng - prevLng < -180) lng += 360;
-    unwrapped.push([lng, latLngRing[i][0]]);
-    prevLng = lng;
-  }
-  // Check if the ring encircles a pole (total longitude winding near +-360)
-  const netDelta = unwrapped[unwrapped.length - 1][0] - unwrapped[0][0];
-  let closeDiff = unwrapped[0][0] - unwrapped[unwrapped.length - 1][0];
-  while (closeDiff > 180) closeDiff -= 360;
-  while (closeDiff < -180) closeDiff += 360;
-  const totalTurn = netDelta + closeDiff;
-  if (Math.abs(totalTurn) > 200) {
-    // Polar-enclosing ring: map sorted longitude band to +-90 deg pole edge.
-    const avgLat = unwrapped.reduce((s, p) => s + p[1], 0) / unwrapped.length;
-    const poleLat = avgLat >= 0 ? 90 : -90;
-    const normalized = latLngRing.map(([lat, lng]) => [wrapLng(lng), lat]);
-    normalized.sort((a, b) => a[0] - b[0]);
-    const band = [
-      [-180, poleLat],
-      [-180, normalized[0][1]],
-      ...normalized,
-      [180, normalized[normalized.length - 1][1]],
-      [180, poleLat],
-    ];
-    return [band];
-  }
-  const pieces = [];
-  for (const shift of [-360, 0, 360]) {
-    const shifted = unwrapped.map(([lng, lat]) => [lng + shift, lat]);
-    const clipped = clipPolyX(shifted, -180, 180);
-    if (clipped.length >= 3) pieces.push(clipped);
-  }
-  return pieces;
-}
-
-// Split an open [lat, lng] polyline wherever it crosses +/-180 deg.
-function splitOpenFor2D(latLngPts) {
+// Split an open or closed [lat, lng] path cleanly at +/-180 deg antimeridian crossings (B11, M12).
+// Returns array of [lng, lat] polylines that NEVER jump across the 2D map.
+export function splitEdgesFor2D(latLngPts, closed = false) {
   if (latLngPts.length < 2) return [];
+  const count = closed ? latLngPts.length : latLngPts.length - 1;
   const segments = [];
-  let cur = [[latLngPts[0][1], latLngPts[0][0]]];
-  for (let i = 1; i < latLngPts.length; i++) {
-    const [lat0, lng0] = latLngPts[i - 1];
-    const [lat1, lng1] = latLngPts[i];
+  let cur = [[wrapLng(latLngPts[0][1]), latLngPts[0][0]]];
+  for (let i = 0; i < count; i++) {
+    const [lat0, rawLng0] = latLngPts[i];
+    const [lat1, rawLng1] = latLngPts[(i + 1) % latLngPts.length];
+    const lng0 = wrapLng(rawLng0);
+    const lng1 = wrapLng(rawLng1);
     const dLng = lng1 - lng0;
     if (Math.abs(dLng) > 180) {
       const sign = dLng > 0 ? -1 : 1;
       const edge0 = sign * 180;
       const edge1 = -edge0;
-      const span = (lng1 + sign * 360) - lng0;
+      const span = lng1 + sign * 360 - lng0;
       const t = span !== 0 ? (edge0 - lng0) / span : 0.5;
       const latCross = lat0 + (lat1 - lat0) * t;
       cur.push([edge0, latCross]);
@@ -358,21 +457,125 @@ function splitOpenFor2D(latLngPts) {
   return segments;
 }
 
-// Exact spherical point-in-convex-quad test for S2 cell hit detection.
-function pointInSphericalPolygon(p, verticesXyz) {
-  const n = verticesXyz.length;
-  if (n < 3) return false;
-  let pos = 0;
-  let neg = 0;
-  for (let i = 0; i < n; i++) {
-    const a = verticesXyz[i];
-    const b = verticesXyz[(i + 1) % n];
-    const side = dot(cross(a, b), p);
-    if (side > 1e-10) pos++;
-    else if (side < -1e-10) neg++;
-    if (pos > 0 && neg > 0) return false;
+// Build ordered 2D fill polygons for an arbitrary closed [lat, lng] ring (B11).
+// Preserves exact traversal order (no longitude sorting), cuts cleanly at +/-180 deg,
+// and closes polar-enclosing rings through the enclosed pole ONLY for fill.
+function buildFillPolygonsFor2D(latLngRing, poleFlag = 0) {
+  if (latLngRing.length < 3) return [];
+  let pole = poleFlag; // +1 = North Pole enclosed, -1 = South Pole enclosed, 0 = detect
+  if (pole === 0) {
+    if (ringEnclosesPole(latLngRing, true)) pole = 1;
+    else if (ringEnclosesPole(latLngRing, false)) pole = -1;
   }
-  return pos > 0 || neg > 0;
+
+  if (pole !== 0) {
+    // Preserve exact ring traversal order across the +/-180 seam (B11)!
+    const poleLat = pole > 0 ? 90 : -90;
+    const segs = splitEdgesFor2D(latLngRing, true);
+    if (!segs.length) return [];
+    // Merge segments whose end touches the start of the first segment (seam wrap)
+    if (segs.length > 1) {
+      const first = segs[0];
+      const last = segs[segs.length - 1];
+      const endPt = last[last.length - 1];
+      const startPt = first[0];
+      if (Math.abs(endPt[0] - startPt[0]) < 1e-6 && Math.abs(endPt[1] - startPt[1]) < 1e-6) {
+        segs[0] = [...last.slice(0, -1), ...first];
+        segs.pop();
+      }
+    }
+    // Close each seam-to-seam chain cleanly through the enclosed pole along [-180, +180].
+    const polys = [];
+    for (const seg of segs) {
+      if (seg.length < 2) continue;
+      const startX = seg[0][0];
+      const endX = seg[seg.length - 1][0];
+      polys.push([...seg, [endX, poleLat], [startX, poleLat]]);
+    }
+    return polys;
+  }
+
+  // Ordinary (non-polar) ring: unwrap continuously and clip to [-180, 180] across wrap shifts.
+  const unwrapped = [];
+  let prevLng = wrapLng(latLngRing[0][1]);
+  unwrapped.push([prevLng, latLngRing[0][0]]);
+  for (let i = 1; i < latLngRing.length; i++) {
+    let lng = wrapLng(latLngRing[i][1]);
+    while (lng - prevLng > 180) lng -= 360;
+    while (lng - prevLng < -180) lng += 360;
+    unwrapped.push([lng, latLngRing[i][0]]);
+    prevLng = lng;
+  }
+  const pieces = [];
+  for (const shift of [-360, 0, 360]) {
+    const shifted = unwrapped.map(([lng, lat]) => [lng + shift, lat]);
+    const clipped = clipPolyX(shifted, -180, 180);
+    if (clipped.length >= 3) pieces.push(clipped);
+  }
+  return pieces;
+}
+
+// Precompute world coastline rings with explicit metadata and ordered 2D seam cuts (M12).
+const PREPARED_COASTLINES = WORLD_COASTLINE_FEATURES.map((feat) => {
+  const latLng = feat.points.map(([lng, lat]) => [lat, lng]);
+  const xyz = feat.points.map(([lng, lat]) => latLngToXyz(lat, lng));
+  if (feat.kind === "polar_south") {
+    const fill2D = [
+      [[-180, -90], ...feat.points, [180, -90]],
+    ];
+    const stroke2D = [feat.points];
+    return {
+      id: feat.id,
+      kind: feat.kind,
+      xyz,
+      latLng,
+      fill2D,
+      stroke2D,
+      containsPoint: (p) => pointInSphericalRing(p, xyz, false),
+    };
+  }
+  const northPole = ringEnclosesPole(latLng, true);
+  const fill2D = buildFillPolygonsFor2D(latLng, northPole ? 1 : 0);
+  const stroke2D = splitEdgesFor2D(latLng, true);
+  return {
+    id: feat.id,
+    kind: feat.kind,
+    xyz,
+    latLng,
+    fill2D,
+    stroke2D,
+    containsPoint: (p) => pointInSphericalRing(p, xyz, northPole),
+  };
+});
+
+// Precompute unit-normal inward half-space edges for exact, antipode-safe S2 cell picking (B07).
+function buildOrientedCellNormals(vertsXyz, centerXyz) {
+  const n = vertsXyz.length;
+  const normals = [];
+  for (let i = 0; i < n; i++) {
+    const a = vertsXyz[i];
+    const b = vertsXyz[(i + 1) % n];
+    let edgeN = cross(a, b);
+    const len = Math.hypot(edgeN[0], edgeN[1], edgeN[2]);
+    if (len < 1e-15) continue;
+    edgeN = [edgeN[0] / len, edgeN[1] / len, edgeN[2] / len];
+    if (dot(edgeN, centerXyz) < 0) {
+      edgeN = [-edgeN[0], -edgeN[1], -edgeN[2]];
+    }
+    normals.push(edgeN);
+  }
+  return normals;
+}
+
+// Antipode-safe, scale-aware spherical quad containment test using unit inward normals (B07).
+export function pointInOrientedCell(p, cell) {
+  if (!cell || !cell._edgeNormals || cell._edgeNormals.length < 3) return false;
+  // Same-hemisphere guard immediately rejects the antipode.
+  if (dot(p, cell._centerXyz) <= 0) return false;
+  for (let i = 0; i < cell._edgeNormals.length; i++) {
+    if (dot(cell._edgeNormals[i], p) < -1e-11) return false;
+  }
+  return true;
 }
 
 export class GlobeRenderer {
@@ -382,9 +585,10 @@ export class GlobeRenderer {
     this.callbacks = callbacks;
 
     this.projection = "3d"; // "3d" | "2d"
-    this.camera = { lng: 114.5, lat: 34.5, zoom: 1.04 };
+    this.camera = { lng: 20.0, lat: 86.0, zoom: 1.04 };
     this.pan2d = { x: 0, y: 0, zoom: 1.0 };
-    this.velocity = { lng: 0, lat: 0 };
+    // Frame-rate-independent velocity in degrees/sec (M09)
+    this.velocity = { lngPerSec: 0, latPerSec: 0 };
     this.flyAnim = null;
 
     this.layers = {
@@ -394,7 +598,9 @@ export class GlobeRenderer {
     };
 
     this.region = null;
+    this._regionCache = null;
     this.cells = [];
+    this._orderPathCache = null;
     this.hoveredCellIdx = -1;
     this.selectedCellIdx = -1;
     this.probePoint = null;
@@ -406,21 +612,27 @@ export class GlobeRenderer {
     this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.palette = {};
 
-    this.dragging = false;
+    // Active pointer tracking for safe multi-touch & pointercancel cleanup (N04)
+    this.activePointerId = null;
     this.dragMoved = false;
     this.pointerDownPos = { x: 0, y: 0 };
     this.lastPointerPos = { x: 0, y: 0 };
+    this.lastPointerTime = 0;
+
     this.lastFrameTime = performance.now();
     this.rafId = 0;
+    this._dirty = true;
+    this._disposed = false;
 
     this.width = 800;
     this.height = 600;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+    this._boundHandlers = {};
     this.refreshPalette();
     this._bindEvents();
     this.resize();
-    this._startLoop();
+    this._requestRender();
   }
 
   refreshPalette() {
@@ -445,82 +657,275 @@ export class GlobeRenderer {
       muted: get("--color-muted"),
       fontMono: get("--font-outlier"),
     };
+    this._requestRender();
+  }
+
+  getActiveZoom() {
+    return this.projection === "2d" ? this.pan2d.zoom : this.camera.zoom;
   }
 
   setProjection(proj) {
     this.projection = proj === "2d" ? "2d" : "3d";
-    this.velocity.lng = 0;
-    this.velocity.lat = 0;
+    // B17: cancel outgoing flight & inertia and publish active projection zoom immediately.
+    this.flyAnim = null;
+    this.velocity.lngPerSec = 0;
+    this.velocity.latPerSec = 0;
+    this._clamp2DPan();
+    if (this.callbacks.onZoomChange) {
+      this.callbacks.onZoomChange(this.getActiveZoom());
+    }
+    this._requestRender();
   }
 
   setLayers(nextLayers) {
     Object.assign(this.layers, nextLayers);
+    this._requestRender();
   }
 
   setHilbertPaused(paused) {
     this.hilbertPaused = Boolean(paused);
+    this._requestRender();
   }
 
   setRegion(region) {
     this.region = region;
+    this._regionCache = this._buildRegionCache(region);
+    this._requestRender();
+  }
+
+  _buildRegionCache(r) {
+    if (!r) return null;
+    if (r.type === "cap") {
+      const cap = sampleCapBoundary(r.lat, r.lng, r.radiusKm, 144);
+      const containsPoint = (p) => dot(p, cap.center) >= cap.cosA;
+      const northPole = containsPoint([0, 0, 1]);
+      const southPole = containsPoint([0, 0, -1]);
+      const poleFlag = northPole ? 1 : southPole ? -1 : 0;
+      return {
+        type: "cap",
+        centerXyz: cap.center,
+        ringXyz: cap.ringXyz,
+        fill2D: buildFillPolygonsFor2D(cap.ringLatLng, poleFlag),
+        stroke2D: splitEdgesFor2D(cap.ringLatLng, true),
+        containsPoint,
+      };
+    }
+    if (r.type === "rect") {
+      const ringXyz = this._sampleRectXyz(r.swLat, r.swLng, r.neLat, r.neLng);
+      const containsPoint = (p) => {
+        const [lat, lng] = xyzToLatLng(p);
+        if (lat < r.swLat || lat > r.neLat) return false;
+        const w = wrapLng(lng);
+        return r.swLng <= r.neLng ? w >= r.swLng && w <= r.neLng : w >= r.swLng || w <= r.neLng;
+      };
+      const ranges =
+        r.swLng <= r.neLng
+          ? [[r.swLng, r.neLng]]
+          : [
+              [r.swLng, 180],
+              [-180, r.neLng],
+            ];
+      return {
+        type: "rect",
+        ringXyz,
+        ranges,
+        swLat: r.swLat,
+        neLat: r.neLat,
+        containsPoint,
+      };
+    }
+    if (r.type === "polygon") {
+      const rings = [];
+      for (const ring of r.rings || []) {
+        if (!Array.isArray(ring) || ring.length < 2) continue;
+        const ptsXyz = ring.map(([lat, lng]) => latLngToXyz(lat, lng));
+        const closed = ring.length >= 3;
+        const subXyz = subdivideGeodesic(ptsXyz, 2.5, closed);
+        const subLl = subXyz.map(xyzToLatLng);
+        const northPole = closed ? ringEnclosesPole(subLl, true) : false;
+        const southPole = closed ? ringEnclosesPole(subLl, false) : false;
+        const poleFlag = northPole ? 1 : southPole ? -1 : 0;
+        rings.push({
+          raw: ring,
+          closed,
+          subXyz,
+          fill2D: closed ? buildFillPolygonsFor2D(subLl, poleFlag) : [],
+          stroke2D: splitEdgesFor2D(subLl, closed),
+          containsPoint: closed ? (p) => pointInSphericalRing(p, subXyz, northPole) : () => false,
+        });
+      }
+      return { type: "polygon", rings };
+    }
+    if (r.type === "route") {
+      const geom = sampleRouteGeometry(r.aLat, r.aLng, r.bLat, r.bLng, r.corridorKm, 72);
+      if (geom.invalid) {
+        return { type: "route", invalid: true };
+      }
+      const northPole = geom.containsPoint([0, 0, 1]);
+      const southPole = geom.containsPoint([0, 0, -1]);
+      const poleFlag = northPole ? 1 : southPole ? -1 : 0;
+      return {
+        type: "route",
+        invalid: false,
+        arcXyz: geom.arcXyz,
+        arcSegs2D: splitEdgesFor2D(geom.arcLatLng, false),
+        corridorXyz: geom.corridorXyz,
+        corridorFill2D: buildFillPolygonsFor2D(geom.corridorLatLng, poleFlag),
+        corridorStroke2D: splitEdgesFor2D(geom.corridorLatLng, true),
+        containsPoint: geom.containsPoint,
+        endpoints: [
+          [r.aLat, r.aLng],
+          [r.bLat, r.bLng],
+        ],
+      };
+    }
+    return null;
   }
 
   setCells(cells) {
-    this.cells = (cells || []).map((cell) => {
+    // Prepare cells with unit inward edge normals (B07), cached 2D fills/strokes (M11),
+    // and sort by unsigned 64-bit S2CellId so cell-center order is mathematically exact (B14).
+    const prepared = (cells || []).map((cell, origIdx) => {
       const vertsLatLng = cell.vertices || [];
       const vertsXyz = vertsLatLng.map(([lat, lng]) => latLngToXyz(lat, lng));
       const subdividedXyz = subdivideGeodesic(vertsXyz, 3.5, true);
+      const subdividedLatLng = subdividedXyz.map(xyzToLatLng);
       const center = cell.center || [0, 0];
       const centerXyz = latLngToXyz(center[0], center[1]);
+      const edgeNormals = buildOrientedCellNormals(vertsXyz, centerXyz);
+      const containsPoint = (p) => {
+        if (dot(p, centerXyz) <= 0) return false;
+        for (let i = 0; i < edgeNormals.length; i++) {
+          if (dot(edgeNormals[i], p) < -1e-11) return false;
+        }
+        return true;
+      };
+      const northPole = containsPoint([0, 0, 1]);
+      const southPole = containsPoint([0, 0, -1]);
+      const poleFlag = northPole ? 1 : southPole ? -1 : 0;
       return {
         ...cell,
+        _origIdx: origIdx,
+        _idBigInt: parseCellIdBigInt(cell.id_hex),
         _vertsXyz: vertsXyz,
         _subdividedXyz: subdividedXyz,
-        _subdividedLatLng: subdividedXyz.map(xyzToLatLng),
+        _subdividedLatLng: subdividedLatLng,
         _centerXyz: centerXyz,
+        _edgeNormals: edgeNormals,
+        _containsPoint: containsPoint,
+        _fill2D: buildFillPolygonsFor2D(subdividedLatLng, poleFlag),
+        _stroke2D: splitEdgesFor2D(subdividedLatLng, true),
       };
     });
+
+    // Ensure unsigned 64-bit S2CellId order for path connectors (B14)
+    const orderIndices = prepared
+      .map((_, i) => i)
+      .sort((ia, ib) => {
+        const a = prepared[ia]._idBigInt;
+        const b = prepared[ib]._idBigInt;
+        if (a === null || b === null) return ia - ib;
+        return a < b ? -1 : a > b ? 1 : ia - ib;
+      });
+
+    const segments = [];
+    const pulseXyz = [];
+    const pulseLl = [];
+    for (let k = 0; k + 1 < orderIndices.length; k++) {
+      const cellA = prepared[orderIndices[k]];
+      const cellB = prepared[orderIndices[k + 1]];
+      if (isAntipodal(cellA._centerXyz, cellB._centerXyz)) continue;
+      const contiguous = areCellsContiguous(cellA._idBigInt, cellB._idBigInt);
+      const subXyz = subdivideGeodesic([cellA._centerXyz, cellB._centerXyz], 3.0, false);
+      const subLl = subXyz.map(xyzToLatLng);
+      segments.push({
+        contiguous,
+        xyz: subXyz,
+        segs2D: splitEdgesFor2D(subLl, false),
+      });
+      for (let m = 0; m < subXyz.length; m++) {
+        pulseXyz.push(subXyz[m]);
+        pulseLl.push(subLl[m]);
+      }
+    }
+
+    this.cells = prepared;
+    this._orderPathCache = { segments, pulseXyz, pulseLl };
     this.hoveredCellIdx = -1;
     this.selectedCellIdx = -1;
+    this._requestRender();
   }
 
   setSelectedCellIndex(idx) {
     this.selectedCellIdx = idx >= 0 && idx < this.cells.length ? idx : -1;
+    this._requestRender();
   }
 
   setProbePoint(lat, lng) {
     this.probePoint = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    this._requestRender();
   }
 
   setProbedCell(cell) {
     if (!cell || !cell.vertices || cell.vertices.length < 3) {
       this.probedCell = null;
+      this._requestRender();
       return;
     }
     const vertsXyz = cell.vertices.map(([lat, lng]) => latLngToXyz(lat, lng));
     const subdividedXyz = subdivideGeodesic(vertsXyz, 3.5, true);
+    const subdividedLatLng = subdividedXyz.map(xyzToLatLng);
+    const center = cell.center || [0, 0];
+    const centerXyz = latLngToXyz(center[0], center[1]);
+    const edgeNormals = buildOrientedCellNormals(vertsXyz, centerXyz);
+    const containsPoint = (p) => {
+      if (dot(p, centerXyz) <= 0) return false;
+      for (let i = 0; i < edgeNormals.length; i++) {
+        if (dot(edgeNormals[i], p) < -1e-11) return false;
+      }
+      return true;
+    };
+    const poleFlag = containsPoint([0, 0, 1]) ? 1 : containsPoint([0, 0, -1]) ? -1 : 0;
     this.probedCell = {
       ...cell,
       _vertsXyz: vertsXyz,
       _subdividedXyz: subdividedXyz,
-      _subdividedLatLng: subdividedXyz.map(xyzToLatLng),
+      _containsPoint: containsPoint,
+      _fill2D: buildFillPolygonsFor2D(subdividedLatLng, poleFlag),
+      _stroke2D: splitEdgesFor2D(subdividedLatLng, true),
     };
+    this._requestRender();
   }
 
   flyTo(lat, lng, zoom = 1.6) {
     const targetLat = Math.max(-89.8, Math.min(89.8, lat));
     const targetLng = wrapLng(lng);
     const targetZoom = Math.max(0.85, Math.min(12, zoom));
+
+    // N09: In 2D mode, center on (lat, lng) at a bounded zoom instead of snapping back to whole world.
     if (this.projection === "2d") {
-      this.pan2d = { x: 0, y: 0, zoom: 1.0 };
+      this.flyAnim = null;
+      const nextZoom = Math.max(1.0, Math.min(8.0, Math.max(this.pan2d.zoom, Math.min(3.0, targetZoom))));
+      this.pan2d.zoom = nextZoom;
+      const box = this._get2DBaseBox();
+      const mapW = box.baseW * nextZoom;
+      const mapH = box.baseH * nextZoom;
+      const fracX = (targetLng + 180) / 360 - 0.5;
+      const fracY = (90 - targetLat) / 180 - 0.5;
+      this.pan2d.x = -fracX * mapW;
+      this.pan2d.y = -fracY * mapH;
+      this._clamp2DPan();
       if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.pan2d.zoom);
+      this._requestRender();
       return;
     }
-    this.velocity.lng = 0;
-    this.velocity.lat = 0;
+
+    this.velocity.lngPerSec = 0;
+    this.velocity.latPerSec = 0;
     if (this.reducedMotion) {
       this.camera = { lat: targetLat, lng: targetLng, zoom: targetZoom };
       if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(targetZoom);
+      this._requestRender();
       return;
     }
     let deltaLng = targetLng - this.camera.lng;
@@ -528,7 +933,7 @@ export class GlobeRenderer {
     while (deltaLng < -180) deltaLng += 360;
     this.flyAnim = {
       start: performance.now(),
-      duration: 520,
+      duration: 500,
       fromLat: this.camera.lat,
       fromLng: this.camera.lng,
       fromZoom: this.camera.zoom,
@@ -536,20 +941,62 @@ export class GlobeRenderer {
       toLng: this.camera.lng + deltaLng,
       toZoom: targetZoom,
     };
+    this._requestRender();
   }
 
-  resetView(lat = 35, lng = 110, zoom = 1.15) {
+  zoomBy(factor) {
+    this.flyAnim = null;
+    if (this.projection === "3d") {
+      this.camera.zoom = Math.max(0.8, Math.min(12.0, this.camera.zoom * factor));
+    } else {
+      this.pan2d.zoom = Math.max(1.0, Math.min(10.0, this.pan2d.zoom * factor));
+      if (this.pan2d.zoom <= 1.001) {
+        this.pan2d.zoom = 1.0;
+        this.pan2d.x = 0;
+        this.pan2d.y = 0;
+      } else {
+        this._clamp2DPan();
+      }
+    }
+    if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.getActiveZoom());
+    this._requestRender();
+  }
+
+  panBy(dLatDeg, dLngDeg) {
+    this.flyAnim = null;
+    if (this.projection === "3d") {
+      const scale = 1 / Math.max(0.8, this.camera.zoom);
+      this.camera.lat = Math.max(-89.8, Math.min(89.8, this.camera.lat + dLatDeg * scale));
+      this.camera.lng = wrapLng(this.camera.lng + dLngDeg * scale);
+    } else {
+      this.pan2d.x -= (dLngDeg / 360) * this.width * this.pan2d.zoom;
+      this.pan2d.y += (dLatDeg / 180) * this.height * this.pan2d.zoom;
+      this._clamp2DPan();
+    }
+    this._requestRender();
+  }
+
+  resetView(lat = 86, lng = 20, zoom = 1.04) {
     this.pan2d = { x: 0, y: 0, zoom: 1.0 };
+    if (this.projection === "2d") {
+      this.flyAnim = null;
+      if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.pan2d.zoom);
+      this._requestRender();
+      return;
+    }
     this.flyTo(lat, lng, zoom);
   }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    this.width = Math.max(240, Math.round(rect.width));
-    this.height = Math.max(240, Math.round(rect.height));
+    // M10: Use actual displayed CSS pixel dimensions (min 1 px) so picking and bitmap stay aligned.
+    this.width = Math.max(1, Math.round(rect.width));
+    this.height = Math.max(1, Math.round(rect.height));
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(this.width * this.dpr);
-    this.canvas.height = Math.round(this.height * this.dpr);
+    this.canvas.width = Math.max(1, Math.round(this.width * this.dpr));
+    this.canvas.height = Math.max(1, Math.round(this.height * this.dpr));
+    this._clamp2DPan();
+    this._requestRender();
   }
 
   _getCameraBasis() {
@@ -573,13 +1020,18 @@ export class GlobeRenderer {
     };
   }
 
-  _get2DBox() {
-    const padX = 20;
-    const padY = 44;
-    const availW = Math.max(180, this.width - padX * 2);
-    const availH = Math.max(90, this.height - padY * 2);
+  _get2DBaseBox() {
+    const padX = Math.min(20, this.width * 0.04);
+    const padY = Math.min(44, this.height * 0.08);
+    const availW = Math.max(1, this.width - padX * 2);
+    const availH = Math.max(1, this.height - padY * 2);
     const baseW = Math.min(availW, availH * 2);
     const baseH = baseW * 0.5;
+    return { baseW, baseH };
+  }
+
+  _get2DBox() {
+    const { baseW, baseH } = this._get2DBaseBox();
     const mapW = baseW * this.pan2d.zoom;
     const mapH = baseH * this.pan2d.zoom;
     const x0 = (this.width - mapW) * 0.5 + this.pan2d.x;
@@ -587,11 +1039,35 @@ export class GlobeRenderer {
     return { x0, y0, mapW, mapH };
   }
 
+  // M09: Clamp 2D pan directly against the projected map box so map never pans offscreen.
+  _clamp2DPan() {
+    const { baseW, baseH } = this._get2DBaseBox();
+    const mapW = baseW * this.pan2d.zoom;
+    const mapH = baseH * this.pan2d.zoom;
+    const maxPanX = Math.max(0, (mapW - Math.min(this.width, baseW) * 0.5) * 0.5);
+    const maxPanY = Math.max(0, (mapH - Math.min(this.height, baseH) * 0.5) * 0.5);
+    this.pan2d.x = Math.max(-maxPanX, Math.min(maxPanX, this.pan2d.x));
+    this.pan2d.y = Math.max(-maxPanY, Math.min(maxPanY, this.pan2d.y));
+  }
+
   project2D(lat, lng, box) {
     return [
       box.x0 + ((lng + 180) / 360) * box.mapW,
       box.y0 + ((90 - lat) / 180) * box.mapH,
     ];
+  }
+
+  // Project a geographic (lat, lng) into current canvas CSS pixel coordinates (or null if hidden).
+  latLngToScreen(lat, lng) {
+    if (this.projection === "2d") {
+      const box = this._get2DBox();
+      return this.project2D(lat, wrapLng(lng), box);
+    }
+    const cam = this._getCameraBasis();
+    const p = latLngToXyz(lat, lng);
+    const c = this._projectCam(p, cam);
+    if (c[2] < 0) return null;
+    return [cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius];
   }
 
   screenToLatLng(sx, sy) {
@@ -618,63 +1094,106 @@ export class GlobeRenderer {
     return xyzToLatLng(p);
   }
 
+  // B07: Antipode-safe, scale-aware cell picker with deterministic smallest-area tie-breaking.
   pickCellAt(lat, lng) {
     if (!this.cells.length) return -1;
     const p = latLngToXyz(lat, lng);
+    let bestIdx = -1;
+    let bestArea = Infinity;
     for (let i = 0; i < this.cells.length; i++) {
-      if (pointInSphericalPolygon(p, this.cells[i]._vertsXyz)) {
-        return i;
+      if (pointInOrientedCell(p, this.cells[i])) {
+        const area = Number.isFinite(this.cells[i].area_km2) ? this.cells[i].area_km2 : Infinity;
+        if (bestIdx === -1 || area < bestArea) {
+          bestIdx = i;
+          bestArea = area;
+        }
       }
     }
-    return -1;
+    return bestIdx;
+  }
+
+  getDebugMetrics() {
+    return {
+      cubeEdgeCount: S2_CUBE_GRAPH.edges.length,
+      cubeVertexCount: S2_CUBE_GRAPH.vertexCount,
+      cubeVertexDegrees: S2_CUBE_GRAPH.vertexDegrees.slice(),
+      width: this.width,
+      height: this.height,
+      dpr: this.dpr,
+      zoom: this.getActiveZoom(),
+      projection: this.projection,
+      orderSegmentCount: this._orderPathCache ? this._orderPathCache.segments.length : 0,
+      contiguousSegments: this._orderPathCache
+        ? this._orderPathCache.segments.filter((s) => s.contiguous).length
+        : 0,
+    };
+  }
+
+  _cleanupDrag(ev) {
+    if (this.activePointerId === null) return false;
+    if (ev && ev.pointerId !== undefined && ev.pointerId !== this.activePointerId) return false;
+    const ptrId = this.activePointerId;
+    this.activePointerId = null;
+    this.canvas.classList.remove("is-dragging");
+    try {
+      this.canvas.releasePointerCapture(ptrId);
+    } catch {
+      // Ignore if pointer capture was already released.
+    }
+    return true;
   }
 
   _bindEvents() {
-    const ro = new ResizeObserver(() => this.resize());
-    ro.observe(this.canvas);
-    this._ro = ro;
+    this._ro = new ResizeObserver(() => this.resize());
+    this._ro.observe(this.canvas);
 
-    const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    motionMq.addEventListener("change", (ev) => {
+    this._motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    this._boundHandlers.motion = (ev) => {
       this.reducedMotion = ev.matches;
-    });
+      this._requestRender();
+    };
+    this._motionMq.addEventListener("change", this._boundHandlers.motion);
 
-    this.canvas.addEventListener("pointerenter", () => {
+    this._boundHandlers.enter = () => {
       this.pointerInside = true;
-    });
-
-    this.canvas.addEventListener("pointerleave", () => {
+    };
+    this._boundHandlers.leave = () => {
       this.pointerInside = false;
-      this.dragging = false;
-      this.canvas.classList.remove("is-dragging");
       if (this.hoveredCellIdx !== -1) {
         this.hoveredCellIdx = -1;
         if (this.callbacks.onHoverCell) this.callbacks.onHoverCell(-1);
+        this._requestRender();
       }
-    });
-
-    this.canvas.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      this.dragging = true;
+    };
+    this._boundHandlers.down = (ev) => {
+      if (ev.button !== 0 || this.activePointerId !== null) return;
+      this.activePointerId = ev.pointerId;
       this.dragMoved = false;
       this.flyAnim = null;
-      this.velocity.lng = 0;
-      this.velocity.lat = 0;
+      this.velocity.lngPerSec = 0;
+      this.velocity.latPerSec = 0;
       const rect = this.canvas.getBoundingClientRect();
       const x = ev.clientX - rect.left;
       const y = ev.clientY - rect.top;
       this.pointerDownPos = { x, y };
       this.lastPointerPos = { x, y };
-      this.canvas.setPointerCapture(ev.pointerId);
+      this.lastPointerTime = performance.now();
+      try {
+        this.canvas.setPointerCapture(ev.pointerId);
+      } catch {
+        // Synthetic pointer events in tests may not support capture.
+      }
       this.canvas.classList.add("is-dragging");
-    });
-
-    this.canvas.addEventListener("pointermove", (ev) => {
+    };
+    this._boundHandlers.move = (ev) => {
       const rect = this.canvas.getBoundingClientRect();
       const x = ev.clientX - rect.left;
       const y = ev.clientY - rect.top;
 
-      if (this.dragging) {
+      if (this.activePointerId !== null) {
+        if (ev.pointerId !== this.activePointerId) return;
+        const now = performance.now();
+        const dtEv = Math.max(0.004, Math.min(0.1, (now - this.lastPointerTime) / 1000));
         const dx = x - this.lastPointerPos.x;
         const dy = y - this.lastPointerPos.y;
         if (Math.hypot(x - this.pointerDownPos.x, y - this.pointerDownPos.y) > 4) {
@@ -686,17 +1205,17 @@ export class GlobeRenderer {
           const dLat = dy * degPerPx;
           this.camera.lng = wrapLng(this.camera.lng + dLng);
           this.camera.lat = Math.max(-89.8, Math.min(89.8, this.camera.lat + dLat));
-          this.velocity.lng = dLng * 0.55;
-          this.velocity.lat = dLat * 0.55;
+          // M09: Velocity measured in degrees/sec
+          this.velocity.lngPerSec = Math.max(-240, Math.min(240, dLng / dtEv));
+          this.velocity.latPerSec = Math.max(-240, Math.min(240, dLat / dtEv));
         } else {
           this.pan2d.x += dx;
           this.pan2d.y += dy;
-          const maxPanX = this.width * 0.45 * this.pan2d.zoom;
-          const maxPanY = this.height * 0.45 * this.pan2d.zoom;
-          this.pan2d.x = Math.max(-maxPanX, Math.min(maxPanX, this.pan2d.x));
-          this.pan2d.y = Math.max(-maxPanY, Math.min(maxPanY, this.pan2d.y));
+          this._clamp2DPan();
         }
         this.lastPointerPos = { x, y };
+        this.lastPointerTime = now;
+        this._requestRender();
         return;
       }
 
@@ -709,22 +1228,16 @@ export class GlobeRenderer {
         if (hit !== this.hoveredCellIdx) {
           this.hoveredCellIdx = hit;
           if (this.callbacks.onHoverCell) this.callbacks.onHoverCell(hit);
+          this._requestRender();
         }
       } else if (this.hoveredCellIdx !== -1) {
         this.hoveredCellIdx = -1;
         if (this.callbacks.onHoverCell) this.callbacks.onHoverCell(-1);
+        this._requestRender();
       }
-    });
-
-    this.canvas.addEventListener("pointerup", (ev) => {
-      if (!this.dragging) return;
-      this.dragging = false;
-      this.canvas.classList.remove("is-dragging");
-      try {
-        this.canvas.releasePointerCapture(ev.pointerId);
-      } catch {
-        // Ignore if capture was already released.
-      }
+    };
+    this._boundHandlers.up = (ev) => {
+      if (!this._cleanupDrag(ev)) return;
       if (!this.dragMoved) {
         const rect = this.canvas.getBoundingClientRect();
         const x = ev.clientX - rect.left;
@@ -732,42 +1245,106 @@ export class GlobeRenderer {
         const ll = this.screenToLatLng(x, y);
         if (ll && this.callbacks.onClickGlobe) {
           const hit = this.pickCellAt(ll[0], ll[1]);
-          this.callbacks.onClickGlobe(ll[0], ll[1], hit);
+          this.callbacks.onClickGlobe(ll[0], ll[1], hit, { shiftKey: Boolean(ev.shiftKey) });
         }
+      } else {
+        this._requestRender();
       }
-    });
+    };
+    this._boundHandlers.cancel = (ev) => {
+      this._cleanupDrag(ev);
+      this.velocity.lngPerSec = 0;
+      this.velocity.latPerSec = 0;
+      this._requestRender();
+    };
+    this._boundHandlers.wheel = (ev) => {
+      ev.preventDefault();
+      this.zoomBy(ev.deltaY < 0 ? 1.14 : 1 / 1.14);
+    };
 
-    this.canvas.addEventListener(
-      "wheel",
-      (ev) => {
-        ev.preventDefault();
-        this.flyAnim = null;
-        const factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
-        if (this.projection === "3d") {
-          this.camera.zoom = Math.max(0.8, Math.min(12.0, this.camera.zoom * factor));
-          if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.camera.zoom);
-        } else {
-          this.pan2d.zoom = Math.max(1.0, Math.min(10.0, this.pan2d.zoom * factor));
-          if (this.pan2d.zoom === 1.0) {
-            this.pan2d.x = 0;
-            this.pan2d.y = 0;
-          }
-          if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.pan2d.zoom);
-        }
-      },
-      { passive: false }
-    );
+    this.canvas.addEventListener("pointerenter", this._boundHandlers.enter);
+    this.canvas.addEventListener("pointerleave", this._boundHandlers.leave);
+    this.canvas.addEventListener("pointerdown", this._boundHandlers.down);
+    this.canvas.addEventListener("pointermove", this._boundHandlers.move);
+    this.canvas.addEventListener("pointerup", this._boundHandlers.up);
+    this.canvas.addEventListener("pointercancel", this._boundHandlers.cancel);
+    this.canvas.addEventListener("lostpointercapture", this._boundHandlers.cancel);
+    this.canvas.addEventListener("wheel", this._boundHandlers.wheel, { passive: false });
   }
 
-  _startLoop() {
-    const tick = (now) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
-      this.lastFrameTime = now;
-      this._stepPhysics(now, dt);
-      this.render();
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
+  // M11: Clean teardown releasing RAF, observers, and DOM listeners.
+  dispose() {
+    this._disposed = true;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this._ro) this._ro.disconnect();
+    if (this._motionMq && this._boundHandlers.motion) {
+      this._motionMq.removeEventListener("change", this._boundHandlers.motion);
+    }
+    this.canvas.removeEventListener("pointerenter", this._boundHandlers.enter);
+    this.canvas.removeEventListener("pointerleave", this._boundHandlers.leave);
+    this.canvas.removeEventListener("pointerdown", this._boundHandlers.down);
+    this.canvas.removeEventListener("pointermove", this._boundHandlers.move);
+    this.canvas.removeEventListener("pointerup", this._boundHandlers.up);
+    this.canvas.removeEventListener("pointercancel", this._boundHandlers.cancel);
+    this.canvas.removeEventListener("lostpointercapture", this._boundHandlers.cancel);
+    this.canvas.removeEventListener("wheel", this._boundHandlers.wheel);
+  }
+
+  _needsAnimationFrame() {
+    if (this.flyAnim) return true;
+    if (
+      this.activePointerId === null &&
+      !this.reducedMotion &&
+      this.projection === "3d" &&
+      (Math.abs(this.velocity.lngPerSec) > 0.25 || Math.abs(this.velocity.latPerSec) > 0.25)
+    ) {
+      return true;
+    }
+    if (
+      !this.hilbertPaused &&
+      !this.reducedMotion &&
+      !this.pointerInside &&
+      this.layers.hilbert &&
+      this._orderPathCache &&
+      this._orderPathCache.pulseXyz.length > 1
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // M11: On-demand RAF scheduling (idle static scenes consume zero GPU/CPU).
+  _requestRender() {
+    if (this._disposed) return;
+    this._dirty = true;
+    if (!this.rafId) {
+      this.lastFrameTime = performance.now();
+      this.rafId = requestAnimationFrame((now) => this._tick(now));
+    }
+  }
+
+  _tick(now) {
+    this.rafId = 0;
+    if (this._disposed) return;
+
+    // M10: Check live DPR changes
+    const liveDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (liveDpr !== this.dpr) {
+      this.resize();
+    }
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    this.lastFrameTime = now;
+    this._stepPhysics(now, dt);
+    this.render();
+    this._dirty = false;
+
+    if (this._dirty || this._needsAnimationFrame()) {
+      this.rafId = requestAnimationFrame((t) => this._tick(t));
+    }
   }
 
   _stepPhysics(now, dt) {
@@ -781,16 +1358,16 @@ export class GlobeRenderer {
       this.camera.zoom = this.flyAnim.fromZoom + (this.flyAnim.toZoom - this.flyAnim.fromZoom) * ease;
       if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.camera.zoom);
       if (t >= 1) this.flyAnim = null;
-    } else if (!this.dragging && !this.reducedMotion && this.projection === "3d") {
-      if (Math.abs(this.velocity.lng) > 0.004 || Math.abs(this.velocity.lat) > 0.004) {
-        this.camera.lng = wrapLng(this.camera.lng + this.velocity.lng);
-        this.camera.lat = Math.max(-89.8, Math.min(89.8, this.camera.lat + this.velocity.lat));
-        const damp = Math.pow(0.08, dt);
-        this.velocity.lng *= damp;
-        this.velocity.lat *= damp;
+    } else if (this.activePointerId === null && !this.reducedMotion && this.projection === "3d") {
+      if (Math.abs(this.velocity.lngPerSec) > 0.25 || Math.abs(this.velocity.latPerSec) > 0.25) {
+        this.camera.lng = wrapLng(this.camera.lng + this.velocity.lngPerSec * dt);
+        this.camera.lat = Math.max(-89.8, Math.min(89.8, this.camera.lat + this.velocity.latPerSec * dt));
+        const damp = Math.exp(-5.5 * dt);
+        this.velocity.lngPerSec *= damp;
+        this.velocity.latPerSec *= damp;
       } else {
-        this.velocity.lng = 0;
-        this.velocity.lat = 0;
+        this.velocity.lngPerSec = 0;
+        this.velocity.latPerSec = 0;
       }
     }
 
@@ -799,7 +1376,8 @@ export class GlobeRenderer {
       !this.reducedMotion &&
       !this.pointerInside &&
       this.layers.hilbert &&
-      this.cells.length > 1
+      this._orderPathCache &&
+      this._orderPathCache.pulseXyz.length > 1
     ) {
       this.hilbertPhase = (this.hilbertPhase + dt * 0.16) % 1;
     }
@@ -826,45 +1404,48 @@ export class GlobeRenderer {
     return [dot(p, cam.right), dot(p, cam.up), dot(p, cam.forward)];
   }
 
-  _strokeOpen3D(ctx, ptsXyz, cam) {
+  _strokeOpen3D(ctx, ptsXyz, cam, closed = false) {
+    if (ptsXyz.length < 2) return;
+    const count = closed ? ptsXyz.length : ptsXyz.length - 1;
     let penDown = false;
-    let prev = null;
     ctx.beginPath();
-    for (let i = 0; i < ptsXyz.length; i++) {
-      const c = this._projectCam(ptsXyz[i], cam);
-      if (prev) {
-        if (prev[2] >= 0 && c[2] >= 0) {
-          if (!penDown) {
-            ctx.moveTo(cam.cx + prev[0] * cam.radius, cam.cy - prev[1] * cam.radius);
-            penDown = true;
-          }
-          ctx.lineTo(cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius);
-        } else if (prev[2] >= 0 && c[2] < 0) {
-          const t = prev[2] / (prev[2] - c[2]);
-          const hx = prev[0] + (c[0] - prev[0]) * t;
-          const hy = prev[1] + (c[1] - prev[1]) * t;
-          const hl = Math.hypot(hx, hy) || 1;
-          if (!penDown) {
-            ctx.moveTo(cam.cx + prev[0] * cam.radius, cam.cy - prev[1] * cam.radius);
-          }
-          ctx.lineTo(cam.cx + (hx / hl) * cam.radius, cam.cy - (hy / hl) * cam.radius);
-          penDown = false;
-        } else if (prev[2] < 0 && c[2] >= 0) {
-          const t = prev[2] / (prev[2] - c[2]);
-          const hx = prev[0] + (c[0] - prev[0]) * t;
-          const hy = prev[1] + (c[1] - prev[1]) * t;
-          const hl = Math.hypot(hx, hy) || 1;
-          ctx.moveTo(cam.cx + (hx / hl) * cam.radius, cam.cy - (hy / hl) * cam.radius);
-          ctx.lineTo(cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius);
+    for (let i = 0; i < count; i++) {
+      const prev = this._projectCam(ptsXyz[i], cam);
+      const c = this._projectCam(ptsXyz[(i + 1) % ptsXyz.length], cam);
+      if (prev[2] >= 0 && c[2] >= 0) {
+        if (!penDown) {
+          ctx.moveTo(cam.cx + prev[0] * cam.radius, cam.cy - prev[1] * cam.radius);
           penDown = true;
         }
+        ctx.lineTo(cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius);
+      } else if (prev[2] >= 0 && c[2] < 0) {
+        const t = prev[2] / (prev[2] - c[2]);
+        const hx = prev[0] + (c[0] - prev[0]) * t;
+        const hy = prev[1] + (c[1] - prev[1]) * t;
+        const hl = Math.hypot(hx, hy) || 1;
+        if (!penDown) {
+          ctx.moveTo(cam.cx + prev[0] * cam.radius, cam.cy - prev[1] * cam.radius);
+        }
+        ctx.lineTo(cam.cx + (hx / hl) * cam.radius, cam.cy - (hy / hl) * cam.radius);
+        penDown = false;
+      } else if (prev[2] < 0 && c[2] >= 0) {
+        const t = prev[2] / (prev[2] - c[2]);
+        const hx = prev[0] + (c[0] - prev[0]) * t;
+        const hy = prev[1] + (c[1] - prev[1]) * t;
+        const hl = Math.hypot(hx, hy) || 1;
+        ctx.moveTo(cam.cx + (hx / hl) * cam.radius, cam.cy - (hy / hl) * cam.radius);
+        ctx.lineTo(cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius);
+        penDown = true;
+      } else {
+        penDown = false;
       }
-      prev = c;
     }
     ctx.stroke();
   }
 
-  _traceClippedPolygon3D(ctx, ringXyz, cam) {
+  // B10: Trace horizon-clipped fill path using limb-arc membership classification.
+  // Never used for stroking source edges — source edges are always stroked separately!
+  _traceFillPolygon3D(ctx, ringXyz, cam, containsPointFn) {
     if (ringXyz.length < 3) return false;
     const camPts = ringXyz.map((p) => this._projectCam(p, cam));
     let anyFront = false;
@@ -873,7 +1454,6 @@ export class GlobeRenderer {
       if (camPts[i][2] >= 0) anyFront = true;
       else allFront = false;
     }
-    if (!anyFront) return false;
 
     if (allFront) {
       ctx.moveTo(cam.cx + camPts[0][0] * cam.radius, cam.cy - camPts[0][1] * cam.radius);
@@ -884,61 +1464,153 @@ export class GlobeRenderer {
       return true;
     }
 
-    // Sutherland-Hodgman clip against z >= 0 with limb arc closing.
-    const clipped = [];
+    if (!anyFront) {
+      // B10: Handle a polygon covering the entire visible hemisphere with no visible boundary vertices.
+      if (containsPointFn && containsPointFn(cam.forward)) {
+        ctx.moveTo(cam.cx + cam.radius, cam.cy);
+        ctx.arc(cam.cx, cam.cy, cam.radius, 0, Math.PI * 2);
+        return true;
+      }
+      return false;
+    }
+
+    // Extract all visible boundary chains (enter -> interior points -> exit)
+    const chains = [];
+    let currentChain = null;
     for (let i = 0; i < camPts.length; i++) {
       const a = camPts[i];
       const b = camPts[(i + 1) % camPts.length];
       const aIn = a[2] >= 0;
       const bIn = b[2] >= 0;
       if (aIn && bIn) {
-        clipped.push({ pt: b, horizon: false });
+        if (!currentChain) currentChain = { pts: [[a[0], a[1]]], enterAng: null, exitAng: null };
+        currentChain.pts.push([b[0], b[1]]);
       } else if (aIn && !bIn) {
         const t = a[2] / (a[2] - b[2]);
         const hx = a[0] + (b[0] - a[0]) * t;
         const hy = a[1] + (b[1] - a[1]) * t;
         const hl = Math.hypot(hx, hy) || 1;
-        clipped.push({ pt: [hx / hl, hy / hl, 0], horizon: true, exit: true });
+        const ex = hx / hl;
+        const ey = hy / hl;
+        if (!currentChain) currentChain = { pts: [[a[0], a[1]]], enterAng: null, exitAng: null };
+        currentChain.pts.push([ex, ey]);
+        currentChain.exitAng = Math.atan2(-ey, ex);
+        chains.push(currentChain);
+        currentChain = null;
       } else if (!aIn && bIn) {
         const t = a[2] / (a[2] - b[2]);
         const hx = a[0] + (b[0] - a[0]) * t;
         const hy = a[1] + (b[1] - a[1]) * t;
         const hl = Math.hypot(hx, hy) || 1;
-        clipped.push({ pt: [hx / hl, hy / hl, 0], horizon: true, enter: true });
-        clipped.push({ pt: b, horizon: false });
+        const nx = hx / hl;
+        const ny = hy / hl;
+        currentChain = {
+          pts: [
+            [nx, ny],
+            [b[0], b[1]],
+          ],
+          enterAng: Math.atan2(-ny, nx),
+          exitAng: null,
+        };
       }
     }
-    if (clipped.length < 2) return false;
-
-    const first = clipped[0].pt;
-    ctx.moveTo(cam.cx + first[0] * cam.radius, cam.cy - first[1] * cam.radius);
-    for (let i = 1; i <= clipped.length; i++) {
-      const prev = clipped[i - 1];
-      const cur = clipped[i % clipped.length];
-      if (prev.exit && cur.enter) {
-        // Trace short arc along horizon limb circle.
-        const a0 = Math.atan2(-prev.pt[1], prev.pt[0]);
-        let a1 = Math.atan2(-cur.pt[1], cur.pt[0]);
-        let diff = a1 - a0;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        const steps = Math.max(2, Math.ceil(Math.abs(diff) / 0.12));
-        for (let s = 1; s <= steps; s++) {
-          const ang = a0 + (diff * s) / steps;
-          ctx.lineTo(cam.cx + Math.cos(ang) * cam.radius, cam.cy + Math.sin(ang) * cam.radius);
-        }
+    if (currentChain) {
+      if (chains.length > 0 && chains[0].enterAng === null) {
+        chains[0].pts = [...currentChain.pts, ...chains[0].pts.slice(1)];
+        chains[0].enterAng = currentChain.enterAng;
       } else {
-        ctx.lineTo(cam.cx + cur.pt[0] * cam.radius, cam.cy - cur.pt[1] * cam.radius);
+        chains.push(currentChain);
       }
     }
-    ctx.closePath();
+    if (!chains.length) return false;
+
+    // Collect horizon intersections in angular order and classify intervening limb arcs by spherical membership (B10).
+    const events = [];
+    for (let idx = 0; idx < chains.length; idx++) {
+      const ch = chains[idx];
+      if (ch.enterAng !== null) events.push({ ang: ch.enterAng, kind: "enter", idx });
+      if (ch.exitAng !== null) events.push({ ang: ch.exitAng, kind: "exit", idx });
+    }
+    events.sort((a, b) => a.ang - b.ang);
+
+    // Map each exit to the next enter along an interior limb arc (CCW or CW).
+    const exitToNext = new Map();
+    if (events.length >= 2 && containsPointFn) {
+      for (let i = 0; i < events.length; i++) {
+        const e0 = events[i];
+        const e1 = events[(i + 1) % events.length];
+        let span = e1.ang - e0.ang;
+        if (span <= 0) span += Math.PI * 2;
+        const midAng = e0.ang + span * 0.5;
+        const lx = Math.cos(midAng);
+        const ly = -Math.sin(midAng);
+        const pMid = [
+          lx * cam.right[0] + ly * cam.up[0],
+          lx * cam.right[1] + ly * cam.up[1],
+          lx * cam.right[2] + ly * cam.up[2],
+        ];
+        if (containsPointFn(pMid)) {
+          if (e0.kind === "exit" && e1.kind === "enter") {
+            exitToNext.set(e0.idx, { nextIdx: e1.idx, fromAng: e0.ang, delta: span });
+          } else if (e1.kind === "exit" && e0.kind === "enter") {
+            exitToNext.set(e1.idx, { nextIdx: e0.idx, fromAng: e1.ang, delta: -span });
+          }
+        }
+      }
+    }
+
+    // Assemble closed visible fill loops
+    const visited = new Set();
+    for (let start = 0; start < chains.length; start++) {
+      if (visited.has(start)) continue;
+      let cur = start;
+      let firstPt = true;
+      let guard = 0;
+      while (!visited.has(cur) && guard++ <= chains.length) {
+        visited.add(cur);
+        const ch = chains[cur];
+        for (let k = 0; k < ch.pts.length; k++) {
+          const sx = cam.cx + ch.pts[k][0] * cam.radius;
+          const sy = cam.cy - ch.pts[k][1] * cam.radius;
+          if (firstPt) {
+            ctx.moveTo(sx, sy);
+            firstPt = false;
+          } else {
+            ctx.lineTo(sx, sy);
+          }
+        }
+        const hop = exitToNext.get(cur);
+        if (hop) {
+          const steps = Math.max(2, Math.ceil(Math.abs(hop.delta) / 0.1));
+          for (let s = 1; s <= steps; s++) {
+            const ang = hop.fromAng + (hop.delta * s) / steps;
+            ctx.lineTo(cam.cx + Math.cos(ang) * cam.radius, cam.cy + Math.sin(ang) * cam.radius);
+          }
+          cur = hop.nextIdx;
+        } else {
+          // Fallback short-arc closure to next chain if limb test did not pair
+          const nextIdx = (cur + 1) % chains.length;
+          if (ch.exitAng !== null && chains[nextIdx].enterAng !== null) {
+            let diff = chains[nextIdx].enterAng - ch.exitAng;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const steps = Math.max(2, Math.ceil(Math.abs(diff) / 0.1));
+            for (let s = 1; s <= steps; s++) {
+              const ang = ch.exitAng + (diff * s) / steps;
+              ctx.lineTo(cam.cx + Math.cos(ang) * cam.radius, cam.cy + Math.sin(ang) * cam.radius);
+            }
+          }
+          cur = nextIdx;
+        }
+      }
+      ctx.closePath();
+    }
     return true;
   }
 
   _render3D(ctx) {
     const cam = this._getCameraBasis();
 
-    // Globe sphere disc
     ctx.save();
     ctx.beginPath();
     ctx.arc(cam.cx, cam.cy, cam.radius, 0, Math.PI * 2);
@@ -946,56 +1618,54 @@ export class GlobeRenderer {
     ctx.fill();
     ctx.clip();
 
-    // Graticule (every 30 deg, equator and antimeridian accented)
+    // Graticule (every 30 deg, equator & antimeridian accented)
     ctx.lineWidth = 1;
     for (let lat = -60; lat <= 60; lat += 30) {
       const pts = [];
-      for (let lng = -180; lng <= 180; lng += 6) {
-        pts.push(latLngToXyz(lat, lng));
-      }
+      for (let lng = -180; lng <= 180; lng += 6) pts.push(latLngToXyz(lat, lng));
       ctx.strokeStyle = lat === 0 ? this.palette.meridianSpecial : this.palette.graticule;
       ctx.globalAlpha = lat === 0 ? 0.55 : 0.7;
-      this._strokeOpen3D(ctx, pts, cam);
+      this._strokeOpen3D(ctx, pts, cam, false);
     }
     for (let lng = -180; lng < 180; lng += 30) {
       const pts = [];
-      for (let lat = -88; lat <= 88; lat += 6) {
-        pts.push(latLngToXyz(lat, lng));
-      }
-      const isDateLine = lng === -180 || lng === 180;
-      ctx.strokeStyle = isDateLine ? this.palette.meridianSpecial : this.palette.graticule;
-      ctx.globalAlpha = isDateLine ? 0.8 : 0.7;
-      ctx.setLineDash(isDateLine ? [5, 4] : []);
-      this._strokeOpen3D(ctx, pts, cam);
+      for (let lat = -88; lat <= 88; lat += 6) pts.push(latLngToXyz(lat, lng));
+      const isAntimeridian = lng === -180 || lng === 180;
+      ctx.strokeStyle = isAntimeridian ? this.palette.meridianSpecial : this.palette.graticule;
+      ctx.globalAlpha = isAntimeridian ? 0.8 : 0.7;
+      ctx.setLineDash(isAntimeridian ? [5, 4] : []);
+      this._strokeOpen3D(ctx, pts, cam, false);
     }
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // Coastlines & landmasses
+    // Coastlines: fill horizon-clipped interior, stroke ONLY genuine shoreline edges (B10, M12)
     if (this.layers.coastlines) {
       ctx.fillStyle = this.palette.land;
       ctx.strokeStyle = this.palette.coast;
       ctx.lineWidth = 1.05;
       for (let i = 0; i < PREPARED_COASTLINES.length; i++) {
+        const item = PREPARED_COASTLINES[i];
         ctx.beginPath();
-        if (this._traceClippedPolygon3D(ctx, PREPARED_COASTLINES[i].xyz, cam)) {
-          ctx.fill();
-          ctx.stroke();
+        if (this._traceFillPolygon3D(ctx, item.xyz, cam, item.containsPoint)) {
+          ctx.fill("evenodd");
         }
+        this._strokeOpen3D(ctx, item.xyz, cam, item.kind === "closed");
       }
     }
 
-    // Optional S2 6 Cube Faces boundaries
+    // All 12 unique S2 Cube Face boundaries (B09)
     if (this.layers.cubeFaces) {
       ctx.strokeStyle = this.palette.cubeFace;
       ctx.lineWidth = 1.25;
-      ctx.globalAlpha = 0.75;
+      ctx.globalAlpha = 0.78;
       ctx.setLineDash([6, 4]);
       for (let i = 0; i < S2_CUBE_EDGES.length; i++) {
         this._strokeOpen3D(
           ctx,
           S2_CUBE_EDGES[i].map((p) => p.xyz),
-          cam
+          cam,
+          false
         );
       }
       ctx.setLineDash([]);
@@ -1015,29 +1685,29 @@ export class GlobeRenderer {
     // Covered S2 Cells
     this._renderCells3D(ctx, cam);
 
-    // Animated Hilbert Space-Filling Curve
-    if (this.layers.hilbert && this.cells.length > 1) {
-      this._renderHilbert3D(ctx, cam);
+    // Cover-cell centers in S2 ID order (solid on contiguous S2 ranges, dashed on gaps) (B14)
+    if (this.layers.hilbert && this._orderPathCache && this._orderPathCache.segments.length > 0) {
+      this._renderOrderPath3D(ctx, cam);
     }
 
     // Query Region overlay
-    if (this.region) {
+    if (this._regionCache) {
       this._renderRegion3D(ctx, cam);
     }
 
     // Inspected probe cell and crosshair
     if (this.probedCell) {
       ctx.beginPath();
-      if (this._traceClippedPolygon3D(ctx, this.probedCell._subdividedXyz, cam)) {
+      if (this._traceFillPolygon3D(ctx, this.probedCell._subdividedXyz, cam, this.probedCell._containsPoint)) {
         ctx.fillStyle = this.palette.cellActive;
         ctx.globalAlpha = 0.32;
-        ctx.fill();
-        ctx.strokeStyle = this.palette.cellActive;
-        ctx.globalAlpha = 0.96;
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+        ctx.fill("evenodd");
       }
+      ctx.strokeStyle = this.palette.cellActive;
+      ctx.globalAlpha = 0.96;
+      ctx.lineWidth = 2.0;
+      this._strokeOpen3D(ctx, this.probedCell._subdividedXyz, cam, true);
+      ctx.globalAlpha = 1;
     }
     if (this.probePoint) {
       const c = this._projectCam(latLngToXyz(this.probePoint.lat, this.probePoint.lng), cam);
@@ -1065,7 +1735,7 @@ export class GlobeRenderer {
 
     ctx.restore();
 
-    // Crisp observatory horizon limb ring + restrained instrument degree bezel
+    // Horizon limb ring + restrained instrument degree bezel
     ctx.beginPath();
     ctx.arc(cam.cx, cam.cy, cam.radius, 0, Math.PI * 2);
     ctx.strokeStyle = this.palette.rim;
@@ -1110,32 +1780,33 @@ export class GlobeRenderer {
       const ratio = (cell.level - minL) / span;
 
       ctx.beginPath();
-      if (!this._traceClippedPolygon3D(ctx, cell._subdividedXyz, cam)) continue;
-
-      ctx.fillStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellFill;
-      ctx.globalAlpha = isSelected ? 0.44 : isHovered ? 0.34 : 0.16 + ratio * 0.16;
-      ctx.fill();
-
+      if (this._traceFillPolygon3D(ctx, cell._subdividedXyz, cam, cell._containsPoint)) {
+        ctx.fillStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellFill;
+        ctx.globalAlpha = isSelected ? 0.44 : isHovered ? 0.34 : 0.16 + ratio * 0.16;
+        ctx.fill("evenodd");
+      }
       ctx.strokeStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellStroke;
       ctx.globalAlpha = isSelected || isHovered ? 0.96 : 0.72;
       ctx.lineWidth = isSelected ? 2.1 : isHovered ? 1.7 : 1.05;
-      ctx.stroke();
+      this._strokeOpen3D(ctx, cell._subdividedXyz, cam, true);
     }
     ctx.globalAlpha = 1;
   }
 
-  _renderHilbert3D(ctx, cam) {
-    const centers = this.cells.map((c) => c._centerXyz);
-    const curve = subdivideGeodesic(centers, 3.0, false);
+  _renderOrderPath3D(ctx, cam) {
+    const { segments, pulseXyz } = this._orderPathCache;
     ctx.strokeStyle = this.palette.hilbert;
-    ctx.lineWidth = 1.75;
-    ctx.globalAlpha = 0.85;
-    this._strokeOpen3D(ctx, curve, cam);
+    for (const seg of segments) {
+      ctx.lineWidth = seg.contiguous ? 1.9 : 1.3;
+      ctx.globalAlpha = seg.contiguous ? 0.92 : 0.56;
+      ctx.setLineDash(seg.contiguous ? [] : [4, 4]);
+      this._strokeOpen3D(ctx, seg.xyz, cam, false);
+    }
+    ctx.setLineDash([]);
 
-    // Moving pulse along Hilbert order
-    if (curve.length > 1) {
-      const idx = Math.min(curve.length - 1, Math.floor(this.hilbertPhase * (curve.length - 1)));
-      const c = this._projectCam(curve[idx], cam);
+    if (pulseXyz.length > 1) {
+      const idx = Math.min(pulseXyz.length - 1, Math.floor(this.hilbertPhase * (pulseXyz.length - 1)));
+      const c = this._projectCam(pulseXyz[idx], cam);
       if (c[2] > 0) {
         ctx.globalAlpha = 1;
         ctx.fillStyle = this.palette.hilbert;
@@ -1148,65 +1819,53 @@ export class GlobeRenderer {
   }
 
   _renderRegion3D(ctx, cam) {
-    const r = this.region;
+    const rc = this._regionCache;
     ctx.strokeStyle = this.palette.region;
     ctx.fillStyle = this.palette.region;
     ctx.lineWidth = 2.0;
 
-    if (r.type === "cap") {
-      const { ringXyz } = sampleCapBoundary(r.lat, r.lng, r.radiusKm, 144);
+    if (rc.type === "cap") {
       ctx.beginPath();
-      if (this._traceClippedPolygon3D(ctx, ringXyz, cam)) {
+      if (this._traceFillPolygon3D(ctx, rc.ringXyz, cam, rc.containsPoint)) {
         ctx.globalAlpha = 0.12;
-        ctx.fill();
-        ctx.globalAlpha = 0.95;
-        ctx.stroke();
+        ctx.fill("evenodd");
       }
-      const centerCam = this._projectCam(latLngToXyz(r.lat, r.lng), cam);
+      ctx.globalAlpha = 0.95;
+      this._strokeOpen3D(ctx, rc.ringXyz, cam, true);
+      const centerCam = this._projectCam(rc.centerXyz, cam);
       if (centerCam[2] > 0) {
         ctx.globalAlpha = 1;
         ctx.beginPath();
-        ctx.arc(
-          cam.cx + centerCam[0] * cam.radius,
-          cam.cy - centerCam[1] * cam.radius,
-          3.5,
-          0,
-          Math.PI * 2
-        );
+        ctx.arc(cam.cx + centerCam[0] * cam.radius, cam.cy - centerCam[1] * cam.radius, 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (r.type === "rect") {
-      const ringXyz = this._sampleRectXyz(r.swLat, r.swLng, r.neLat, r.neLng);
+    } else if (rc.type === "rect") {
       ctx.beginPath();
-      if (this._traceClippedPolygon3D(ctx, ringXyz, cam)) {
+      if (this._traceFillPolygon3D(ctx, rc.ringXyz, cam, rc.containsPoint)) {
         ctx.globalAlpha = 0.12;
-        ctx.fill();
-        ctx.globalAlpha = 0.95;
-        ctx.stroke();
+        ctx.fill("evenodd");
       }
-    } else if (r.type === "polygon") {
-      const rings = r.rings || [];
-      if (rings.length) {
+      ctx.globalAlpha = 0.95;
+      this._strokeOpen3D(ctx, rc.ringXyz, cam, true);
+    } else if (rc.type === "polygon") {
+      if (rc.rings.length) {
         ctx.beginPath();
-        let anyDrawn = false;
-        for (const ring of rings) {
-          if (ring.length < 3) continue;
-          const sub = subdivideGeodesic(
-            ring.map(([lat, lng]) => latLngToXyz(lat, lng)),
-            2.5,
-            true
-          );
-          if (this._traceClippedPolygon3D(ctx, sub, cam)) anyDrawn = true;
+        let anyFill = false;
+        for (const ring of rc.rings) {
+          if (ring.closed && this._traceFillPolygon3D(ctx, ring.subXyz, cam, ring.containsPoint)) {
+            anyFill = true;
+          }
         }
-        if (anyDrawn) {
+        if (anyFill) {
           ctx.globalAlpha = 0.14;
           ctx.fill("evenodd");
-          ctx.globalAlpha = 0.95;
-          ctx.stroke();
         }
-        // Vertex markers on outer shell
+        ctx.globalAlpha = 0.95;
+        for (const ring of rc.rings) {
+          this._strokeOpen3D(ctx, ring.subXyz, cam, ring.closed);
+        }
         ctx.globalAlpha = 1;
-        for (const [lat, lng] of rings[0]) {
+        for (const [lat, lng] of rc.rings[0].raw) {
           const c = this._projectCam(latLngToXyz(lat, lng), cam);
           if (c[2] > 0) {
             ctx.beginPath();
@@ -1215,26 +1874,23 @@ export class GlobeRenderer {
           }
         }
       }
-    } else if (r.type === "route") {
-      const geom = sampleRouteGeometry(r.aLat, r.aLng, r.bLat, r.bLng, r.corridorKm, 72);
+    } else if (rc.type === "route" && !rc.invalid) {
       ctx.beginPath();
-      if (this._traceClippedPolygon3D(ctx, geom.corridorXyz, cam)) {
+      if (this._traceFillPolygon3D(ctx, rc.corridorXyz, cam, rc.containsPoint)) {
         ctx.globalAlpha = 0.12;
-        ctx.fill();
-        ctx.globalAlpha = 0.7;
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([5, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.fill("evenodd");
       }
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      this._strokeOpen3D(ctx, rc.corridorXyz, cam, true);
+      ctx.setLineDash([]);
+
       ctx.globalAlpha = 0.98;
       ctx.lineWidth = 2.4;
-      this._strokeOpen3D(ctx, geom.arcXyz, cam);
-      for (const pt of [
-        [r.aLat, r.aLng],
-        [r.bLat, r.bLng],
-      ]) {
-        const c = this._projectCam(latLngToXyz(pt[0], pt[1]), cam);
+      this._strokeOpen3D(ctx, rc.arcXyz, cam, false);
+      for (const [lat, lng] of rc.endpoints) {
+        const c = this._projectCam(latLngToXyz(lat, lng), cam);
         if (c[2] > 0) {
           ctx.beginPath();
           ctx.arc(cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius, 4.2, 0, Math.PI * 2);
@@ -1267,6 +1923,35 @@ export class GlobeRenderer {
 
   // ---- 2D EQUIRECTANGULAR RENDERING ----
 
+  _fillPolys2D(ctx, polys, box, fillRule = "nonzero") {
+    if (!polys || !polys.length) return;
+    ctx.beginPath();
+    for (const poly of polys) {
+      if (poly.length < 3) continue;
+      for (let i = 0; i < poly.length; i++) {
+        const [sx, sy] = this.project2D(poly[i][1], poly[i][0], box);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+    }
+    ctx.fill(fillRule);
+  }
+
+  _strokeSegs2D(ctx, segs, box) {
+    if (!segs || !segs.length) return;
+    ctx.beginPath();
+    for (const seg of segs) {
+      if (seg.length < 2) continue;
+      for (let i = 0; i < seg.length; i++) {
+        const [sx, sy] = this.project2D(seg[i][1], seg[i][0], box);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+    }
+    ctx.stroke();
+  }
+
   _render2D(ctx) {
     const box = this._get2DBox();
     ctx.save();
@@ -1298,57 +1983,25 @@ export class GlobeRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // Coastlines (antimeridian-safe, Antarctica closed cleanly along -90 deg)
+    // Coastlines: fill closures separately from physical shoreline strokes (M12)
     if (this.layers.coastlines) {
       ctx.fillStyle = this.palette.land;
       ctx.strokeStyle = this.palette.coast;
       ctx.lineWidth = 1.0;
       for (const item of PREPARED_COASTLINES) {
-        if (item.isAntarctica) {
-          ctx.beginPath();
-          const first = this.project2D(-90, -180, box);
-          ctx.moveTo(first[0], first[1]);
-          for (const [lng, lat] of item.ring) {
-            const [sx, sy] = this.project2D(lat, lng, box);
-            ctx.lineTo(sx, sy);
-          }
-          const last = this.project2D(-90, 180, box);
-          ctx.lineTo(last[0], last[1]);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.beginPath();
-          for (let i = 0; i < item.ring.length; i++) {
-            const [lng, lat] = item.ring[i];
-            const [sx, sy] = this.project2D(lat, lng, box);
-            if (i === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
+        this._fillPolys2D(ctx, item.fill2D, box);
+        this._strokeSegs2D(ctx, item.stroke2D, box);
       }
     }
 
-    // S2 Cube Faces in 2D
+    // All 12 unique S2 Cube Face edges in 2D (B09)
     if (this.layers.cubeFaces) {
       ctx.strokeStyle = this.palette.cubeFace;
       ctx.lineWidth = 1.2;
-      ctx.globalAlpha = 0.75;
+      ctx.globalAlpha = 0.78;
       ctx.setLineDash([6, 4]);
       for (const edge of S2_CUBE_EDGES) {
-        const segs = splitOpenFor2D(edge.map((p) => p.ll));
-        for (const seg of segs) {
-          ctx.beginPath();
-          for (let i = 0; i < seg.length; i++) {
-            const [sx, sy] = this.project2D(seg[i][1], seg[i][0], box);
-            if (i === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          }
-          ctx.stroke();
-        }
+        this._strokeSegs2D(ctx, splitEdgesFor2D(edge.map((p) => p.ll), false), box);
       }
       ctx.setLineDash([]);
       ctx.font = `600 12px ${this.palette.fontMono}`;
@@ -1362,59 +2015,46 @@ export class GlobeRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // Covered S2 Cells (split cleanly across antimeridian)
+    // Covered S2 Cells (fill + separate source-edge stroke — B11)
     this._renderCells2D(ctx, box);
 
-    // Hilbert Curve in 2D (split cleanly across antimeridian)
-    if (this.layers.hilbert && this.cells.length > 1) {
-      const centers = this.cells.map((c) => c._centerXyz);
-      const curveLl = subdivideGeodesic(centers, 3.0, false).map(xyzToLatLng);
-      const segs = splitOpenFor2D(curveLl);
+    // Cover-cell centers in S2 ID order in 2D (B14)
+    if (this.layers.hilbert && this._orderPathCache && this._orderPathCache.segments.length > 0) {
+      const { segments, pulseLl } = this._orderPathCache;
       ctx.strokeStyle = this.palette.hilbert;
-      ctx.lineWidth = 1.7;
-      ctx.globalAlpha = 0.85;
-      for (const seg of segs) {
-        ctx.beginPath();
-        for (let i = 0; i < seg.length; i++) {
-          const [sx, sy] = this.project2D(seg[i][1], seg[i][0], box);
-          if (i === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.stroke();
+      for (const seg of segments) {
+        ctx.lineWidth = seg.contiguous ? 1.85 : 1.25;
+        ctx.globalAlpha = seg.contiguous ? 0.92 : 0.56;
+        ctx.setLineDash(seg.contiguous ? [] : [4, 4]);
+        this._strokeSegs2D(ctx, seg.segs2D, box);
       }
-      const idx = Math.min(curveLl.length - 1, Math.floor(this.hilbertPhase * (curveLl.length - 1)));
-      const [px, py] = this.project2D(curveLl[idx][0], curveLl[idx][1], box);
+      ctx.setLineDash([]);
+      if (pulseLl.length > 1) {
+        const idx = Math.min(pulseLl.length - 1, Math.floor(this.hilbertPhase * (pulseLl.length - 1)));
+        const [px, py] = this.project2D(pulseLl[idx][0], pulseLl[idx][1], box);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = this.palette.hilbert;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.globalAlpha = 1;
-      ctx.fillStyle = this.palette.hilbert;
-      ctx.beginPath();
-      ctx.arc(px, py, 4.0, 0, Math.PI * 2);
-      ctx.fill();
     }
 
-    // Query Region in 2D
-    if (this.region) {
+    // Query Region in 2D (B11: fill polar/seam closures separately from source boundary strokes)
+    if (this._regionCache) {
       this._renderRegion2D(ctx, box);
     }
 
     // Probe cell and crosshair
     if (this.probedCell) {
-      const pieces = splitRingFor2D(this.probedCell._subdividedLatLng);
-      for (const poly of pieces) {
-        ctx.beginPath();
-        for (let k = 0; k < poly.length; k++) {
-          const [sx, sy] = this.project2D(poly[k][1], poly[k][0], box);
-          if (k === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.closePath();
-        ctx.fillStyle = this.palette.cellActive;
-        ctx.globalAlpha = 0.32;
-        ctx.fill();
-        ctx.strokeStyle = this.palette.cellActive;
-        ctx.globalAlpha = 0.96;
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-      }
+      ctx.fillStyle = this.palette.cellActive;
+      ctx.globalAlpha = 0.32;
+      this._fillPolys2D(ctx, this.probedCell._fill2D, box);
+      ctx.strokeStyle = this.palette.cellActive;
+      ctx.globalAlpha = 0.96;
+      ctx.lineWidth = 2.0;
+      this._strokeSegs2D(ctx, this.probedCell._stroke2D, box);
       ctx.globalAlpha = 1;
     }
     if (this.probePoint) {
@@ -1424,7 +2064,7 @@ export class GlobeRenderer {
 
     ctx.restore();
 
-    // Map frame border (highlights +/-180 deg antimeridian edges)
+    // Map frame border
     ctx.strokeStyle = this.palette.rim;
     ctx.lineWidth = 1.25;
     ctx.strokeRect(box.x0, box.y0, box.mapW, box.mapH);
@@ -1445,130 +2085,77 @@ export class GlobeRenderer {
       const isSelected = i === this.selectedCellIdx;
       const isHovered = i === this.hoveredCellIdx;
       const ratio = (cell.level - minL) / span;
-      const pieces = splitRingFor2D(cell._subdividedLatLng);
 
-      for (const poly of pieces) {
-        ctx.beginPath();
-        for (let k = 0; k < poly.length; k++) {
-          const [sx, sy] = this.project2D(poly[k][1], poly[k][0], box);
-          if (k === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.closePath();
+      ctx.fillStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellFill;
+      ctx.globalAlpha = isSelected ? 0.44 : isHovered ? 0.34 : 0.16 + ratio * 0.16;
+      this._fillPolys2D(ctx, cell._fill2D, box);
 
-        ctx.fillStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellFill;
-        ctx.globalAlpha = isSelected ? 0.44 : isHovered ? 0.34 : 0.16 + ratio * 0.16;
-        ctx.fill();
-
-        ctx.strokeStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellStroke;
-        ctx.globalAlpha = isSelected || isHovered ? 0.96 : 0.72;
-        ctx.lineWidth = isSelected ? 2.0 : isHovered ? 1.6 : 1.0;
-        ctx.stroke();
-      }
+      ctx.strokeStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellStroke;
+      ctx.globalAlpha = isSelected || isHovered ? 0.96 : 0.72;
+      ctx.lineWidth = isSelected ? 2.0 : isHovered ? 1.6 : 1.0;
+      this._strokeSegs2D(ctx, cell._stroke2D, box);
     }
     ctx.globalAlpha = 1;
   }
 
   _renderRegion2D(ctx, box) {
-    const r = this.region;
+    const rc = this._regionCache;
     ctx.strokeStyle = this.palette.region;
     ctx.fillStyle = this.palette.region;
     ctx.lineWidth = 2.0;
 
-    if (r.type === "cap") {
-      const { ringLatLng } = sampleCapBoundary(r.lat, r.lng, r.radiusKm, 160);
-      const pieces = splitRingFor2D(ringLatLng);
-      for (const poly of pieces) {
-        ctx.beginPath();
-        for (let i = 0; i < poly.length; i++) {
-          const [sx, sy] = this.project2D(poly[i][1], poly[i][0], box);
-          if (i === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.closePath();
-        ctx.globalAlpha = 0.14;
-        ctx.fill();
-        ctx.globalAlpha = 0.95;
-        ctx.stroke();
-      }
-    } else if (r.type === "rect") {
-      // Split antimeridian-wrapping rect cleanly into two pieces without horizontal streaks.
-      const ranges =
-        r.swLng <= r.neLng
-          ? [[r.swLng, r.neLng]]
-          : [
-              [r.swLng, 180],
-              [-180, r.neLng],
-            ];
-      for (const [lo, hi] of ranges) {
-        const [x0, y0] = this.project2D(r.neLat, lo, box);
-        const [x1, y1] = this.project2D(r.swLat, hi, box);
+    if (rc.type === "cap") {
+      ctx.globalAlpha = 0.14;
+      this._fillPolys2D(ctx, rc.fill2D, box);
+      ctx.globalAlpha = 0.95;
+      this._strokeSegs2D(ctx, rc.stroke2D, box);
+    } else if (rc.type === "rect") {
+      for (const [lo, hi] of rc.ranges) {
+        const [x0, y0] = this.project2D(rc.neLat, lo, box);
+        const [x1, y1] = this.project2D(rc.swLat, hi, box);
         ctx.globalAlpha = 0.14;
         ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        // Stroke only true boundary edges (omit artificial +/-180 seam edges on wrapped rect)
         ctx.globalAlpha = 0.95;
-        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-      }
-    } else if (r.type === "polygon") {
-      const rings = r.rings || [];
-      if (rings.length) {
         ctx.beginPath();
-        for (const ring of rings) {
-          if (ring.length < 3) continue;
-          const sub = subdivideGeodesic(
-            ring.map(([lat, lng]) => latLngToXyz(lat, lng)),
-            2.5,
-            true
-          ).map(xyzToLatLng);
-          const pieces = splitRingFor2D(sub);
-          for (const poly of pieces) {
-            for (let i = 0; i < poly.length; i++) {
-              const [sx, sy] = this.project2D(poly[i][1], poly[i][0], box);
-              if (i === 0) ctx.moveTo(sx, sy);
-              else ctx.lineTo(sx, sy);
-            }
-            ctx.closePath();
-          }
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y0);
+        ctx.moveTo(x0, y1);
+        ctx.lineTo(x1, y1);
+        if (rc.ranges.length === 1 || lo !== -180) {
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x0, y1);
         }
-        ctx.globalAlpha = 0.14;
-        ctx.fill("evenodd");
-        ctx.globalAlpha = 0.95;
+        if (rc.ranges.length === 1 || hi !== 180) {
+          ctx.moveTo(x1, y0);
+          ctx.lineTo(x1, y1);
+        }
         ctx.stroke();
       }
-    } else if (r.type === "route") {
-      const geom = sampleRouteGeometry(r.aLat, r.aLng, r.bLat, r.bLng, r.corridorKm, 72);
-      const pieces = splitRingFor2D(geom.corridorLatLng);
-      for (const poly of pieces) {
-        ctx.beginPath();
-        for (let i = 0; i < poly.length; i++) {
-          const [sx, sy] = this.project2D(poly[i][1], poly[i][0], box);
-          if (i === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.closePath();
-        ctx.globalAlpha = 0.12;
-        ctx.fill();
-        ctx.globalAlpha = 0.7;
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([5, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
+    } else if (rc.type === "polygon") {
+      const allFill = [];
+      for (const ring of rc.rings) {
+        if (ring.closed) allFill.push(...ring.fill2D);
       }
-      const segs = splitOpenFor2D(geom.arcLatLng);
+      ctx.globalAlpha = 0.14;
+      this._fillPolys2D(ctx, allFill, box, "evenodd");
+      ctx.globalAlpha = 0.95;
+      for (const ring of rc.rings) {
+        this._strokeSegs2D(ctx, ring.stroke2D, box);
+      }
+    } else if (rc.type === "route" && !rc.invalid) {
+      ctx.globalAlpha = 0.12;
+      this._fillPolys2D(ctx, rc.corridorFill2D, box);
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      this._strokeSegs2D(ctx, rc.corridorStroke2D, box);
+      ctx.setLineDash([]);
+
       ctx.globalAlpha = 0.98;
       ctx.lineWidth = 2.4;
-      for (const seg of segs) {
-        ctx.beginPath();
-        for (let i = 0; i < seg.length; i++) {
-          const [sx, sy] = this.project2D(seg[i][1], seg[i][0], box);
-          if (i === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.stroke();
-      }
-      for (const [lat, lng] of [
-        [r.aLat, r.aLng],
-        [r.bLat, r.bLng],
-      ]) {
+      this._strokeSegs2D(ctx, rc.arcSegs2D, box);
+      for (const [lat, lng] of rc.endpoints) {
         const [sx, sy] = this.project2D(lat, lng, box);
         ctx.beginPath();
         ctx.arc(sx, sy, 4.0, 0, Math.PI * 2);

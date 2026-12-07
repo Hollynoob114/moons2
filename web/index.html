@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MoonS2 Globe Studio</title>
   <link rel="icon" href="./moons2.ico" type="image/x-icon">
-  <meta name="description" content="Interactive 3D spherical geometry observatory for Google S2 cell indexing, region covering, and 64-bit Hilbert curve inspection in MoonBit.">
+  <meta name="description" content="Interactive 3D spherical geometry observatory for Google S2 cell indexing, region covering, and 64-bit S2CellId inspection in MoonBit.">
   <script>
     (function () {
       try {
@@ -24,7 +24,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand-group">
-          <a class="brand-mark" href="./" aria-label="MoonS2 Globe Studio">
+          <a class="brand-mark" href="./" data-i18n-aria="aria.brand" aria-label="MoonS2 Globe Studio">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <circle cx="12" cy="12" r="9.5"></circle>
               <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
@@ -32,7 +32,7 @@
             </svg>
             <h1 class="brand-title">MoonS2</h1>
           </a>
-          <span id="engine-badge" class="engine-badge" role="status" aria-live="polite" data-state="pending">Engine pending</span>
+          <span id="engine-badge" class="engine-badge" role="status" aria-live="polite" data-state="loading">Loading</span>
         </div>
 
         <div class="topbar-controls">
@@ -47,35 +47,37 @@
             <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
           </div>
 
-          <button type="button" id="lang-toggle" class="btn-secondary" aria-label="Switch language">中文</button>
-          <button type="button" id="dock-toggle" class="btn-secondary dock-toggle-btn" aria-expanded="false" aria-controls="control-dock" data-i18n="controls.toggle">Controls</button>
+          <button type="button" id="lang-toggle" class="btn-secondary" data-i18n-aria="aria.switchLang" aria-label="Switch language">中文</button>
+          <button type="button" id="dock-toggle" class="btn-secondary dock-toggle-btn" aria-expanded="true" aria-controls="control-dock" data-i18n="controls.close">Hide</button>
         </div>
       </div>
     </header>
 
     <main class="workspace">
       <section class="stage-pane" data-i18n-aria="aria.stage" aria-label="Interactive spherical geometry stage">
-        <canvas id="globe-canvas" class="globe-canvas" role="img" data-i18n-aria="aria.canvas" aria-label="Interactive 3D orthographic globe rendering S2 geometry regions and Hilbert cells"></canvas>
+        <canvas id="globe-canvas" class="globe-canvas" tabindex="0" role="img" data-i18n-aria="aria.canvas3d" aria-label="Interactive 3D orthographic globe rendering S2 geometry regions and covered cells"></canvas>
 
         <div class="preset-bar" role="toolbar" data-i18n-aria="aria.presets" aria-label="Curated S2 geometry presets">
-          <button type="button" class="preset-chip" data-preset="beijing" aria-pressed="true" data-i18n="preset.beijing">Beijing 80 km</button>
+          <button type="button" class="preset-chip" data-preset="beijing" aria-pressed="false" data-i18n="preset.beijing">Beijing 80 km</button>
           <button type="button" class="preset-chip" data-preset="googleplex" aria-pressed="false" data-i18n="preset.googleplex">Googleplex 10 km</button>
           <button type="button" class="preset-chip" data-preset="fiji" aria-pressed="false" data-i18n="preset.fiji">Fiji ±180°</button>
-          <button type="button" class="preset-chip" data-preset="north_pole" aria-pressed="false" data-i18n="preset.north_pole">North Pole</button>
+          <button type="button" class="preset-chip" data-preset="north_pole" aria-pressed="true" data-i18n="preset.north_pole">North Pole</button>
           <button type="button" class="preset-chip" data-preset="trans_pacific" aria-pressed="false" data-i18n="preset.trans_pacific">Beijing to SF</button>
           <button type="button" class="preset-chip" data-preset="ring_harbor" aria-pressed="false" data-i18n="preset.ring_harbor">Ring Harbor</button>
         </div>
 
-        <div class="stage-hud" aria-label="Globe telemetry">
-          <span class="hud-item mono" id="hud-coords">39.9042°, 116.4074°</span>
+        <div class="stage-hud" data-i18n-aria="aria.telemetry" aria-label="Globe telemetry">
+          <span class="hud-item mono" id="hud-coords">90.0000°, 0.0000°</span>
           <span class="hud-divider" aria-hidden="true"></span>
           <span class="hud-item mono" id="hud-zoom">1.04×</span>
           <span class="hud-divider" aria-hidden="true"></span>
+          <button type="button" id="btn-zoom-in" class="hud-btn" data-i18n-aria="aria.zoomIn" aria-label="Zoom in">+</button>
+          <button type="button" id="btn-zoom-out" class="hud-btn" data-i18n-aria="aria.zoomOut" aria-label="Zoom out">-</button>
           <button type="button" id="btn-reset-view" class="hud-btn" data-i18n="hud.reset">Reset view</button>
-          <button type="button" id="btn-pause-curve" class="hud-btn" aria-pressed="false" data-i18n="hud.pause">Pause curve</button>
+          <button type="button" id="btn-pause-curve" class="hud-btn" aria-pressed="false" data-i18n="hud.pause">Pause path</button>
         </div>
 
-        <section class="bit-inspector" aria-live="polite" data-i18n-aria="aria.inspector" aria-label="64-bit S2CellId inspector">
+        <section class="bit-inspector" data-i18n-aria="aria.inspector" aria-label="64-bit S2CellId inspector">
           <div class="bit-inspector-head">
             <h2 class="bit-inspector-title" data-i18n="inspector.title">S2CellId inspector</h2>
             <button type="button" id="inspector-token" class="token-pill" disabled data-i18n="inspector.none">None</button>
@@ -92,15 +94,15 @@
             </div>
             <div class="bit-meta-item">
               <dt data-i18n="inspector.area">Area</dt>
-              <dd id="meta-area">0 km²</dd>
+              <dd id="meta-area">N/A</dd>
             </div>
           </dl>
           <div id="inspector-bits" class="bit-layout" hidden>
             <div class="bit-bar">
-              <span id="bits-face" class="bit-seg bit-seg-face" title="3-bit cube face">000</span>
-              <span id="bits-hilbert" class="bit-seg bit-seg-hilbert" title="Hilbert curve bits">00</span>
-              <span id="bits-sentinel" class="bit-seg bit-seg-sentinel" title="Sentinel LSB">1</span>
-              <span id="bits-zero" class="bit-seg bit-seg-zero" title="Trailing zero padding">0</span>
+              <span id="bits-face" class="bit-seg bit-seg-face" data-i18n-title="title.bitsFace" title="3-bit cube face">000</span>
+              <span id="bits-hilbert" class="bit-seg bit-seg-hilbert" data-i18n-title="title.bitsHilbert" title="Hilbert curve bits">00</span>
+              <span id="bits-sentinel" class="bit-seg bit-seg-sentinel" data-i18n-title="title.bitsSentinel" title="Sentinel LSB">1</span>
+              <span id="bits-zero" class="bit-seg bit-seg-zero" data-i18n-title="title.bitsZero" title="Trailing zero padding">0</span>
             </div>
             <div class="bit-legend">
               <span data-i18n="inspector.legendFace">3b face</span>
@@ -126,16 +128,17 @@
           <div class="mode-grid" role="group" data-i18n-aria="aria.mode" aria-label="Query mode">
             <button type="button" class="seg-btn" data-mode="cap" aria-pressed="true" data-i18n="mode.cap">Cap</button>
             <button type="button" class="seg-btn" data-mode="rect" aria-pressed="false" data-i18n="mode.rect">Rect</button>
-            <button type="button" class="seg-btn" data-mode="polygon" aria-pressed="false" data-i18n="mode.polygon">Polygon</button>
-            <button type="button" class="seg-btn" data-mode="inspect" aria-pressed="false" data-i18n="mode.inspect">Inspect</button>
+            <button type="button" class="seg-btn" data-mode="polygon" aria-pressed="false" data-i18n="mode.polygon">Poly</button>
+            <button type="button" class="seg-btn" data-mode="route" aria-pressed="false" data-i18n="mode.route">Route</button>
+            <button type="button" class="seg-btn" data-mode="inspect" aria-pressed="false" data-i18n="mode.inspect">Probe</button>
           </div>
 
           <div id="cap-radius-row" class="param-row">
             <div class="param-header">
               <label class="param-label" for="input-radius" data-i18n="param.radius">Cap radius</label>
-              <output id="val-radius" class="param-value" for="input-radius">80 km</output>
+              <output id="val-radius" class="param-value" for="input-radius">1350 km</output>
             </div>
-            <input id="input-radius" class="range-input" type="range" min="5" max="2000" step="5" value="80">
+            <input id="input-radius" class="range-input" type="range" min="5" max="2000" step="5" value="1350">
           </div>
 
           <div id="inspect-level-row" class="param-row" hidden>
@@ -158,26 +161,26 @@
             <div class="param-row">
               <div class="param-header">
                 <label class="param-label" for="input-max-cells" data-i18n="param.maxCells">Max cells</label>
-                <output id="val-max-cells" class="param-value" for="input-max-cells">16</output>
+                <output id="val-max-cells" class="param-value" for="input-max-cells">24</output>
               </div>
-              <input id="input-max-cells" class="range-input" type="range" min="1" max="64" step="1" value="16">
+              <input id="input-max-cells" class="range-input" type="range" min="1" max="64" step="1" value="24">
             </div>
 
             <div class="param-pair">
               <div class="param-row">
                 <div class="param-header">
                   <label class="param-label" for="input-min-level" data-i18n="param.minLevel">Min level</label>
-                  <output id="val-min-level" class="param-value" for="input-min-level">6</output>
+                  <output id="val-min-level" class="param-value" for="input-min-level">2</output>
                 </div>
-                <input id="input-min-level" class="range-input" type="range" min="0" max="20" step="1" value="6">
+                <input id="input-min-level" class="range-input" type="range" min="0" max="20" step="1" value="2">
               </div>
 
               <div class="param-row">
                 <div class="param-header">
                   <label class="param-label" for="input-max-level" data-i18n="param.maxLevel">Max level</label>
-                  <output id="val-max-level" class="param-value" for="input-max-level">14</output>
+                  <output id="val-max-level" class="param-value" for="input-max-level">10</output>
                 </div>
-                <input id="input-max-level" class="range-input" type="range" min="0" max="24" step="1" value="14">
+                <input id="input-max-level" class="range-input" type="range" min="0" max="24" step="1" value="10">
               </div>
             </div>
           </div>
@@ -191,9 +194,9 @@
         <section class="dock-section">
           <h2 class="dock-heading" data-i18n="dock.layers">Layers</h2>
           <div class="toggle-list">
-            <label class="toggle-item">
+            <label class="toggle-item toggle-item-wide">
               <input id="layer-hilbert" type="checkbox" checked>
-              <span data-i18n="layer.hilbert">Hilbert curve</span>
+              <span data-i18n="layer.orderPath">Cover-cell centers in S2 ID order</span>
             </label>
             <label class="toggle-item">
               <input id="layer-cube" type="checkbox">
@@ -211,24 +214,29 @@
           <dl class="summary-grid">
             <div class="summary-item">
               <dt data-i18n="summary.cells">Cells</dt>
-              <dd id="stat-cells">Pending</dd>
+              <dd id="stat-cells">Loading</dd>
             </div>
             <div class="summary-item">
               <dt data-i18n="summary.ratio">Cover ratio</dt>
-              <dd id="stat-ratio">Pending</dd>
+              <dd id="stat-ratio">Loading</dd>
             </div>
             <div class="summary-item">
               <dt data-i18n="summary.area">Total area</dt>
-              <dd id="stat-area">Pending</dd>
+              <dd id="stat-area">Loading</dd>
             </div>
             <div class="summary-item">
-              <dt data-i18n="summary.verified">Containment</dt>
-              <dd id="stat-verified">Pending</dd>
+              <dt data-i18n="summary.verified">Verification</dt>
+              <dd id="stat-verified">Loading</dd>
             </div>
           </dl>
 
+          <div class="timing-row">
+            <span class="timing-label" data-i18n="summary.queryTime">Total query time</span>
+            <span id="stat-query-time" class="mono timing-value">N/A</span>
+          </div>
+
           <div class="action-row">
-            <button type="button" id="btn-export-geojson" class="btn-primary" data-i18n="action.export">Export GeoJSON</button>
+            <button type="button" id="btn-export-geojson" class="btn-primary" disabled data-i18n="action.export">Export GeoJSON</button>
             <button type="button" id="btn-copy-tokens" class="btn-secondary" disabled data-i18n="action.copy">Copy tokens</button>
           </div>
           <p id="status-note" class="status-note" role="status" aria-live="polite"></p>
@@ -238,6 +246,7 @@
           <summary data-i18n="details.heading">Coordinates, tokens, and engine</summary>
           <div class="details-body">
             <div id="coord-editor" class="coord-grid"></div>
+            <div id="keyboard-tool" class="coord-tool-row" hidden></div>
             <ul id="cell-list" class="cell-list"></ul>
             <button type="button" id="btn-reload-engine" class="btn-secondary" data-i18n="action.reloadEngine">Reconnect engine</button>
           </div>

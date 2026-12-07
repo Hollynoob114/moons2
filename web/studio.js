@@ -1,21 +1,35 @@
 // MoonS2 Cartographic Observatory Studio controller.
 // Live-wired to the compiled MoonBit WASM-GC engine (./engine/moons2.wasm) with
-// honest JS ESM fallback (./engine/moons2.js), curated S2 presets, instant ZH/EN i18n,
-// 64-bit S2CellId bit inspection, and RFC 7946 GeoJSON export.
+// honest JS ESM fallback (./engine/moons2.js), strict ABI & schema validation,
+// exact 64-bit S2CellId bit verification, and validated RFC 7946 GeoJSON export.
 
-import { GlobeRenderer, sampleCapBoundary, sampleRouteGeometry } from "./globe.js";
+import { GlobeRenderer, latLngToXyz, xyzToLatLng, wrapLng } from "./globe.js";
+
+const MASK_64 = 0xffffffffffffffffn;
+const COVER_MAX_WORK = 20000;
+const COVER_MAX_OUTPUT_CELLS = 512;
 
 const I18N = {
   en: {
     "doc.title": "MoonS2 Globe Studio",
+    "aria.brand": "MoonS2 Globe Studio",
     "aria.projection": "Map projection",
     "aria.sheet": "Cartographic sheet",
+    "aria.switchLang": "Switch language to Chinese",
     "aria.stage": "Interactive spherical geometry stage",
-    "aria.canvas": "Interactive 3D orthographic globe rendering S2 geometry regions and Hilbert cells",
+    "aria.canvas3d": "Interactive 3D orthographic globe rendering S2 geometry regions and covered cells",
+    "aria.canvas2d": "Interactive 2D equirectangular map rendering S2 geometry regions and covered cells",
     "aria.presets": "Curated S2 geometry presets",
+    "aria.telemetry": "Globe telemetry and camera controls",
+    "aria.zoomIn": "Zoom in",
+    "aria.zoomOut": "Zoom out",
     "aria.inspector": "64-bit S2CellId inspector",
     "aria.dock": "Coverer and layer controls",
     "aria.mode": "Query mode",
+    "title.bitsFace": "3-bit cube face",
+    "title.bitsHilbert": "2L Hilbert curve position bits",
+    "title.bitsSentinel": "Sentinel lowest set bit",
+    "title.bitsZero": "Trailing zero padding bits",
     "proj.3d": "3D Globe",
     "proj.2d": "2D Map",
     "sheet.observatory": "Observatory",
@@ -30,12 +44,15 @@ const I18N = {
     "preset.trans_pacific": "Beijing to SF",
     "preset.ring_harbor": "Ring Harbor",
     "hud.reset": "Reset view",
-    "hud.pause": "Pause curve",
-    "hud.play": "Play curve",
+    "hud.pause": "Pause path",
+    "hud.play": "Play path",
     "inspector.title": "S2CellId inspector",
     "inspector.none": "None",
+    "inspector.loading": "Loading MoonBit geometry engine.",
     "inspector.pending": "Waiting for MoonBit WASM-GC engine to compute cell tokens.",
+    "inspector.error": "Engine unavailable or returned an invalid cell.",
     "inspector.hoverHint": "Hover or click a covered S2 cell to inspect its 64-bit layout.",
+    "inspector.probeHint": "Click the globe or use the coordinate editor to probe an S2CellId.",
     "inspector.face": "Face",
     "inspector.level": "Level",
     "inspector.area": "Area",
@@ -49,10 +66,11 @@ const I18N = {
     "dock.summary": "Covering summary",
     "mode.cap": "Cap",
     "mode.rect": "Rect",
-    "mode.polygon": "Polygon",
-    "mode.inspect": "Inspect",
+    "mode.polygon": "Poly",
+    "mode.route": "Route",
+    "mode.inspect": "Probe",
     "param.radius": "Cap radius",
-    "param.corridor": "Corridor width",
+    "param.corridorHalfWidth": "Corridor half-width",
     "param.inspectLevel": "Inspect level",
     "param.maxCells": "Max cells",
     "param.minLevel": "Min level",
@@ -60,50 +78,86 @@ const I18N = {
     "param.interior": "Interior covering only",
     "poly.undo": "Undo vertex",
     "poly.clear": "Clear",
-    "layer.hilbert": "Hilbert curve",
+    "poly.addVertex": "Add vertex",
+    "probe.run": "Probe point",
+    "layer.orderPath": "Cover-cell centers in S2 ID order",
     "layer.cube": "Cube faces",
     "layer.coast": "Coastlines",
     "summary.cells": "Cells",
     "summary.ratio": "Cover ratio",
     "summary.area": "Total area",
-    "summary.verified": "Containment",
+    "summary.verified": "Verification",
+    "summary.queryTime": "Total query time",
+    "summary.loading": "Loading",
     "summary.pending": "Pending",
-    "summary.pass": "Verified",
-    "summary.fail": "Failed",
+    "summary.unavailable": "N/A",
+    "summary.editing": "Editing",
+    "summary.error": "Error",
+    "verify.provenExterior": "Proven exterior",
+    "verify.provenInterior": "Proven interior",
+    "verify.sampledPass": "Sampled ({n})",
+    "verify.failed": "Failed",
+    "verify.unchecked": "Unchecked",
     "action.export": "Export GeoJSON",
     "action.copy": "Copy tokens",
     "action.reloadEngine": "Reconnect engine",
     "details.heading": "Coordinates, tokens, and engine",
+    "badge.loading": "Loading",
     "badge.pending": "Engine pending",
     "badge.wasm": "WASM-GC",
     "badge.js": "MoonBit JS",
     "badge.error": "Engine error",
     "field.lat": "Center lat",
     "field.lng": "Center lng",
-    "field.swLat": "South lat",
-    "field.swLng": "West lng",
-    "field.neLat": "North lat",
-    "field.neLng": "East lng",
+    "field.minLat": "Min lat",
+    "field.maxLat": "Max lat",
+    "field.startLng": "Start lng",
+    "field.endLng": "End lng",
+    "field.aLat": "Start lat",
+    "field.aLng": "Start lng",
+    "field.bLat": "End lat",
+    "field.bLng": "End lng",
+    "field.vertexLat": "Vertex lat",
+    "field.vertexLng": "Vertex lng",
+    "field.probeLat": "Probe lat",
+    "field.probeLng": "Probe lng",
     "list.empty": "No computed S2 cells yet.",
-    "note.exported": "GeoJSON exported.",
+    "note.exported": "Covering GeoJSON exported.",
     "note.copied": "Cell tokens copied.",
     "note.tokenCopied": "Token copied.",
     "note.pending": "Build ./engine/moons2.wasm to enable live S2 cell computation.",
-    "note.clickCap": "Click the globe to reposition the spherical cap.",
-    "note.clickPolygon": "Click the globe to append polygon vertices.",
-    "note.clickInspect": "Click any point on Earth to probe its S2CellId.",
+    "note.engineError": "Engine error: {msg}",
+    "note.queryError": "Query error: {msg}",
+    "note.resourceLimit": "Covering exceeded interactive budget. Lower min level or narrow the region.",
+    "note.polyIncomplete": "Add at least 3 vertices to compute a spherical polygon covering.",
+    "note.invalidBounds": "Min lat must be less than or equal to max lat.",
+    "note.clickCap": "Click the globe to move the spherical cap center.",
+    "note.clickPolygon": "Click the globe or use the coordinate editor to add polygon vertices.",
+    "note.clickInspect": "Click any point on Earth or enter coordinates to probe its S2CellId.",
+    "note.probed": "Probed {token} (F{face} L{level}).",
+    "note.selected": "Selected {token} (F{face} L{level}).",
     "lang.switch": "中文",
   },
   zh: {
     "doc.title": "MoonS2 球面几何观测台",
+    "aria.brand": "MoonS2 球面几何观测台",
     "aria.projection": "地图投影",
     "aria.sheet": "制图主题",
+    "aria.switchLang": "切换语言为英文",
     "aria.stage": "交互式球面几何画布",
-    "aria.canvas": "交互式 3D 正射地球仪，渲染 S2 球面区域与希尔伯特单元覆盖",
+    "aria.canvas3d": "交互式 3D 正射地球仪，渲染 S2 球面区域与覆盖单元",
+    "aria.canvas2d": "交互式 2D 等距圆柱地图，渲染 S2 球面区域与覆盖单元",
     "aria.presets": "精选 S2 场景预设",
+    "aria.telemetry": "地球仪遥测与视角控制",
+    "aria.zoomIn": "放大",
+    "aria.zoomOut": "缩小",
     "aria.inspector": "64 位 S2CellId 位布局检视器",
     "aria.dock": "覆盖器与图层控制面板",
     "aria.mode": "查询模式",
+    "title.bitsFace": "3 位立方体面号",
+    "title.bitsHilbert": "2L 希尔伯特曲线位置位",
+    "title.bitsSentinel": "哨兵最低有效位 1",
+    "title.bitsZero": "尾部补零位",
     "proj.3d": "3D 地球",
     "proj.2d": "2D 地图",
     "sheet.observatory": "观测夜",
@@ -118,12 +172,15 @@ const I18N = {
     "preset.trans_pacific": "京旧大圆航线",
     "preset.ring_harbor": "带孔海湾",
     "hud.reset": "复位视角",
-    "hud.pause": "暂停曲线",
-    "hud.play": "播放曲线",
+    "hud.pause": "暂停路径",
+    "hud.play": "播放路径",
     "inspector.title": "S2CellId 位检视器",
     "inspector.none": "无",
+    "inspector.loading": "正在加载 MoonBit 几何引擎。",
     "inspector.pending": "等待构建 MoonBit WASM-GC 引擎以实时计算 S2 单元。",
-    "inspector.hoverHint": "悬停或点击任意覆盖单元，查看 64 位希尔伯特位结构。",
+    "inspector.error": "引擎不可用或返回了无效单元。",
+    "inspector.hoverHint": "悬停或点击任意覆盖单元，查看 64 位位布局。",
+    "inspector.probeHint": "点击地球或输入坐标以查询对应 S2CellId。",
     "inspector.face": "立方体面",
     "inspector.level": "层级",
     "inspector.area": "精确面积",
@@ -138,9 +195,10 @@ const I18N = {
     "mode.cap": "球冠",
     "mode.rect": "矩形",
     "mode.polygon": "多边形",
+    "mode.route": "航线",
     "mode.inspect": "探针",
     "param.radius": "球冠半径",
-    "param.corridor": "航线走廊宽度",
+    "param.corridorHalfWidth": "距航线半宽",
     "param.inspectLevel": "探针层级",
     "param.maxCells": "最大单元数",
     "param.minLevel": "最小层级",
@@ -148,43 +206,69 @@ const I18N = {
     "param.interior": "仅内部覆盖",
     "poly.undo": "撤销顶点",
     "poly.clear": "清空",
-    "layer.hilbert": "希尔伯特曲线",
+    "poly.addVertex": "添加顶点",
+    "probe.run": "查询坐标",
+    "layer.orderPath": "按 S2 编码顺序连线",
     "layer.cube": "立方体六面",
     "layer.coast": "海岸线",
     "summary.cells": "单元数量",
     "summary.ratio": "覆盖倍率",
     "summary.area": "总覆盖面积",
     "summary.verified": "包含校验",
+    "summary.queryTime": "总查询耗时",
+    "summary.loading": "加载中",
     "summary.pending": "待连接",
-    "summary.pass": "已校验",
-    "summary.fail": "未通过",
+    "summary.unavailable": "无",
+    "summary.editing": "编辑中",
+    "summary.error": "异常",
+    "verify.provenExterior": "外部严格校验",
+    "verify.provenInterior": "内部严格校验",
+    "verify.sampledPass": "抽样通过 ({n})",
+    "verify.failed": "校验未通过",
+    "verify.unchecked": "未校验",
     "action.export": "导出 GeoJSON",
     "action.copy": "复制 Token",
     "action.reloadEngine": "重新连接引擎",
     "details.heading": "坐标编辑、单元列表与引擎",
+    "badge.loading": "加载中",
     "badge.pending": "引擎待构建",
     "badge.wasm": "WASM-GC",
     "badge.js": "MoonBit JS",
     "badge.error": "引擎异常",
     "field.lat": "中心纬度",
     "field.lng": "中心经度",
-    "field.swLat": "南纬下界",
-    "field.swLng": "西经起点",
-    "field.neLat": "北纬上界",
-    "field.neLng": "东经终点",
+    "field.minLat": "最小纬度",
+    "field.maxLat": "最大纬度",
+    "field.startLng": "起始经度",
+    "field.endLng": "终止经度",
+    "field.aLat": "起点纬度",
+    "field.aLng": "起点经度",
+    "field.bLat": "终点纬度",
+    "field.bLng": "终点经度",
+    "field.vertexLat": "顶点纬度",
+    "field.vertexLng": "顶点经度",
+    "field.probeLat": "探针纬度",
+    "field.probeLng": "探针经度",
     "list.empty": "尚未生成 S2 覆盖单元。",
-    "note.exported": "已导出 GeoJSON 文件。",
+    "note.exported": "已导出覆盖 GeoJSON 文件。",
     "note.copied": "已复制全部单元 Token。",
     "note.tokenCopied": "已复制单元 Token。",
     "note.pending": "请先构建 ./engine/moons2.wasm 以启用实时 S2 覆盖计算。",
+    "note.engineError": "引擎异常：{msg}",
+    "note.queryError": "查询异常：{msg}",
+    "note.resourceLimit": "覆盖超出交互计算预算，请调低最小层级或缩小区域。",
+    "note.polyIncomplete": "请至少添加 3 个顶点以计算球面多边形覆盖。",
+    "note.invalidBounds": "最小纬度必须小于或等于最大纬度。",
     "note.clickCap": "点击地球任意位置移动球冠中心。",
-    "note.clickPolygon": "点击地球添加球面多边形顶点。",
-    "note.clickInspect": "点击地球任意位置查询对应 S2CellId。",
+    "note.clickPolygon": "点击地球或使用坐标编辑添加多边形顶点。",
+    "note.clickInspect": "点击地球任意位置或输入坐标查询 S2CellId。",
+    "note.probed": "已查询 {token}（F{face} L{level}）。",
+    "note.selected": "已选中 {token}（F{face} L{level}）。",
     "lang.switch": "EN",
   },
 };
 
-const PRESETS = {
+const PRESETS = Object.freeze({
   beijing: {
     id: "beijing",
     mode: "cap",
@@ -215,7 +299,7 @@ const PRESETS = {
   },
   trans_pacific: {
     id: "trans_pacific",
-    mode: "cap",
+    mode: "route",
     region: {
       type: "route",
       aLat: 39.9042,
@@ -233,7 +317,6 @@ const PRESETS = {
     region: {
       type: "polygon",
       rings: [
-        // Outer CCW shell over East China Sea harbor basin
         [
           [24.5, 118.0],
           [23.8, 129.5],
@@ -241,7 +324,6 @@ const PRESETS = {
           [35.4, 121.0],
           [29.8, 117.2],
         ],
-        // Inner CW hole punched out of center
         [
           [27.4, 122.2],
           [31.2, 122.8],
@@ -253,51 +335,198 @@ const PRESETS = {
     coverer: { maxCells: 24, minLevel: 4, maxLevel: 12, interior: false },
     camera: { lat: 29.5, lng: 124.5, zoom: 1.7 },
   },
-};
+});
 
-// Convert RFC 7946 [lng, lat] pairs from MoonBit s2_api into [lat, lng] for GlobeRenderer.
-function normalizeApiCell(raw) {
-  if (!raw) return null;
-  const center = Array.isArray(raw.center) && raw.center.length >= 2
-    ? [raw.center[1], raw.center[0]]
-    : [0, 0];
-  const vertices = Array.isArray(raw.vertices)
-    ? raw.vertices.map((pt) => [pt[1], pt[0]])
-    : [];
+function isFiniteCoordPair(pt) {
+  return (
+    Array.isArray(pt) &&
+    pt.length >= 2 &&
+    Number.isFinite(pt[0]) &&
+    Number.isFinite(pt[1]) &&
+    pt[0] >= -180 &&
+    pt[0] <= 180 &&
+    pt[1] >= -90 &&
+    pt[1] <= 90
+  );
+}
+
+// M03: Strict 64-bit S2CellId reconstruction & cross-check from validated 16-hex full ID.
+export function decodeValidatedCellBits(idHex, level, suppliedBits = null) {
+  if (typeof idHex !== "string" || !/^[0-9a-fA-F]{16}$/.test(idHex)) {
+    throw new Error("invalid 16-hex S2CellId");
+  }
+  if (!Number.isInteger(level) || level < 0 || level > 30) {
+    throw new Error("invalid S2CellId level");
+  }
+  const id = BigInt(`0x${idHex}`) & MASK_64;
+  const faceVal = Number(id >> 61n);
+  if (faceVal < 0 || faceVal > 5) {
+    throw new Error("S2CellId face out of range");
+  }
+  const bin = id.toString(2).padStart(64, "0");
+  const hilbertEnd = 3 + level * 2;
+  const face = bin.slice(0, 3);
+  const hilbert = bin.slice(3, hilbertEnd);
+  const sentinel = bin.slice(hilbertEnd, hilbertEnd + 1);
+  const zeros = bin.slice(hilbertEnd + 1);
+
+  if (sentinel !== "1") {
+    throw new Error("S2CellId sentinel bit mismatch");
+  }
+  if (zeros.length !== 60 - level * 2 || /[^0]/.test(zeros)) {
+    throw new Error("S2CellId trailing zeros invalid");
+  }
+  if (suppliedBits && typeof suppliedBits === "object") {
+    if (
+      suppliedBits.face !== face ||
+      suppliedBits.hilbert !== hilbert ||
+      suppliedBits.sentinel !== sentinel ||
+      suppliedBits.trailing_zeros !== zeros
+    ) {
+      throw new Error("S2CellId supplied bits mismatch");
+    }
+  }
+  return { faceVal, face, hilbert, sentinel, zeros, bin };
+}
+
+// M02: Strict cell validation (no [0,0] or [] substitution).
+function validateAndNormalizeCell(raw) {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("cell payload must be an object");
+  }
+  if (typeof raw.token !== "string" || raw.token.length === 0) {
+    throw new Error("missing cell token");
+  }
+  if (!Number.isInteger(raw.face) || raw.face < 0 || raw.face > 5) {
+    throw new Error("invalid cell face");
+  }
+  if (!Number.isInteger(raw.level) || raw.level < 0 || raw.level > 30) {
+    throw new Error("invalid cell level");
+  }
+  if (!Number.isFinite(raw.area_km2) || raw.area_km2 < 0) {
+    throw new Error("invalid cell area_km2");
+  }
+  if (!isFiniteCoordPair(raw.center)) {
+    throw new Error("invalid cell center coordinates");
+  }
+  if (!Array.isArray(raw.vertices) || raw.vertices.length !== 4 || !raw.vertices.every(isFiniteCoordPair)) {
+    throw new Error("cell must have 4 finite vertices");
+  }
+  const bits = decodeValidatedCellBits(raw.id_hex, raw.level, raw.bits || null);
+  if (bits.faceVal !== raw.face) {
+    throw new Error("cell face disagrees with 64-bit ID");
+  }
   return {
     token: raw.token,
     id_hex: raw.id_hex,
     face: raw.face,
     level: raw.level,
     area_km2: raw.area_km2,
-    bits: raw.bits || null,
-    edge_neighbors: raw.edge_neighbors || null,
-    all_neighbors: raw.all_neighbors || null,
-    center,
-    vertices,
+    bits,
+    edge_neighbors: Array.isArray(raw.edge_neighbors) ? raw.edge_neighbors.slice() : null,
+    all_neighbors: Array.isArray(raw.all_neighbors) ? raw.all_neighbors.slice() : null,
+    // Convert RFC 7946 [lng, lat] -> [lat, lng] for GlobeRenderer
+    center: [raw.center[1], raw.center[0]],
+    vertices: raw.vertices.map((pt) => [pt[1], pt[0]]),
   };
 }
 
-// Honest async adapter for MoonBit WASM-GC (js-string builtins) and JS ESM compiled bridge.
-// Never fakes WASM-GC status or fabricates S2 results.
+// B06: Parse verification evidence strictly without Boolean() coercion.
+function parseVerificationEvidence(raw) {
+  const mode = typeof raw.verification_mode === "string" ? raw.verification_mode : null;
+  const verified = raw.containment_verified === true ? true : raw.containment_verified === false ? false : null;
+  const samplesChecked = Number.isInteger(raw.samples_checked) && raw.samples_checked >= 0 ? raw.samples_checked : 0;
+  const samplesPassed = raw.samples_passed === true ? true : raw.samples_passed === false ? false : null;
+
+  if (mode === "sound_exterior" && verified === true) {
+    return { status: "proven_exterior", mode, verified: true, samplesChecked, samplesPassed };
+  }
+  if (mode === "sound_interior" && verified === true) {
+    return { status: "proven_interior", mode, verified: true, samplesChecked, samplesPassed };
+  }
+  if (verified === false || samplesPassed === false) {
+    return { status: "failed", mode, verified: false, samplesChecked, samplesPassed };
+  }
+  if (mode === "undetermined" && samplesChecked > 0 && samplesPassed === true) {
+    return { status: "sampled_pass", mode, verified: null, samplesChecked, samplesPassed: true };
+  }
+  return { status: "unchecked", mode, verified: null, samplesChecked, samplesPassed };
+}
+
+// B04 & M01: Honest, generation-guarded async engine loader (WASM-GC primary, JS ESM fallback).
 class MoonS2EngineAdapter {
   constructor() {
-    this.status = "pending"; // "pending" | "wasm" | "js" | "error"
+    this.status = "loading"; // "loading" | "pending" | "wasm" | "js" | "error"
     this.api = null;
     this.version = "";
     this.errorMessage = "";
+    this._gen = 0;
+  }
+
+  _validateExportsAndSelfTest(exp) {
+    if (
+      !exp ||
+      typeof exp.version !== "function" ||
+      typeof exp.inspect_point !== "function" ||
+      typeof exp.cover_query !== "function"
+    ) {
+      throw new Error("bridge missing required exports (version, inspect_point, cover_query)");
+    }
+    const ver = exp.version();
+    if (typeof ver !== "string" || ver.trim().length === 0) {
+      throw new Error("version() must return a non-empty string");
+    }
+    const inspRaw = exp.inspect_point(0, 0, 0);
+    if (typeof inspRaw !== "string") {
+      throw new Error("inspect_point() must return a JSON string");
+    }
+    const insp = JSON.parse(inspRaw);
+    if (!insp || insp.ok !== true) {
+      throw new Error("inspect_point() self-test failed");
+    }
+    validateAndNormalizeCell(insp);
+
+    const covRaw = exp.cover_query(
+      JSON.stringify({
+        mode: "cap",
+        lat: 0,
+        lng: 0,
+        radius_km: 10,
+        min_level: 0,
+        max_level: 10,
+        max_cells: 4,
+        interior: false,
+      })
+    );
+    if (typeof covRaw !== "string") {
+      throw new Error("cover_query() must return a JSON string");
+    }
+    const cov = JSON.parse(covRaw);
+    if (!cov || cov.ok !== true || !Array.isArray(cov.cells)) {
+      throw new Error("cover_query() self-test failed");
+    }
+    return ver.trim();
   }
 
   async init() {
-    this.status = "pending";
+    const gen = ++this._gen;
+    this.status = "loading";
     this.api = null;
     this.version = "";
     this.errorMessage = "";
+
+    let wasmAbsent = false;
+    let wasmError = "";
 
     // 1. Primary path: compiled MoonBit WASM-GC with js-string builtins.
     try {
       const resp = await fetch("./engine/moons2.wasm", { cache: "no-store" });
-      if (resp.ok) {
+      if (gen !== this._gen) return { stale: true };
+      if (resp.status === 404) {
+        wasmAbsent = true;
+      } else if (!resp.ok) {
+        wasmError = `WASM HTTP ${resp.status}`;
+      } else {
         const wasmOpts = { builtins: ["js-string"], importedStringConstants: "_" };
         let instance;
         try {
@@ -308,38 +537,51 @@ class MoonS2EngineAdapter {
           const loaded = await WebAssembly.instantiate(bytes, {}, wasmOpts);
           instance = loaded.instance;
         }
-        const exp = instance && instance.exports;
-        if (exp && typeof exp.cover_query === "function" && typeof exp.inspect_point === "function") {
-          this.api = exp;
-          this.version = typeof exp.version === "function" ? String(exp.version()) : "0.1.0";
-          this.status = "wasm";
-          return this.status;
-        }
-      }
-    } catch {
-      // Browser may not support WASM-GC js-string builtins; fall through honestly to JS ESM.
-    }
-
-    // 2. Fallback path: compiled MoonBit JS ESM bridge (honestly labeled "MoonBit JS").
-    try {
-      const head = await fetch("./engine/moons2.js", { method: "HEAD", cache: "no-store" });
-      if (head.ok) {
-        const mod = await import(`./engine/moons2.js?v=${Date.now()}`);
-        if (mod && typeof mod.cover_query === "function" && typeof mod.inspect_point === "function") {
-          this.api = mod;
-          this.version = typeof mod.version === "function" ? String(mod.version()) : "0.1.0";
-          this.status = "js";
-          return this.status;
-        }
+        if (gen !== this._gen) return { stale: true };
+        const ver = this._validateExportsAndSelfTest(instance && instance.exports);
+        this.api = instance.exports;
+        this.version = ver;
+        this.status = "wasm";
+        return { stale: false, status: "wasm" };
       }
     } catch (err) {
-      this.errorMessage = String(err && err.message ? err.message : err);
-      this.status = "error";
-      return this.status;
+      if (gen !== this._gen) return { stale: true };
+      wasmError = String(err && err.message ? err.message : err);
     }
 
-    this.status = "pending";
-    return this.status;
+    // 2. Fallback path: compiled MoonBit JS ESM bridge (B04: no HEAD prerequisite, stable module URL).
+    let jsAbsent = false;
+    let jsError = "";
+    try {
+      const mod = await import("./engine/moons2.js");
+      if (gen !== this._gen) return { stale: true };
+      const ver = this._validateExportsAndSelfTest(mod);
+      this.api = mod;
+      this.version = ver;
+      this.status = "js";
+      return { stale: false, status: "js" };
+    } catch (err) {
+      if (gen !== this._gen) return { stale: true };
+      try {
+        const probe = await fetch("./engine/moons2.js", { cache: "no-store" });
+        if (probe.status === 404) {
+          jsAbsent = true;
+        } else {
+          jsError = String(err && err.message ? err.message : err);
+        }
+      } catch {
+        jsError = String(err && err.message ? err.message : err);
+      }
+    }
+
+    if (gen !== this._gen) return { stale: true };
+    if (wasmAbsent && jsAbsent) {
+      this.status = "pending";
+      return { stale: false, status: "pending" };
+    }
+    this.status = "error";
+    this.errorMessage = [wasmError, jsError].filter(Boolean).join("; ") || "engine initialization failed";
+    return { stale: false, status: "error", error: this.errorMessage };
   }
 
   isReady() {
@@ -347,24 +589,36 @@ class MoonS2EngineAdapter {
   }
 
   inspectPoint(lat, lng, level) {
-    if (!this.isReady()) return null;
+    if (!this.isReady()) return { ok: false, error: "engine not ready" };
     const raw = this.api.inspect_point(lat, lng, level);
-    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!parsed || !parsed.ok) return parsed;
-    return {
-      ...parsed,
-      cell: normalizeApiCell(parsed),
-    };
+    if (typeof raw !== "string") {
+      throw new Error("inspect_point returned non-string");
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("inspect_point returned invalid JSON");
+    }
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: typeof parsed.error === "string" ? parsed.error : "inspect_point failed",
+        errorCode: typeof parsed.error_code === "string" ? parsed.error_code : null,
+      };
+    }
+    const cell = validateAndNormalizeCell(parsed);
+    return { ok: true, cell };
   }
 
   coverRegion(region, opts) {
-    if (!this.isReady()) return null;
+    if (!this.isReady()) return { ok: false, error: "engine not ready" };
     const payload = {
       min_level: opts.minLevel,
       max_level: opts.maxLevel,
       level_mod: 1,
       max_cells: opts.maxCells,
       interior: Boolean(opts.interior),
+      max_work: COVER_MAX_WORK,
+      max_output_cells: COVER_MAX_OUTPUT_CELLS,
     };
     if (region.type === "cap") {
       payload.mode = "cap";
@@ -389,15 +643,67 @@ class MoonS2EngineAdapter {
       payload.b_lng = region.bLng;
       payload.corridor_km = region.corridorKm;
     } else {
-      return null;
+      return { ok: false, error: "unsupported region type" };
     }
 
     const raw = this.api.cover_query(JSON.stringify(payload));
-    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!parsed || !parsed.ok) return parsed;
+    if (typeof raw !== "string") {
+      throw new Error("cover_query returned non-string");
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("cover_query returned invalid JSON");
+    }
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: typeof parsed.error === "string" ? parsed.error : "cover_query failed",
+        errorCode: typeof parsed.error_code === "string" ? parsed.error_code : null,
+      };
+    }
+    if (!Array.isArray(parsed.cells)) {
+      throw new Error("cover_query response missing cells array");
+    }
+    if (Number.isInteger(parsed.cell_count) && parsed.cell_count !== parsed.cells.length) {
+      throw new Error("cover_query cell_count disagrees with cells array");
+    }
+    if (!Number.isFinite(parsed.total_area_km2) || parsed.total_area_km2 < 0) {
+      throw new Error("cover_query missing valid total_area_km2");
+    }
+    const cells = parsed.cells.map(validateAndNormalizeCell);
+    const coverRatio =
+      parsed.cover_ratio === null || parsed.cover_ratio === undefined
+        ? null
+        : Number.isFinite(parsed.cover_ratio)
+          ? parsed.cover_ratio
+          : (() => {
+              throw new Error("non-finite cover_ratio");
+            })();
+    const regionAreaKm2 =
+      parsed.region_area_km2 === null || parsed.region_area_km2 === undefined
+        ? null
+        : Number.isFinite(parsed.region_area_km2)
+          ? parsed.region_area_km2
+          : null;
+    const verification = parseVerificationEvidence(parsed);
+    const geojson =
+      parsed.geojson &&
+      typeof parsed.geojson === "object" &&
+      parsed.geojson.type === "FeatureCollection" &&
+      Array.isArray(parsed.geojson.features)
+        ? parsed.geojson
+        : null;
+
     return {
-      ...parsed,
-      cells: Array.isArray(parsed.cells) ? parsed.cells.map(normalizeApiCell) : [],
+      ok: true,
+      mode: parsed.mode,
+      interior: parsed.interior === true,
+      cells,
+      totalAreaKm2: parsed.total_area_km2,
+      regionAreaKm2,
+      coverRatio,
+      verification,
+      geojson,
     };
   }
 }
@@ -406,33 +712,19 @@ function cloneRegion(region) {
   return JSON.parse(JSON.stringify(region));
 }
 
-function formatArea(areaKm2) {
-  if (!Number.isFinite(areaKm2)) return "0 km²";
+// N05: Locale-aware multi-scale area formatting down to cm² for L30 leaf cells.
+function formatArea(areaKm2, lang) {
+  if (!Number.isFinite(areaKm2) || areaKm2 < 0) return null;
+  const locale = lang === "zh" ? "zh-CN" : "en-US";
+  if (areaKm2 === 0) return "0 km²";
   if (areaKm2 >= 1e6) return `${(areaKm2 / 1e6).toFixed(2)}M km²`;
-  if (areaKm2 >= 1e3) return `${Math.round(areaKm2).toLocaleString("en-US")} km²`;
+  if (areaKm2 >= 1e3) return `${Math.round(areaKm2).toLocaleString(locale)} km²`;
   if (areaKm2 >= 10) return `${areaKm2.toFixed(1)} km²`;
-  return `${areaKm2.toFixed(3)} km²`;
-}
-
-function splitCellIdBits(cell) {
-  if (cell && cell.bits) {
-    return {
-      face: cell.bits.face || "000",
-      hilbert: cell.bits.hilbert || "",
-      sentinel: cell.bits.sentinel || "1",
-      zeros: cell.bits.trailing_zeros || "",
-    };
-  }
-  const cleanHex = String((cell && cell.id_hex) || "0").replace(/^0x/i, "").padStart(16, "0");
-  const bin = BigInt(`0x${cleanHex}`).toString(2).padStart(64, "0");
-  const lvl = Math.max(0, Math.min(30, Number(cell && cell.level) || 0));
-  const hilbertEnd = 3 + lvl * 2;
-  return {
-    face: bin.slice(0, 3),
-    hilbert: bin.slice(3, hilbertEnd),
-    sentinel: bin.slice(hilbertEnd, hilbertEnd + 1),
-    zeros: bin.slice(hilbertEnd + 1),
-  };
+  if (areaKm2 >= 0.01) return `${areaKm2.toFixed(3)} km²`;
+  const m2 = areaKm2 * 1e6;
+  if (m2 >= 1) return `${m2.toLocaleString(locale, { maximumFractionDigits: 1 })} m²`;
+  const cm2 = areaKm2 * 1e10;
+  return `${cm2.toLocaleString(locale, { maximumFractionDigits: 2 })} cm²`;
 }
 
 class MoonS2Studio {
@@ -443,7 +735,11 @@ class MoonS2Studio {
     this.lang = this._initLang(params);
     this.sheet = this._initSheet(params);
     this.projection = params.get("proj") === "2d" ? "2d" : "3d";
-    this.presetId = PRESETS[params.get("preset")] ? params.get("preset") : "north_pole";
+
+    // M06: Strict Object.hasOwn lookup prevents prototype-property injection.
+    const rawPreset = params.get("preset");
+    this.presetId = rawPreset && Object.hasOwn(PRESETS, rawPreset) ? rawPreset : "north_pole";
+    this.isCustomGeometry = false;
 
     const initial = PRESETS[this.presetId];
     this.mode = initial.mode;
@@ -458,21 +754,25 @@ class MoonS2Studio {
       this.coverer.maxLevel = this.coverer.minLevel;
     }
 
-    this.inspectLevel = 12;
+    this.inspectLevel = this._clampInt(params.get("inspectLevel"), 0, 30, 12);
     this.layers = { hilbert: true, cubeFaces: false, coastlines: true };
     this.hilbertPaused = false;
+    this.mobileDockCollapsed = false;
 
+    this.queryState = "loading"; // "loading" | "pending" | "editing" | "error" | "ok"
     this.cells = [];
     this.lastResult = null;
     this.hoveredCellIdx = -1;
     this.selectedCellIdx = -1;
     this.probedCell = null;
+    this.statusNoteState = null; // { key, args }
+    this._recomputeRaf = 0;
 
     this.dom = this._cacheDom();
     this.globe = new GlobeRenderer(this.dom.canvas, {
       onPointerLatLng: (ll) => this._onPointerLatLng(ll),
       onHoverCell: (idx) => this._onHoverCell(idx),
-      onClickGlobe: (lat, lng, hitIdx) => this._onClickGlobe(lat, lng, hitIdx),
+      onClickGlobe: (lat, lng, hitIdx, mods) => this._onClickGlobe(lat, lng, hitIdx, mods),
       onZoomChange: (z) => {
         this.dom.hudZoom.textContent = `${z.toFixed(2)}×`;
       },
@@ -481,11 +781,13 @@ class MoonS2Studio {
     this._applySheet(this.sheet, false);
     this._applyLanguage(this.lang, false);
     this._bindControls();
+    this._syncMobileDock();
     this._syncControlsFromState();
     this.globe.setProjection(this.projection);
     this.globe.setLayers(this.layers);
     this.globe.setRegion(this.region);
     this.globe.flyTo(initial.camera.lat, initial.camera.lng, initial.camera.zoom);
+    this.dom.hudZoom.textContent = `${this.globe.getActiveZoom().toFixed(2)}×`;
 
     this._exposeHandle();
     this._initEngine();
@@ -522,8 +824,19 @@ class MoonS2Studio {
     return Math.max(min, Math.min(max, n));
   }
 
-  t(key) {
-    return (I18N[this.lang] && I18N[this.lang][key]) || I18N.en[key] || key;
+  t(key, args = null) {
+    let text = (I18N[this.lang] && I18N[this.lang][key]) || I18N.en[key] || key;
+    if (args) {
+      for (const [k, v] of Object.entries(args)) {
+        text = text.replace(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  }
+
+  _setStatusNote(key, args = null) {
+    this.statusNoteState = key ? { key, args } : null;
+    this.dom.statusNote.textContent = key ? this.t(key, args) : "";
   }
 
   _cacheDom() {
@@ -539,6 +852,8 @@ class MoonS2Studio {
       modeBtns: Array.from(document.querySelectorAll("[data-mode]")),
       hudCoords: document.getElementById("hud-coords"),
       hudZoom: document.getElementById("hud-zoom"),
+      btnZoomIn: document.getElementById("btn-zoom-in"),
+      btnZoomOut: document.getElementById("btn-zoom-out"),
       btnResetView: document.getElementById("btn-reset-view"),
       btnPauseCurve: document.getElementById("btn-pause-curve"),
       inspectorToken: document.getElementById("inspector-token"),
@@ -575,13 +890,33 @@ class MoonS2Studio {
       statRatio: document.getElementById("stat-ratio"),
       statArea: document.getElementById("stat-area"),
       statVerified: document.getElementById("stat-verified"),
+      statQueryTime: document.getElementById("stat-query-time"),
       btnExportGeojson: document.getElementById("btn-export-geojson"),
       btnCopyTokens: document.getElementById("btn-copy-tokens"),
       btnReloadEngine: document.getElementById("btn-reload-engine"),
       statusNote: document.getElementById("status-note"),
       coordEditor: document.getElementById("coord-editor"),
+      keyboardTool: document.getElementById("keyboard-tool"),
       cellList: document.getElementById("cell-list"),
     };
+  }
+
+  // N01: Unified mobile dock visibility, aria-expanded, and label state.
+  _syncMobileDock() {
+    const mobile = window.matchMedia("(max-width: 60rem)").matches;
+    const collapsed = mobile ? this.mobileDockCollapsed : false;
+    this.dom.dock.dataset.mobileCollapsed = collapsed ? "true" : "false";
+    this.dom.dockToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    this.dom.dockToggle.textContent = collapsed ? this.t("controls.toggle") : this.t("controls.close");
+  }
+
+  _scheduleRecompute() {
+    // M15: Coalesce rapid slider drags onto one animation frame.
+    if (this._recomputeRaf) cancelAnimationFrame(this._recomputeRaf);
+    this._recomputeRaf = requestAnimationFrame(() => {
+      this._recomputeRaf = 0;
+      this._recomputeCovering();
+    });
   }
 
   _bindControls() {
@@ -589,6 +924,7 @@ class MoonS2Studio {
       btn.addEventListener("click", () => {
         this.projection = btn.dataset.proj;
         this.globe.setProjection(this.projection);
+        this._updateCanvasAria();
         this._syncControlsFromState();
         this._syncUrl();
       });
@@ -604,18 +940,10 @@ class MoonS2Studio {
       this._applyLanguage(this.lang === "en" ? "zh" : "en", true);
     });
 
-    const syncMobileDock = () => {
-      const mobile = window.matchMedia("(max-width: 60rem)").matches;
-      if (!mobile) {
-        this.dom.dock.dataset.mobileCollapsed = "false";
-      }
-    };
-    window.addEventListener("resize", syncMobileDock);
+    window.addEventListener("resize", () => this._syncMobileDock());
     this.dom.dockToggle.addEventListener("click", () => {
-      const collapsed = this.dom.dock.dataset.mobileCollapsed === "true";
-      this.dom.dock.dataset.mobileCollapsed = collapsed ? "false" : "true";
-      this.dom.dockToggle.setAttribute("aria-expanded", collapsed ? "true" : "false");
-      this.dom.dockToggle.textContent = collapsed ? this.t("controls.close") : this.t("controls.toggle");
+      this.mobileDockCollapsed = !this.mobileDockCollapsed;
+      this._syncMobileDock();
     });
 
     for (const btn of this.dom.presetBtns) {
@@ -630,6 +958,24 @@ class MoonS2Studio {
       });
     }
 
+    // M14: Keyboard controls on canvas (Arrow pan/rotate, +/- zoom, 0 reset)
+    this.dom.canvas.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); this.globe.panBy(0, -10); }
+      else if (ev.key === "ArrowRight") { ev.preventDefault(); this.globe.panBy(0, 10); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); this.globe.panBy(10, 0); }
+      else if (ev.key === "ArrowDown") { ev.preventDefault(); this.globe.panBy(-10, 0); }
+      else if (ev.key === "+" || ev.key === "=") { ev.preventDefault(); this.globe.zoomBy(1.2); }
+      else if (ev.key === "-") { ev.preventDefault(); this.globe.zoomBy(1 / 1.2); }
+      else if (ev.key === "0") {
+        ev.preventDefault();
+        const preset = PRESETS[this.presetId] || PRESETS.north_pole;
+        this.globe.resetView(preset.camera.lat, preset.camera.lng, preset.camera.zoom);
+      }
+    });
+
+    this.dom.btnZoomIn.addEventListener("click", () => this.globe.zoomBy(1.25));
+    this.dom.btnZoomOut.addEventListener("click", () => this.globe.zoomBy(1 / 1.25));
+
     this.dom.inputRadius.addEventListener("input", () => {
       const val = Number(this.dom.inputRadius.value);
       if (this.region.type === "cap") {
@@ -637,40 +983,51 @@ class MoonS2Studio {
       } else if (this.region.type === "route") {
         this.region.corridorKm = val;
       }
+      this._markCustomGeometry();
       this.dom.valRadius.textContent = `${val} km`;
       this.globe.setRegion(this.region);
-      this._recomputeCovering();
+      this._scheduleRecompute();
     });
 
     this.dom.inputInspectLevel.addEventListener("input", () => {
       this.inspectLevel = Number(this.dom.inputInspectLevel.value);
       this.dom.valInspectLevel.textContent = String(this.inspectLevel);
+      this._syncUrl();
       if (this.globe.probePoint) {
         this._probePoint(this.globe.probePoint.lat, this.globe.probePoint.lng);
       }
     });
 
+    // M05: Safe polygon undo/clear handling incomplete shells & dependent holes
     this.dom.btnPolyUndo.addEventListener("click", () => {
-      if (this.region.type === "polygon" && this.region.rings[0] && this.region.rings[0].length > 0) {
-        this.region.rings[0].pop();
-        this.globe.setRegion(this.region);
+      if (this.region.type !== "polygon" || !this.region.rings[0] || this.region.rings[0].length === 0) return;
+      this.region.rings[0].pop();
+      // Drop dependent holes once outer shell is modified so hole nesting never goes stale
+      if (this.region.rings.length > 1) {
+        this.region.rings = [this.region.rings[0]];
+      }
+      this._markCustomGeometry();
+      this.globe.setRegion(this.region);
+      if (this.region.rings[0].length < 3) {
+        this._enterEditingState("note.polyIncomplete");
+      } else {
         this._recomputeCovering();
       }
     });
 
     this.dom.btnPolyClear.addEventListener("click", () => {
-      if (this.region.type === "polygon") {
-        this.region.rings = [[]];
-        this.globe.setRegion(this.region);
-        this._clearCovering();
-      }
+      if (this.region.type !== "polygon") return;
+      this.region.rings = [[]];
+      this._markCustomGeometry();
+      this.globe.setRegion(this.region);
+      this._enterEditingState("note.polyIncomplete");
     });
 
     this.dom.inputMaxCells.addEventListener("input", () => {
       this.coverer.maxCells = Number(this.dom.inputMaxCells.value);
       this.dom.valMaxCells.textContent = String(this.coverer.maxCells);
       this._syncUrl();
-      this._recomputeCovering();
+      this._scheduleRecompute();
     });
 
     this.dom.inputMinLevel.addEventListener("input", () => {
@@ -682,7 +1039,7 @@ class MoonS2Studio {
       }
       this.dom.valMinLevel.textContent = String(this.coverer.minLevel);
       this._syncUrl();
-      this._recomputeCovering();
+      this._scheduleRecompute();
     });
 
     this.dom.inputMaxLevel.addEventListener("input", () => {
@@ -694,7 +1051,7 @@ class MoonS2Studio {
       }
       this.dom.valMaxLevel.textContent = String(this.coverer.maxLevel);
       this._syncUrl();
-      this._recomputeCovering();
+      this._scheduleRecompute();
     });
 
     this.dom.toggleInterior.addEventListener("change", () => {
@@ -731,31 +1088,55 @@ class MoonS2Studio {
     this.dom.inspectorToken.addEventListener("click", () => {
       const cell = this._getActiveInspectedCell();
       if (!cell || !cell.token) return;
-      this._copyText(cell.token, this.t("note.tokenCopied"));
+      this._copyText(cell.token, "note.tokenCopied");
     });
 
     this.dom.btnExportGeojson.addEventListener("click", () => this._exportGeoJson());
     this.dom.btnCopyTokens.addEventListener("click", () => {
       if (!this.cells.length) return;
-      this._copyText(this.cells.map((c) => c.token).join("\n"), this.t("note.copied"));
+      this._copyText(this.cells.map((c) => c.token).join("\n"), "note.copied");
     });
     this.dom.btnReloadEngine.addEventListener("click", () => this._initEngine());
   }
 
+  // M01: Enter visible loading state synchronously and clear stale results before awaiting.
   async _initEngine() {
-    await this.engine.init();
+    this.queryState = "loading";
+    this.cells = [];
+    this.lastResult = null;
+    this.probedCell = null;
+    this.hoveredCellIdx = -1;
+    this.selectedCellIdx = -1;
+    this.globe.setCells([]);
+    this.globe.setProbePoint(NaN, NaN);
+    this.globe.setProbedCell(null);
+    this._renderEngineBadge("loading");
+    this._renderSummary();
+    this._renderInspector();
+    this._renderCellList();
+
+    const outcome = await this.engine.init();
+    if (outcome && outcome.stale) return;
+
     this._renderEngineBadge();
     if (this.engine.isReady()) {
-      this.dom.statusNote.textContent = "";
+      this._setStatusNote(null);
       this._recomputeCovering();
+    } else if (this.engine.status === "error") {
+      this.queryState = "error";
+      this._setStatusNote("note.engineError", { msg: this.engine.errorMessage });
+      this._renderSummary();
+      this._renderInspector();
     } else {
-      this._clearCovering();
-      this.dom.statusNote.textContent = this.t("note.pending");
+      this.queryState = "pending";
+      this._setStatusNote("note.pending");
+      this._renderSummary();
+      this._renderInspector();
     }
   }
 
-  _renderEngineBadge() {
-    const status = this.engine.status;
+  _renderEngineBadge(overrideStatus = null) {
+    const status = overrideStatus || this.engine.status;
     if (status === "wasm") {
       this.dom.engineBadge.dataset.state = "ready";
       this.dom.engineBadge.textContent = this.t("badge.wasm");
@@ -765,16 +1146,28 @@ class MoonS2Studio {
     } else if (status === "error") {
       this.dom.engineBadge.dataset.state = "error";
       this.dom.engineBadge.textContent = this.t("badge.error");
+    } else if (status === "loading") {
+      this.dom.engineBadge.dataset.state = "loading";
+      this.dom.engineBadge.textContent = this.t("badge.loading");
     } else {
       this.dom.engineBadge.dataset.state = "pending";
       this.dom.engineBadge.textContent = this.t("badge.pending");
     }
   }
 
+  _markCustomGeometry() {
+    this.isCustomGeometry = true;
+    for (const btn of this.dom.presetBtns) {
+      btn.setAttribute("aria-pressed", "false");
+    }
+    this._syncUrl();
+  }
+
   selectPreset(presetId) {
+    if (!Object.hasOwn(PRESETS, presetId)) return;
     const preset = PRESETS[presetId];
-    if (!preset) return;
     this.presetId = presetId;
+    this.isCustomGeometry = false;
     this.mode = preset.mode;
     this.region = cloneRegion(preset.region);
     this.coverer = { ...preset.coverer };
@@ -783,64 +1176,129 @@ class MoonS2Studio {
     this.globe.setProbedCell(null);
     this.globe.setRegion(this.region);
     this.globe.flyTo(preset.camera.lat, preset.camera.lng, preset.camera.zoom);
+    this.dom.canvas.classList.toggle("is-picking", false);
+    this._setStatusNote(null);
     this._syncControlsFromState();
     this._syncUrl();
     this._recomputeCovering();
   }
 
+  // B12 & M04: Safe mode conversion with pole margin, wrapped longitudes, and isolated Inspect state.
   _setMode(mode) {
+    if (!["cap", "rect", "polygon", "route", "inspect"].includes(mode)) return;
     this.mode = mode;
-    if (mode === "cap" && this.region.type !== "cap" && this.region.type !== "route") {
-      const center = this._currentRegionCenter();
-      this.region = { type: "cap", lat: center[0], lng: center[1], radiusKm: 120 };
+
+    // Clear stale probe state whenever leaving Inspect mode (B08)
+    if (mode !== "inspect") {
+      this.probedCell = null;
+      this.globe.setProbePoint(NaN, NaN);
+      this.globe.setProbedCell(null);
+    }
+
+    const [rawLat, rawLng] = this._currentRegionCenter();
+    const safeLat = Math.max(-78, Math.min(78, rawLat));
+    const safeLng = wrapLng(rawLng);
+
+    if (mode === "cap" && this.region.type !== "cap") {
+      this.region = { type: "cap", lat: Number(rawLat.toFixed(4)), lng: Number(safeLng.toFixed(4)), radiusKm: 120 };
+      this._markCustomGeometry();
     } else if (mode === "rect" && this.region.type !== "rect") {
-      const [cLat, cLng] = this._currentRegionCenter();
-      this.region = {
-        type: "rect",
-        swLat: Math.max(-85, cLat - 4),
-        swLng: cLng - 6,
-        neLat: Math.min(85, cLat + 4),
-        neLng: cLng + 6,
-      };
+      // B12: Clamp center latitude so swLat < neLat strictly holds even when converting from North Pole!
+      const swLat = Number((safeLat - 4).toFixed(4));
+      const neLat = Number((safeLat + 4).toFixed(4));
+      const swLng = Number(wrapLng(safeLng - 6).toFixed(4));
+      const neLng = Number(wrapLng(safeLng + 6).toFixed(4));
+      this.region = { type: "rect", swLat, swLng, neLat, neLng };
+      this._markCustomGeometry();
     } else if (mode === "polygon" && this.region.type !== "polygon") {
-      const [cLat, cLng] = this._currentRegionCenter();
+      const sLat = safeLat;
       this.region = {
         type: "polygon",
         rings: [
           [
-            [cLat - 3, cLng - 4],
-            [cLat - 3, cLng + 4],
-            [cLat + 4, cLng + 3],
-            [cLat + 3, cLng - 4],
+            [Number((sLat - 3).toFixed(4)), Number(wrapLng(safeLng - 4).toFixed(4))],
+            [Number((sLat - 3).toFixed(4)), Number(wrapLng(safeLng + 4).toFixed(4))],
+            [Number((sLat + 4).toFixed(4)), Number(wrapLng(safeLng + 3).toFixed(4))],
+            [Number((sLat + 3).toFixed(4)), Number(wrapLng(safeLng - 4).toFixed(4))],
           ],
         ],
       };
+      this._markCustomGeometry();
+    } else if (mode === "route" && this.region.type !== "route") {
+      this.region = {
+        type: "route",
+        aLat: Number(safeLat.toFixed(4)),
+        aLng: Number(wrapLng(safeLng - 12).toFixed(4)),
+        bLat: Number(Math.max(-78, Math.min(78, safeLat + 6)).toFixed(4)),
+        bLng: Number(wrapLng(safeLng + 12).toFixed(4)),
+        corridorKm: 180,
+      };
+      this._markCustomGeometry();
     }
+
     this.globe.setRegion(this.region);
     this.dom.canvas.classList.toggle("is-picking", mode === "inspect" || mode === "polygon");
     this._syncControlsFromState();
+
     if (mode === "inspect") {
-      this.dom.statusNote.textContent = this.t("note.clickInspect");
-    } else if (mode === "polygon") {
-      this.dom.statusNote.textContent = this.t("note.clickPolygon");
+      this._setStatusNote("note.clickInspect");
+      this._renderInspector();
+      return;
+    }
+    if (mode === "polygon") {
+      this._setStatusNote("note.clickPolygon");
     } else if (mode === "cap") {
-      this.dom.statusNote.textContent = this.t("note.clickCap");
-    } else {
-      this.dom.statusNote.textContent = this.engine.isReady() ? "" : this.t("note.pending");
+      this._setStatusNote("note.clickCap");
+    } else if (this.engine.isReady()) {
+      this._setStatusNote(null);
     }
     this._recomputeCovering();
   }
 
+  // M07: Exact directed region center (wrapped rect midpoint, geodesic route midpoint, polygon centroid).
   _currentRegionCenter() {
-    if (this.region.type === "cap") return [this.region.lat, this.region.lng];
+    if (this.region.type === "cap") return [this.region.lat, wrapLng(this.region.lng)];
     if (this.region.type === "rect") {
-      return [(this.region.swLat + this.region.neLat) / 2, this.region.swLng];
+      const midLat = (this.region.swLat + this.region.neLat) * 0.5;
+      const spanLng =
+        this.region.swLng <= this.region.neLng
+          ? this.region.neLng - this.region.swLng
+          : 360 - (this.region.swLng - this.region.neLng);
+      const midLng = wrapLng(this.region.swLng + spanLng * 0.5);
+      return [midLat, midLng];
     }
-    if (this.region.type === "route") return [this.region.aLat, this.region.aLng];
+    if (this.region.type === "route") {
+      const pA = latLngToXyz(this.region.aLat, this.region.aLng);
+      const pB = latLngToXyz(this.region.bLat, this.region.bLng);
+      const sum = [pA[0] + pB[0], pA[1] + pB[1], pA[2] + pB[2]];
+      const len = Math.hypot(sum[0], sum[1], sum[2]);
+      if (len > 1e-6) {
+        return xyzToLatLng([sum[0] / len, sum[1] / len, sum[2] / len]);
+      }
+      return [this.region.aLat, wrapLng(this.region.aLng)];
+    }
     if (this.region.type === "polygon" && this.region.rings[0] && this.region.rings[0].length) {
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (const [lat, lng] of this.region.rings[0]) {
+        const p = latLngToXyz(lat, lng);
+        sx += p[0];
+        sy += p[1];
+        sz += p[2];
+      }
+      const len = Math.hypot(sx, sy, sz);
+      if (len > 1e-6) return xyzToLatLng([sx / len, sy / len, sz / len]);
       return this.region.rings[0][0];
     }
     return [39.9042, 116.4074];
+  }
+
+  _updateCanvasAria() {
+    this.dom.canvas.setAttribute(
+      "aria-label",
+      this.projection === "2d" ? this.t("aria.canvas2d") : this.t("aria.canvas3d")
+    );
   }
 
   _applySheet(sheet, persist) {
@@ -861,26 +1319,34 @@ class MoonS2Studio {
     }
   }
 
+  // M13: Localize all text, aria-labels, titles, projection descriptions, and active status notes.
   _applyLanguage(lang, persist) {
     this.lang = lang === "zh" ? "zh" : "en";
     document.documentElement.lang = this.lang === "zh" ? "zh-CN" : "en";
     document.title = this.t("doc.title");
 
     for (const el of document.querySelectorAll("[data-i18n]")) {
-      const key = el.dataset.i18n;
-      el.textContent = this.t(key);
+      el.textContent = this.t(el.dataset.i18n);
     }
     for (const el of document.querySelectorAll("[data-i18n-aria]")) {
-      const key = el.dataset.i18nAria;
-      el.setAttribute("aria-label", this.t(key));
+      el.setAttribute("aria-label", this.t(el.dataset.i18nAria));
     }
+    for (const el of document.querySelectorAll("[data-i18n-title]")) {
+      el.setAttribute("title", this.t(el.dataset.i18nTitle));
+    }
+    this._updateCanvasAria();
 
     this.dom.langToggle.textContent = this.t("lang.switch");
     this.dom.btnPauseCurve.textContent = this.hilbertPaused ? this.t("hud.play") : this.t("hud.pause");
     const radiusLabel = document.querySelector('label[for="input-radius"]');
     if (radiusLabel) {
-      radiusLabel.textContent = this.region.type === "route" ? this.t("param.corridor") : this.t("param.radius");
+      radiusLabel.textContent =
+        this.region.type === "route" ? this.t("param.corridorHalfWidth") : this.t("param.radius");
     }
+    if (this.statusNoteState) {
+      this.dom.statusNote.textContent = this.t(this.statusNoteState.key, this.statusNoteState.args);
+    }
+    this._syncMobileDock();
     this._renderEngineBadge();
     this._renderSummary();
     this._renderInspector();
@@ -902,25 +1368,33 @@ class MoonS2Studio {
       btn.setAttribute("aria-pressed", btn.dataset.proj === this.projection ? "true" : "false");
     }
     for (const btn of this.dom.presetBtns) {
-      btn.setAttribute("aria-pressed", btn.dataset.preset === this.presetId ? "true" : "false");
+      btn.setAttribute(
+        "aria-pressed",
+        !this.isCustomGeometry && btn.dataset.preset === this.presetId ? "true" : "false"
+      );
     }
     for (const btn of this.dom.modeBtns) {
       btn.setAttribute("aria-pressed", btn.dataset.mode === this.mode ? "true" : "false");
     }
 
-    const showRadius = this.mode === "cap" && (this.region.type === "cap" || this.region.type === "route");
+    const showRadius =
+      (this.mode === "cap" && this.region.type === "cap") ||
+      (this.mode === "route" && this.region.type === "route");
     this.dom.capRadiusRow.hidden = !showRadius;
     if (showRadius) {
       const val = this.region.type === "route" ? this.region.corridorKm : this.region.radiusKm;
       const radiusLabel = document.querySelector('label[for="input-radius"]');
       if (radiusLabel) {
-        radiusLabel.textContent = this.region.type === "route" ? this.t("param.corridor") : this.t("param.radius");
+        radiusLabel.textContent =
+          this.region.type === "route" ? this.t("param.corridorHalfWidth") : this.t("param.radius");
       }
       this.dom.inputRadius.value = String(val);
       this.dom.valRadius.textContent = `${val} km`;
     }
 
     this.dom.inspectLevelRow.hidden = this.mode !== "inspect";
+    this.dom.inputInspectLevel.value = String(this.inspectLevel);
+    this.dom.valInspectLevel.textContent = String(this.inspectLevel);
     this.dom.polygonActions.hidden = this.mode !== "polygon";
 
     this.dom.inputMaxCells.value = String(this.coverer.maxCells);
@@ -941,10 +1415,15 @@ class MoonS2Studio {
     this._renderCoordEditor();
   }
 
+  // M07 & M14: Validated numeric inputs for ALL 5 modes (including keyboard Probe and Polygon vertex entry).
   _renderCoordEditor() {
     const container = this.dom.coordEditor;
+    const toolRow = this.dom.keyboardTool;
     container.innerHTML = "";
-    const addField = (id, labelKey, value, min, max, onChange) => {
+    toolRow.innerHTML = "";
+    toolRow.hidden = true;
+
+    const addField = (id, labelKey, value, min, max, onCommit = null) => {
       const wrap = document.createElement("div");
       wrap.className = "field-group";
       const label = document.createElement("label");
@@ -958,58 +1437,218 @@ class MoonS2Studio {
       input.max = String(max);
       input.value = Number(value).toFixed(4);
       input.className = "num-input";
-      input.addEventListener("change", () => {
-        const parsed = Number.parseFloat(input.value);
-        if (Number.isFinite(parsed)) {
-          onChange(Math.max(min, Math.min(max, parsed)));
-          this.globe.setRegion(this.region);
-          this._recomputeCovering();
-        }
-      });
+      if (onCommit) {
+        input.addEventListener("change", () => {
+          const parsed = Number.parseFloat(input.value);
+          if (!Number.isFinite(parsed)) {
+            input.value = Number(value).toFixed(4);
+            return;
+          }
+          const clamped = Math.max(min, Math.min(max, parsed));
+          input.value = clamped.toFixed(4);
+          onCommit(clamped, input);
+        });
+      }
       wrap.append(label, input);
       container.append(wrap);
+      return input;
     };
 
-    if (this.region.type === "cap") {
-      addField("coord-lat", "field.lat", this.region.lat, -90, 90, (v) => { this.region.lat = v; });
-      addField("coord-lng", "field.lng", this.region.lng, -180, 180, (v) => { this.region.lng = v; });
-    } else if (this.region.type === "rect") {
-      addField("coord-sw-lat", "field.swLat", this.region.swLat, -90, 90, (v) => { this.region.swLat = v; });
-      addField("coord-sw-lng", "field.swLng", this.region.swLng, -180, 180, (v) => { this.region.swLng = v; });
-      addField("coord-ne-lat", "field.neLat", this.region.neLat, -90, 90, (v) => { this.region.neLat = v; });
-      addField("coord-ne-lng", "field.neLng", this.region.neLng, -180, 180, (v) => { this.region.neLng = v; });
+    if (this.mode === "inspect") {
+      const [cLat, cLng] = this.globe.probePoint
+        ? [this.globe.probePoint.lat, this.globe.probePoint.lng]
+        : this._currentRegionCenter();
+      const latIn = addField("probe-lat", "field.probeLat", cLat, -90, 90);
+      const lngIn = addField("probe-lng", "field.probeLng", cLng, -180, 180);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "btn-probe-coords";
+      btn.className = "btn-secondary";
+      btn.textContent = this.t("probe.run");
+      btn.addEventListener("click", () => {
+        const lat = Math.max(-90, Math.min(90, Number.parseFloat(latIn.value)));
+        const lng = Math.max(-180, Math.min(180, Number.parseFloat(lngIn.value)));
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          latIn.value = lat.toFixed(4);
+          lngIn.value = lng.toFixed(4);
+          this._probePoint(lat, lng);
+        }
+      });
+      toolRow.append(btn);
+      toolRow.hidden = false;
+      return;
     }
+
+    if (this.region.type === "cap") {
+      addField("coord-lat", "field.lat", this.region.lat, -90, 90, (v) => {
+        this.region.lat = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-lng", "field.lng", this.region.lng, -180, 180, (v) => {
+        this.region.lng = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+    } else if (this.region.type === "rect") {
+      addField("coord-sw-lat", "field.minLat", this.region.swLat, -90, 90, (v, el) => {
+        if (v > this.region.neLat) {
+          el.value = this.region.swLat.toFixed(4);
+          this._setStatusNote("note.invalidBounds");
+          return;
+        }
+        this.region.swLat = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-ne-lat", "field.maxLat", this.region.neLat, -90, 90, (v, el) => {
+        if (v < this.region.swLat) {
+          el.value = this.region.neLat.toFixed(4);
+          this._setStatusNote("note.invalidBounds");
+          return;
+        }
+        this.region.neLat = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-sw-lng", "field.startLng", this.region.swLng, -180, 180, (v) => {
+        this.region.swLng = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-ne-lng", "field.endLng", this.region.neLng, -180, 180, (v) => {
+        this.region.neLng = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+    } else if (this.region.type === "route") {
+      addField("coord-a-lat", "field.aLat", this.region.aLat, -90, 90, (v) => {
+        this.region.aLat = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-a-lng", "field.aLng", this.region.aLng, -180, 180, (v) => {
+        this.region.aLng = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-b-lat", "field.bLat", this.region.bLat, -90, 90, (v) => {
+        this.region.bLat = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+      addField("coord-b-lng", "field.bLng", this.region.bLng, -180, 180, (v) => {
+        this.region.bLng = v;
+        this._markCustomGeometry();
+        this.globe.setRegion(this.region);
+        this._recomputeCovering();
+      });
+    } else if (this.region.type === "polygon") {
+      const [cLat, cLng] = this._currentRegionCenter();
+      const vLat = addField("poly-v-lat", "field.vertexLat", cLat, -90, 90);
+      const vLng = addField("poly-v-lng", "field.vertexLng", cLng, -180, 180);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "btn-poly-add-vertex";
+      btn.className = "btn-secondary";
+      btn.textContent = this.t("poly.addVertex");
+      btn.addEventListener("click", () => {
+        const lat = Math.max(-90, Math.min(90, Number.parseFloat(vLat.value)));
+        const lng = Math.max(-180, Math.min(180, Number.parseFloat(vLng.value)));
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        this._appendPolygonVertex(lat, lng);
+      });
+      toolRow.append(btn);
+      toolRow.hidden = false;
+    }
+  }
+
+  _appendPolygonVertex(lat, lng) {
+    if (this.region.type !== "polygon") return;
+    if (!this.region.rings.length) this.region.rings = [[]];
+    if (this.region.rings.length > 1) {
+      // Editing outer shell clears stale holes so nesting remains valid (M05)
+      this.region.rings = [this.region.rings[0]];
+    }
+    this.region.rings[0].push([Number(lat.toFixed(4)), Number(wrapLng(lng).toFixed(4))]);
+    this._markCustomGeometry();
+    this.globe.setRegion(this.region);
+    if (this.region.rings[0].length >= 3) {
+      this._recomputeCovering();
+    } else {
+      this._enterEditingState("note.polyIncomplete");
+    }
+  }
+
+  _enterEditingState(noteKey) {
+    this.queryState = "editing";
+    this.cells = [];
+    this.lastResult = null;
+    this.hoveredCellIdx = -1;
+    this.selectedCellIdx = -1;
+    this.globe.setCells([]);
+    this._setStatusNote(noteKey);
+    this._renderSummary();
+    this._renderInspector();
+    this._renderCellList();
   }
 
   _recomputeCovering() {
     if (!this.engine.isReady()) {
-      this._clearCovering();
+      this.queryState = this.engine.status === "error" ? "error" : this.engine.status === "loading" ? "loading" : "pending";
+      this._clearCoveringStateOnly();
       return;
     }
+    if (this.region.type === "polygon" && (!this.region.rings[0] || this.region.rings[0].length < 3)) {
+      this._enterEditingState("note.polyIncomplete");
+      return;
+    }
+
     const t0 = performance.now();
     try {
       const res = this.engine.coverRegion(this.region, this.coverer);
-      const elapsed = performance.now() - t0;
-      if (res && res.ok && Array.isArray(res.cells)) {
+      const elapsedMs = performance.now() - t0;
+      if (res && res.ok) {
+        this.queryState = "ok";
         this.cells = res.cells;
-        this.lastResult = {
-          ...res,
-          elapsedMs: elapsed,
-        };
+        this.lastResult = { ...res, elapsedMs };
         this.hoveredCellIdx = -1;
         this.selectedCellIdx = this.cells.length ? 0 : -1;
         this.globe.setCells(this.cells);
         this.globe.setSelectedCellIndex(this.selectedCellIdx);
-      } else {
-        if (res && res.error) {
-          this.dom.statusNote.textContent = res.error;
+        // M05: Clear previous query errors immediately upon valid success.
+        if (
+          this.statusNoteState &&
+          (this.statusNoteState.key === "note.queryError" ||
+            this.statusNoteState.key === "note.resourceLimit" ||
+            this.statusNoteState.key === "note.polyIncomplete" ||
+            this.statusNoteState.key === "note.invalidBounds")
+        ) {
+          this._setStatusNote(null);
         }
-        this._clearCovering();
+      } else {
+        this.queryState = "error";
+        this._clearCoveringStateOnly();
+        if (res && res.errorCode === "ResourceLimit") {
+          this._setStatusNote("note.resourceLimit");
+        } else {
+          this._setStatusNote("note.queryError", { msg: (res && res.error) || "failed" });
+        }
         return;
       }
     } catch (err) {
-      this.dom.statusNote.textContent = String(err && err.message ? err.message : err);
-      this._clearCovering();
+      this.queryState = "error";
+      this._clearCoveringStateOnly();
+      this._setStatusNote("note.queryError", { msg: String(err && err.message ? err.message : err) });
       return;
     }
     this._renderSummary();
@@ -1017,7 +1656,7 @@ class MoonS2Studio {
     this._renderCellList();
   }
 
-  _clearCovering() {
+  _clearCoveringStateOnly() {
     this.cells = [];
     this.lastResult = null;
     this.hoveredCellIdx = -1;
@@ -1028,24 +1667,41 @@ class MoonS2Studio {
     this._renderCellList();
   }
 
+  // B08: Clear stale probe before calling engine; commit point + cell atomically on success.
   _probePoint(lat, lng) {
-    this.globe.setProbePoint(lat, lng);
+    this.probedCell = null;
+    this.globe.setProbedCell(null);
+    this.globe.setProbePoint(NaN, NaN);
+    this._renderInspector();
+
     if (!this.engine.isReady()) {
-      this.probedCell = null;
-      this.globe.setProbedCell(null);
+      this._setStatusNote(this.engine.status === "error" ? "note.engineError" : "note.pending", {
+        msg: this.engine.errorMessage,
+      });
+      return null;
+    }
+    try {
+      const res = this.engine.inspectPoint(lat, lng, this.inspectLevel);
+      if (res && res.ok && res.cell) {
+        this.probedCell = res.cell;
+        this.globe.setProbePoint(lat, lng);
+        this.globe.setProbedCell(res.cell);
+        this._setStatusNote("note.probed", {
+          token: res.cell.token,
+          face: res.cell.face,
+          level: res.cell.level,
+        });
+        this._renderInspector();
+        return res.cell;
+      }
+      this._setStatusNote("note.queryError", { msg: (res && res.error) || "inspect failed" });
+      this._renderInspector();
+      return null;
+    } catch (err) {
+      this._setStatusNote("note.queryError", { msg: String(err && err.message ? err.message : err) });
       this._renderInspector();
       return null;
     }
-    const res = this.engine.inspectPoint(lat, lng, this.inspectLevel);
-    if (res && res.ok && res.cell) {
-      this.probedCell = res.cell;
-      this.selectedCellIdx = -1;
-      this.globe.setSelectedCellIndex(-1);
-      this.globe.setProbedCell(res.cell);
-      this._renderInspector();
-      return res.cell;
-    }
-    return null;
   }
 
   _onPointerLatLng(ll) {
@@ -1055,92 +1711,141 @@ class MoonS2Studio {
 
   _onHoverCell(idx) {
     this.hoveredCellIdx = idx;
-    this._renderInspector();
+    // B08: In Inspect mode, hovering cover cells must NOT overwrite the active probe inspector!
+    if (this.mode !== "inspect") {
+      this._renderInspector();
+    }
   }
 
-  _onClickGlobe(lat, lng, hitIdx) {
+  // M04: Primary click action follows active mode; Shift+click selects a covered cell anytime.
+  _onClickGlobe(lat, lng, hitIdx, mods = {}) {
     this.dom.hudCoords.textContent = `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`;
     if (this.mode === "inspect") {
       this._probePoint(lat, lng);
       return;
     }
-    if (hitIdx >= 0) {
-      this.selectedCellIdx = hitIdx;
-      this.probedCell = null;
-      this.globe.setProbedCell(null);
-      this.globe.setSelectedCellIndex(hitIdx);
-      this._renderInspector();
-      this._renderCellList();
+    if (mods.shiftKey && hitIdx >= 0) {
+      this._selectCellByIndex(hitIdx, false);
       return;
     }
     if (this.mode === "cap" && this.region.type === "cap") {
       this.region.lat = Number(lat.toFixed(4));
-      this.region.lng = Number(lng.toFixed(4));
+      this.region.lng = Number(wrapLng(lng).toFixed(4));
+      this._markCustomGeometry();
       this.globe.setRegion(this.region);
       this._renderCoordEditor();
       this._recomputeCovering();
-    } else if (this.mode === "polygon" && this.region.type === "polygon") {
-      if (!this.region.rings.length) this.region.rings = [[]];
-      this.region.rings[0].push([Number(lat.toFixed(4)), Number(lng.toFixed(4))]);
-      this.globe.setRegion(this.region);
-      if (this.region.rings[0].length >= 3) {
-        this._recomputeCovering();
-      }
+      return;
+    }
+    if (this.mode === "polygon" && this.region.type === "polygon") {
+      this._appendPolygonVertex(lat, lng);
+      return;
+    }
+    if (hitIdx >= 0) {
+      this._selectCellByIndex(hitIdx, false);
     }
   }
 
+  _selectCellByIndex(idx, fly = false) {
+    if (idx < 0 || idx >= this.cells.length) return;
+    this.selectedCellIdx = idx;
+    this.globe.setSelectedCellIndex(idx);
+    const cell = this.cells[idx];
+    if (fly && cell.center) {
+      this.globe.flyTo(cell.center[0], cell.center[1], Math.max(this.globe.getActiveZoom(), 2.0));
+    }
+    this._setStatusNote("note.selected", { token: cell.token, face: cell.face, level: cell.level });
+    this._renderInspector();
+    // N03: Update aria-current in place instead of destroying focused list buttons!
+    const btns = this.dom.cellList.querySelectorAll(".cell-list-btn");
+    btns.forEach((b, i) => {
+      if (i === idx) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    });
+  }
+
+  // B08: In Inspect mode, strictly bind inspector & copy action to probedCell.
   _getActiveInspectedCell() {
+    if (this.mode === "inspect") {
+      return this.probedCell;
+    }
     if (this.hoveredCellIdx >= 0 && this.cells[this.hoveredCellIdx]) {
       return this.cells[this.hoveredCellIdx];
     }
     if (this.selectedCellIdx >= 0 && this.cells[this.selectedCellIdx]) {
       return this.cells[this.selectedCellIdx];
     }
-    return this.probedCell;
+    return null;
   }
 
+  // B05 & B06: Honest non-coerced summary metrics and explicit verification states.
   _renderSummary() {
-    const pending = this.t("summary.pending");
-    if (!this.engine.isReady()) {
-      this.dom.statCells.textContent = pending;
-      this.dom.statRatio.textContent = pending;
-      this.dom.statArea.textContent = pending;
-      this.dom.statVerified.textContent = pending;
-      this.dom.statVerified.removeAttribute("data-verified");
+    const setUnavailable = (labelKey) => {
+      const label = this.t(labelKey);
+      this.dom.statCells.textContent = label;
+      this.dom.statRatio.textContent = label;
+      this.dom.statArea.textContent = label;
+      this.dom.statVerified.textContent = label;
+      this.dom.statVerified.removeAttribute("data-verification-status");
+      this.dom.statQueryTime.textContent = this.t("summary.unavailable");
       this.dom.btnCopyTokens.disabled = true;
-      return;
-    }
-    if (!this.lastResult || !this.cells.length) {
-      this.dom.statCells.textContent = "0";
-      this.dom.statRatio.textContent = "0.00×";
-      this.dom.statArea.textContent = "0 km²";
-      const ok = this.lastResult ? Boolean(this.lastResult.containment_verified) : false;
-      this.dom.statVerified.textContent = this.lastResult
-        ? (ok ? this.t("summary.pass") : this.t("summary.fail"))
-        : pending;
-      this.dom.statVerified.dataset.verified = ok ? "true" : "false";
-      this.dom.btnCopyTokens.disabled = true;
-      return;
-    }
-    let minL = 30;
-    let maxL = 0;
-    let totalArea = 0;
-    for (const c of this.cells) {
-      if (c.level < minL) minL = c.level;
-      if (c.level > maxL) maxL = c.level;
-      totalArea += Number(c.area_km2) || 0;
-    }
-    const levelSpan = minL === maxL ? `L${minL}` : `L${minL}..L${maxL}`;
-    const ratio = Number.isFinite(this.lastResult.cover_ratio) ? this.lastResult.cover_ratio : 0;
-    const verified = Boolean(this.lastResult.containment_verified);
-    const ms = Number.isFinite(this.lastResult.elapsedMs) ? this.lastResult.elapsedMs : 0;
+      this.dom.btnExportGeojson.disabled = true;
+    };
 
-    this.dom.statCells.textContent = `${this.cells.length} (${levelSpan})`;
-    this.dom.statRatio.textContent = `${ratio.toFixed(2)}×`;
-    this.dom.statArea.textContent = formatArea(this.lastResult.total_area_km2 || totalArea);
-    this.dom.statVerified.textContent = `${verified ? this.t("summary.pass") : this.t("summary.fail")} ${ms.toFixed(1)}ms`;
-    this.dom.statVerified.dataset.verified = verified ? "true" : "false";
-    this.dom.btnCopyTokens.disabled = false;
+    if (this.queryState === "loading") {
+      setUnavailable("summary.loading");
+      return;
+    }
+    if (this.queryState === "pending") {
+      setUnavailable("summary.pending");
+      return;
+    }
+    if (this.queryState === "editing") {
+      setUnavailable("summary.editing");
+      return;
+    }
+    if (this.queryState === "error" || !this.lastResult) {
+      setUnavailable("summary.error");
+      return;
+    }
+
+    const res = this.lastResult;
+    const areaText = formatArea(res.totalAreaKm2, this.lang) || this.t("summary.unavailable");
+    const ratioText =
+      res.coverRatio !== null && Number.isFinite(res.coverRatio)
+        ? `${res.coverRatio.toFixed(2)}×`
+        : this.t("summary.unavailable");
+
+    if (this.cells.length === 0) {
+      this.dom.statCells.textContent = "0";
+    } else {
+      let minL = 30;
+      let maxL = 0;
+      for (const c of this.cells) {
+        if (c.level < minL) minL = c.level;
+        if (c.level > maxL) maxL = c.level;
+      }
+      const levelSpan = minL === maxL ? `L${minL}` : `L${minL}..L${maxL}`;
+      this.dom.statCells.textContent = `${this.cells.length} (${levelSpan})`;
+    }
+
+    this.dom.statRatio.textContent = ratioText;
+    this.dom.statArea.textContent = areaText;
+
+    const v = res.verification;
+    let verifyLabel = this.t("verify.unchecked");
+    if (v.status === "proven_exterior") verifyLabel = this.t("verify.provenExterior");
+    else if (v.status === "proven_interior") verifyLabel = this.t("verify.provenInterior");
+    else if (v.status === "sampled_pass") verifyLabel = this.t("verify.sampledPass", { n: v.samplesChecked });
+    else if (v.status === "failed") verifyLabel = this.t("verify.failed");
+
+    this.dom.statVerified.textContent = verifyLabel;
+    this.dom.statVerified.dataset.verificationStatus = v.status;
+    this.dom.statQueryTime.textContent = `${res.elapsedMs.toFixed(2)} ms`;
+
+    this.dom.btnCopyTokens.disabled = this.cells.length === 0;
+    // B13: Gate covering GeoJSON export strictly on a validated engine GeoJSON FeatureCollection.
+    this.dom.btnExportGeojson.disabled = !res.geojson;
   }
 
   _renderInspector() {
@@ -1149,15 +1854,23 @@ class MoonS2Studio {
       this.dom.inspectorToken.textContent = this.t("inspector.none");
       this.dom.inspectorToken.disabled = true;
       this.dom.inspectorEmpty.hidden = false;
-      this.dom.inspectorEmpty.textContent = this.engine.isReady()
-        ? this.t("inspector.hoverHint")
-        : this.t("inspector.pending");
+      if (this.engine.status === "loading") {
+        this.dom.inspectorEmpty.textContent = this.t("inspector.loading");
+      } else if (this.engine.status === "error") {
+        this.dom.inspectorEmpty.textContent = this.t("inspector.error");
+      } else if (!this.engine.isReady()) {
+        this.dom.inspectorEmpty.textContent = this.t("inspector.pending");
+      } else if (this.mode === "inspect") {
+        this.dom.inspectorEmpty.textContent = this.t("inspector.probeHint");
+      } else {
+        this.dom.inspectorEmpty.textContent = this.t("inspector.hoverHint");
+      }
       this.dom.inspectorMeta.hidden = true;
       this.dom.inspectorBits.hidden = true;
       return;
     }
 
-    this.dom.inspectorToken.textContent = cell.token || cell.id_hex;
+    this.dom.inspectorToken.textContent = cell.token;
     this.dom.inspectorToken.disabled = false;
     this.dom.inspectorEmpty.hidden = true;
     this.dom.inspectorMeta.hidden = false;
@@ -1165,14 +1878,15 @@ class MoonS2Studio {
 
     this.dom.metaFace.textContent = `F${cell.face}`;
     this.dom.metaLevel.textContent = `L${cell.level}`;
-    this.dom.metaArea.textContent = formatArea(cell.area_km2);
+    this.dom.metaArea.textContent = formatArea(cell.area_km2, this.lang) || this.t("summary.unavailable");
 
-    const bits = splitCellIdBits(cell);
+    const bits = cell.bits;
     this.dom.bitsFace.textContent = bits.face;
-    this.dom.bitsHilbert.textContent = bits.hilbert || "0";
+    this.dom.bitsHilbert.textContent = bits.hilbert;
     this.dom.bitsHilbert.hidden = bits.hilbert.length === 0;
     this.dom.bitsSentinel.textContent = bits.sentinel;
-    this.dom.bitsZero.textContent = bits.zeros.length > 12 ? `${bits.zeros.slice(0, 8)}…(${bits.zeros.length})` : bits.zeros;
+    this.dom.bitsZero.textContent =
+      bits.zeros.length > 12 ? `${bits.zeros.slice(0, 8)}…(${bits.zeros.length})` : bits.zeros;
     this.dom.bitsZero.hidden = bits.zeros.length === 0;
   }
 
@@ -1198,92 +1912,53 @@ class MoonS2Studio {
       right.textContent = `F${cell.face} L${cell.level}`;
       btn.append(left, right);
       btn.addEventListener("click", () => {
-        this.selectedCellIdx = idx;
-        this.probedCell = null;
-        this.globe.setProbedCell(null);
-        this.globe.setSelectedCellIndex(idx);
-        if (cell.center) {
-          this.globe.flyTo(cell.center[0], cell.center[1], Math.max(this.globe.camera.zoom, 2.0));
-        }
-        this._renderInspector();
-        this._renderCellList();
+        this._selectCellByIndex(idx, true);
       });
       li.append(btn);
       ul.append(li);
     });
   }
 
-  _buildGeoJson() {
-    // Prefer authentic RFC 7946 GeoJSON emitted directly by MoonBit s2_geojson.mbt.
-    if (this.lastResult && this.lastResult.geojson && this.lastResult.geojson.type === "FeatureCollection") {
-      return this.lastResult.geojson;
-    }
-    const features = [];
-    if (this.region.type === "cap") {
-      const { ringLatLng } = sampleCapBoundary(this.region.lat, this.region.lng, this.region.radiusKm, 96);
-      const coords = ringLatLng.map(([lat, lng]) => [lng, lat]);
-      coords.push(coords[0]);
-      features.push({
-        type: "Feature",
-        properties: { kind: "query_cap", lat: this.region.lat, lng: this.region.lng, radius_km: this.region.radiusKm },
-        geometry: { type: "Polygon", coordinates: [coords] },
-      });
-    } else if (this.region.type === "rect") {
-      const { swLat, swLng, neLat, neLng } = this.region;
-      const parts = swLng <= neLng ? [[swLng, neLng]] : [[swLng, 180], [-180, neLng]];
-      const polys = parts.map(([lo, hi]) => [[[lo, swLat], [hi, swLat], [hi, neLat], [lo, neLat], [lo, swLat]]]);
-      features.push({
-        type: "Feature",
-        properties: { kind: "query_rect", sw_lat: swLat, sw_lng: swLng, ne_lat: neLat, ne_lng: neLng },
-        geometry: polys.length === 1
-          ? { type: "Polygon", coordinates: polys[0] }
-          : { type: "MultiPolygon", coordinates: polys },
-      });
-    } else if (this.region.type === "route") {
-      const geom = sampleRouteGeometry(
-        this.region.aLat,
-        this.region.aLng,
-        this.region.bLat,
-        this.region.bLng,
-        this.region.corridorKm,
-        64
-      );
-      features.push({
-        type: "Feature",
-        properties: { kind: "query_route", corridor_km: this.region.corridorKm },
-        geometry: { type: "LineString", coordinates: geom.arcLatLng.map(([lat, lng]) => [lng, lat]) },
-      });
-    }
-    return { type: "FeatureCollection", features };
-  }
-
+  // B13 & M16: Export only validated engine FeatureCollection, named accurately for preset vs custom.
   _exportGeoJson() {
-    const fc = this._buildGeoJson();
-    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: "application/geo+json" });
+    if (!this.lastResult || !this.lastResult.geojson) return;
+    const filename = this.isCustomGeometry
+      ? `moons2-custom-${this.region.type}.geojson`
+      : `moons2-${this.presetId}.geojson`;
+    const blob = new Blob([JSON.stringify(this.lastResult.geojson, null, 2)], {
+      type: "application/geo+json",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `moons2-${this.presetId}.geojson`;
+    a.download = filename;
     document.body.append(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    this.dom.statusNote.textContent = this.t("note.exported");
+    this._setStatusNote("note.exported");
   }
 
-  async _copyText(text, successMsg) {
+  async _copyText(text, successKey) {
     try {
       await navigator.clipboard.writeText(text);
-      this.dom.statusNote.textContent = successMsg;
+      this._setStatusNote(successKey);
     } catch {
+      this.statusNoteState = null;
       this.dom.statusNote.textContent = text;
     }
   }
 
+  // M16: Explicitly reflect preset vs custom state in URL parameters.
   _syncUrl() {
     try {
       const params = new URLSearchParams();
-      params.set("preset", this.presetId);
+      if (!this.isCustomGeometry) {
+        params.set("preset", this.presetId);
+      } else {
+        params.set("custom", "1");
+        params.set("mode", this.mode);
+      }
       params.set("proj", this.projection);
       params.set("sheet", this.sheet);
       params.set("lang", this.lang);
@@ -1291,6 +1966,7 @@ class MoonS2Studio {
       params.set("minLevel", String(this.coverer.minLevel));
       params.set("maxLevel", String(this.coverer.maxLevel));
       if (this.coverer.interior) params.set("interior", "1");
+      if (this.mode === "inspect") params.set("inspectLevel", String(this.inspectLevel));
       history.replaceState(null, "", `?${params.toString()}`);
     } catch {
       // Ignore history restrictions under file://
@@ -1302,18 +1978,25 @@ class MoonS2Studio {
       getState: () => ({
         engineStatus: this.engine.status,
         engineVersion: this.engine.version,
-        presetId: this.presetId,
+        queryState: this.queryState,
+        presetId: this.isCustomGeometry ? null : this.presetId,
+        isCustomGeometry: this.isCustomGeometry,
         projection: this.projection,
         sheet: this.sheet,
         lang: this.lang,
         mode: this.mode,
         cellCount: this.cells.length,
-        containmentVerified: this.lastResult ? Boolean(this.lastResult.containment_verified) : null,
-        coverRatio: this.lastResult ? this.lastResult.cover_ratio : null,
+        verification: this.lastResult ? this.lastResult.verification : null,
+        coverRatio: this.lastResult ? this.lastResult.coverRatio : null,
+        totalAreaKm2: this.lastResult ? this.lastResult.totalAreaKm2 : null,
         coverer: { ...this.coverer },
+        region: cloneRegion(this.region),
       }),
+      getGlobeMetrics: () => this.globe.getDebugMetrics(),
+      latLngToScreen: (lat, lng) => this.globe.latLngToScreen(lat, lng),
+      pickCellAt: (lat, lng) => this.globe.pickCellAt(lat, lng),
       getInspectedCell: () => this._getActiveInspectedCell(),
-      getGeoJson: () => this._buildGeoJson(),
+      getGeoJson: () => (this.lastResult ? this.lastResult.geojson : null),
       probePoint: (lat, lng, level) => {
         if (Number.isFinite(level)) {
           this.inspectLevel = Math.max(0, Math.min(30, level));
@@ -1323,9 +2006,11 @@ class MoonS2Studio {
         return this._probePoint(lat, lng);
       },
       selectPreset: (id) => this.selectPreset(id),
+      setMode: (m) => this._setMode(m),
       setProjection: (proj) => {
         this.projection = proj === "2d" ? "2d" : "3d";
         this.globe.setProjection(this.projection);
+        this._updateCanvasAria();
         this._syncControlsFromState();
       },
       setSheet: (s) => this._applySheet(s, false),
@@ -1336,6 +2021,7 @@ class MoonS2Studio {
         this._syncControlsFromState();
       },
       reconnectEngine: () => this._initEngine(),
+      dispose: () => this.globe.dispose(),
     };
   }
 }

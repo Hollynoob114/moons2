@@ -1,18 +1,18 @@
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: custom
- * idea: "Cartographic observatory instrument pairing a live 3D orthographic globe with Google S2 cell covering and 64-bit Hilbert inspection."
+ * idea: "Cartographic observatory instrument pairing a live 3D orthographic globe with Google S2 cell covering and 64-bit S2CellId inspection."
  * vibe: "precision geodetic observatory across three archival sheets"
  * paper: oklch(15.5% 0.015 245) · accent: oklch(73.0% 0.145 58) · display: Bahnschrift · body: Segoe UI Variable · outlier: Cascadia Mono
- * nav: single-row instrument top bar · signature: interactive 3D orthographic globe with Hilbert curve and 64-bit S2CellId bit inspector · states: pending, loading, empty, error, active
+ * nav: single-row instrument top bar · signature: interactive 3D orthographic globe with S2 ID-order path and 64-bit S2CellId bit inspector · states: loading, pending, editing, empty, error, active
  * axes: dark/geometric-sans/chromatic-amber · posture: Restrained · modes: observatory+cyanotype+parchment · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V5 · weakest: E, compact bit-inspector grid could crowd narrow mobile screens; moved inspector below canvas below 60rem */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: E, narrow tablet stage widths could overlap bottom HUD and inspector; stacked overlays cleanly below 74rem */
 @import url("./tokens.css");
 @import url("./base.css");
 
-/* Observatory Shell */
+/* Observatory Shell (N02: auto topbar row prevents wrapped mobile header overlap) */
 .studio-shell {
   min-height: 100dvh;
   display: grid;
-  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   background: var(--color-paper);
   color: var(--color-ink);
 }
@@ -27,11 +27,11 @@
 }
 
 .topbar-inner {
-  height: var(--topbar-height);
+  min-height: var(--topbar-height);
   width: 100%;
   max-width: var(--container);
   margin-inline: auto;
-  padding-inline: var(--gutter);
+  padding: var(--space-xs) var(--gutter);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -112,7 +112,7 @@
 
 .seg-btn {
   position: relative;
-  min-height: 30px;
+  min-height: 32px;
   padding: var(--space-2xs) var(--space-sm);
   border: var(--rule-hair) solid transparent;
   border-radius: var(--radius-inner);
@@ -209,7 +209,7 @@
   color: var(--color-ink);
 }
 
-/* Single Primary Action Button (strictly one filled primary per screen) */
+/* Single Primary Action Button */
 .btn-primary {
   position: relative;
   display: inline-flex;
@@ -292,6 +292,11 @@
   display: block;
   cursor: grab;
   touch-action: none;
+}
+
+.globe-canvas:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 
 .globe-canvas.is-dragging {
@@ -391,6 +396,7 @@
 .hud-btn {
   position: relative;
   min-height: 32px;
+  min-width: 32px;
   padding: var(--space-2xs) var(--space-xs);
   border: var(--rule-hair) solid transparent;
   border-radius: var(--radius-control);
@@ -603,7 +609,7 @@
 
 .mode-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: var(--space-3xs);
   border-radius: var(--radius-control);
   border: var(--rule-hair) solid var(--color-rule);
@@ -612,7 +618,8 @@
 }
 
 .mode-grid .seg-btn {
-  padding-inline: var(--space-xs);
+  padding-inline: var(--space-2xs);
+  font-size: var(--text-xs);
   text-align: center;
 }
 
@@ -684,6 +691,10 @@
   cursor: pointer;
 }
 
+.toggle-item-wide {
+  grid-column: 1 / -1;
+}
+
 .toggle-item input[type="checkbox"] {
   width: 16px;
   height: 16px;
@@ -693,7 +704,7 @@
   flex-shrink: 0;
 }
 
-/* Mode Action Row (Polygon draw controls) */
+/* Mode Action Row */
 .mode-actions {
   display: flex;
   align-items: center;
@@ -730,6 +741,24 @@
   color: var(--color-ink);
   line-height: 1.3;
   white-space: nowrap;
+}
+
+.timing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-top: var(--space-xs);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-xs);
+}
+
+.timing-label {
+  color: var(--color-muted);
+}
+
+.timing-value {
+  color: var(--color-ink-2);
 }
 
 .action-row {
@@ -780,6 +809,12 @@
 .coord-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.coord-tool-row {
+  display: flex;
+  align-items: center;
   gap: var(--space-xs);
 }
 
@@ -869,6 +904,37 @@
   display: none;
 }
 
+/* N02: Stack bottom overlays cleanly before they can collide on narrower desktop/tablet stages */
+@media (max-width: 74rem) {
+  .stage-pane {
+    height: auto;
+    min-height: 0;
+    grid-template-rows: 520px auto auto;
+  }
+
+  .globe-canvas {
+    height: 520px;
+  }
+
+  .stage-hud {
+    position: static;
+    border-radius: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    background: var(--color-paper-2);
+  }
+
+  .bit-inspector {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    background: var(--color-paper-2);
+  }
+}
+
 /* Mobile & Tablet Responsive Layout */
 @media (max-width: 60rem) {
   .topbar-inner {
@@ -894,31 +960,11 @@
   }
 
   .stage-pane {
-    height: auto;
-    min-height: 0;
-    grid-template-rows: 420px auto;
+    grid-template-rows: 420px auto auto;
   }
 
   .globe-canvas {
     height: 420px;
-  }
-
-  .stage-hud {
-    position: static;
-    border-radius: 0;
-    border-inline: 0;
-    border-bottom: 0;
-    background: var(--color-paper-2);
-  }
-
-  .bit-inspector {
-    position: static;
-    width: 100%;
-    max-width: 100%;
-    border-radius: 0;
-    border-inline: 0;
-    border-bottom: 0;
-    background: var(--color-paper-2);
   }
 
   .control-dock {
@@ -931,19 +977,13 @@
 }
 
 @media (max-width: 40rem) {
-  .topbar {
-    height: auto;
-  }
-
   .topbar-inner {
-    height: auto;
-    min-height: var(--topbar-height);
     padding-block: var(--space-xs);
     flex-wrap: wrap;
   }
 
   .stage-pane {
-    grid-template-rows: 360px auto;
+    grid-template-rows: 360px auto auto;
   }
 
   .globe-canvas {
@@ -951,7 +991,7 @@
   }
 
   .mode-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .toggle-list {
