@@ -4,7 +4,7 @@
   <strong>English</strong> | <a href="./README_ZH.md">简体中文</a>
 </p>
 
-**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 220 KiB WebAssembly GC 3D Globe Studio.**
+**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 238 KiB WebAssembly GC 3D Globe Studio.**
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](./docs/studio-en.png)
 
@@ -43,7 +43,7 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 | `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity, error-padded UV cell checks, nested shell/hole/island forest |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query` with sound verification evidence |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`220.1 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`237.6 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 
@@ -51,20 +51,20 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 
 ## WASM-GC Benchmarks
 
-Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**220.1 KiB** / 225,432 bytes, `sha256:f8b1ca7467f4c81d`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
+Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**237.6 KiB** / 243,342 bytes, `sha256:fc5ffc55b5a29627`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
 
 | Workload | Median | P95 | Max | Output & Verification Evidence | Cover Ratio |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point` (Googleplex L15 + neighbors) | `0.017 ms` | `0.025 ms` | `0.045 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
-| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.312 ms` | `0.631 ms` | `0.965 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.335 ms` | `0.774 ms` | `0.827 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.206 ms` | `0.520 ms` | `0.575 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.923 ms` | `1.449 ms` | `1.769 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
-| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.679 ms` | `1.378 ms` | `1.475 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.418 ms` | `0.718 ms` | `0.919 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.066 ms` | `0.124 ms` | `0.410 ms` | `4 cells` / `sound_exterior=true` | n/a |
+| `inspect_point` (Googleplex L15 + neighbors) | `0.011 ms` | `0.014 ms` | `0.031 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
+| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.300 ms` | `0.579 ms` | `0.666 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.311 ms` | `0.561 ms` | `0.734 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.230 ms` | `0.537 ms` | `0.743 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.789 ms` | `1.459 ms` | `2.032 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
+| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.670 ms` | `1.142 ms` | `1.638 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.428 ms` | `0.737 ms` | `1.017 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.056 ms` | `0.089 ms` | `0.335 ms` | `4 cells` / `sound_exterior=true` | n/a |
 
-Observed bridge medians span `0.017 ms` to `0.923 ms` (P95 `0.025 ms` to `1.449 ms`) across these 8 workloads.
+Observed bridge medians span `0.011 ms` to `0.789 ms` (P95 `0.014 ms` to `1.459 ms`) across these 8 workloads.
 
 ---
 

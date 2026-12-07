@@ -621,8 +621,11 @@ export class GlobeRenderer {
 
     this.lastFrameTime = performance.now();
     this.rafId = 0;
+    this._pulseTimerId = 0;
     this._dirty = true;
     this._disposed = false;
+    this._isVisible = true;
+    this._renderCount = 0;
 
     this.width = 800;
     this.height = 600;
@@ -897,24 +900,32 @@ export class GlobeRenderer {
     this._requestRender();
   }
 
-  flyTo(lat, lng, zoom = 1.6) {
+  flyTo(lat, lng, zoom = 1.6, zoom2d = null) {
     const targetLat = Math.max(-89.8, Math.min(89.8, lat));
     const targetLng = wrapLng(lng);
-    const targetZoom = Math.max(0.85, Math.min(12, zoom));
+    const targetZoom = Math.max(0.85, Math.min(500, zoom));
 
-    // N09: In 2D mode, center on (lat, lng) at a bounded zoom instead of snapping back to whole world.
+    // P1 #3 & N09: In 2D mode, use explicit fitted target zoom (never trap at previous higher zoom),
+    // wrap horizontal pan seamlessly across +/-180 deg, and clamp vertically with zero blank voids.
     if (this.projection === "2d") {
       this.flyAnim = null;
-      const nextZoom = Math.max(1.0, Math.min(8.0, Math.max(this.pan2d.zoom, Math.min(3.0, targetZoom))));
+      const desired2d = Number.isFinite(zoom2d) ? zoom2d : Math.min(80, Math.max(1.0, targetZoom * 0.75));
+      const nextZoom = Math.max(1.0, Math.min(80.0, desired2d));
       this.pan2d.zoom = nextZoom;
-      const box = this._get2DBaseBox();
-      const mapW = box.baseW * nextZoom;
-      const mapH = box.baseH * nextZoom;
-      const fracX = (targetLng + 180) / 360 - 0.5;
-      const fracY = (90 - targetLat) / 180 - 0.5;
-      this.pan2d.x = -fracX * mapW;
-      this.pan2d.y = -fracY * mapH;
-      this._clamp2DPan();
+      if (nextZoom <= 1.001) {
+        this.pan2d.zoom = 1.0;
+        this.pan2d.x = 0;
+        this.pan2d.y = 0;
+      } else {
+        const box = this._get2DBaseBox();
+        const mapW = box.baseW * nextZoom;
+        const mapH = box.baseH * nextZoom;
+        const fracX = (targetLng + 180) / 360 - 0.5;
+        const fracY = (90 - targetLat) / 180 - 0.5;
+        this.pan2d.x = -fracX * mapW;
+        this.pan2d.y = -fracY * mapH;
+        this._clamp2DPan();
+      }
       if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.pan2d.zoom);
       this._requestRender();
       return;
@@ -933,7 +944,7 @@ export class GlobeRenderer {
     while (deltaLng < -180) deltaLng += 360;
     this.flyAnim = {
       start: performance.now(),
-      duration: 500,
+      duration: 460,
       fromLat: this.camera.lat,
       fromLng: this.camera.lng,
       fromZoom: this.camera.zoom,
@@ -947,9 +958,9 @@ export class GlobeRenderer {
   zoomBy(factor) {
     this.flyAnim = null;
     if (this.projection === "3d") {
-      this.camera.zoom = Math.max(0.8, Math.min(12.0, this.camera.zoom * factor));
+      this.camera.zoom = Math.max(0.8, Math.min(500.0, this.camera.zoom * factor));
     } else {
-      this.pan2d.zoom = Math.max(1.0, Math.min(10.0, this.pan2d.zoom * factor));
+      this.pan2d.zoom = Math.max(1.0, Math.min(80.0, this.pan2d.zoom * factor));
       if (this.pan2d.zoom <= 1.001) {
         this.pan2d.zoom = 1.0;
         this.pan2d.x = 0;
@@ -1039,15 +1050,29 @@ export class GlobeRenderer {
     return { x0, y0, mapW, mapH };
   }
 
-  // M09: Clamp 2D pan directly against the projected map box so map never pans offscreen.
+  // P1 #3 & M09: Wrap horizontal 2D pan modulo mapW seamlessly and clamp vertical pan strictly
+  // against the canvas viewport so neither poles nor +/-180 deg ever expose empty voids.
   _clamp2DPan() {
     const { baseW, baseH } = this._get2DBaseBox();
     const mapW = baseW * this.pan2d.zoom;
     const mapH = baseH * this.pan2d.zoom;
-    const maxPanX = Math.max(0, (mapW - Math.min(this.width, baseW) * 0.5) * 0.5);
-    const maxPanY = Math.max(0, (mapH - Math.min(this.height, baseH) * 0.5) * 0.5);
-    this.pan2d.x = Math.max(-maxPanX, Math.min(maxPanX, this.pan2d.x));
-    this.pan2d.y = Math.max(-maxPanY, Math.min(maxPanY, this.pan2d.y));
+    if (this.pan2d.zoom <= 1.001) {
+      this.pan2d.x = 0;
+      this.pan2d.y = 0;
+      return;
+    }
+    // Wrap pan2d.x modulo mapW into [-mapW/2, +mapW/2]
+    if (mapW > 0) {
+      let px = ((this.pan2d.x + mapW * 0.5) % mapW + mapW) % mapW - mapW * 0.5;
+      this.pan2d.x = px;
+    }
+    // Strictly prevent top (+90) or bottom (-90) edges from drifting into empty stage voids
+    if (mapH <= this.height) {
+      this.pan2d.y = 0;
+    } else {
+      const maxPanY = (mapH - this.height) * 0.5;
+      this.pan2d.y = Math.max(-maxPanY, Math.min(maxPanY, this.pan2d.y));
+    }
   }
 
   project2D(lat, lng, box) {
@@ -1061,7 +1086,13 @@ export class GlobeRenderer {
   latLngToScreen(lat, lng) {
     if (this.projection === "2d") {
       const box = this._get2DBox();
-      return this.project2D(lat, wrapLng(lng), box);
+      let [sx, sy] = this.project2D(lat, wrapLng(lng), box);
+      if (this.pan2d.zoom > 1.001 && box.mapW > 0) {
+        const cx = this.width * 0.5;
+        while (sx - cx > box.mapW * 0.5) sx -= box.mapW;
+        while (sx - cx < -box.mapW * 0.5) sx += box.mapW;
+      }
+      return [sx, sy];
     }
     const cam = this._getCameraBasis();
     const p = latLngToXyz(lat, lng);
@@ -1073,12 +1104,16 @@ export class GlobeRenderer {
   screenToLatLng(sx, sy) {
     if (this.projection === "2d") {
       const box = this._get2DBox();
-      if (sx < box.x0 || sx > box.x0 + box.mapW || sy < box.y0 || sy > box.y0 + box.mapH) {
+      if (sy < box.y0 || sy > box.y0 + box.mapH) {
         return null;
       }
-      const lng = ((sx - box.x0) / box.mapW) * 360 - 180;
+      if (this.pan2d.zoom <= 1.001 && (sx < box.x0 || sx > box.x0 + box.mapW)) {
+        return null;
+      }
+      if (sx < 0 || sx > this.width) return null;
+      const lng = wrapLng(((sx - box.x0) / box.mapW) * 360 - 180);
       const lat = 90 - ((sy - box.y0) / box.mapH) * 180;
-      return [Math.max(-90, Math.min(90, lat)), wrapLng(lng)];
+      return [Math.max(-90, Math.min(90, lat)), lng];
     }
     const cam = this._getCameraBasis();
     const nx = (sx - cam.cx) / cam.radius;
@@ -1122,6 +1157,9 @@ export class GlobeRenderer {
       dpr: this.dpr,
       zoom: this.getActiveZoom(),
       projection: this.projection,
+      cameraLat: this.camera.lat,
+      cameraLng: this.camera.lng,
+      renderCount: this._renderCount,
       orderSegmentCount: this._orderPathCache ? this._orderPathCache.segments.length : 0,
       contiguousSegments: this._orderPathCache
         ? this._orderPathCache.segments.filter((s) => s.contiguous).length
@@ -1146,6 +1184,27 @@ export class GlobeRenderer {
   _bindEvents() {
     this._ro = new ResizeObserver(() => this.resize());
     this._ro.observe(this.canvas);
+
+    if (typeof IntersectionObserver === "function") {
+      this._io = new IntersectionObserver(
+        (entries) => {
+          this._isVisible = entries.some((e) => e.isIntersecting);
+          if (this._isVisible) this._requestRender();
+        },
+        { threshold: 0.01 }
+      );
+      this._io.observe(this.canvas);
+    }
+
+    this._boundHandlers.visibility = () => {
+      if (!document.hidden && this._isVisible) {
+        this._requestRender();
+      } else if (this._pulseTimerId) {
+        clearTimeout(this._pulseTimerId);
+        this._pulseTimerId = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", this._boundHandlers.visibility);
 
     this._motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
     this._boundHandlers.motion = (ev) => {
@@ -1239,6 +1298,8 @@ export class GlobeRenderer {
     this._boundHandlers.up = (ev) => {
       if (!this._cleanupDrag(ev)) return;
       if (!this.dragMoved) {
+        this.velocity.lngPerSec = 0;
+        this.velocity.latPerSec = 0;
         const rect = this.canvas.getBoundingClientRect();
         const x = ev.clientX - rect.left;
         const y = ev.clientY - rect.top;
@@ -1248,11 +1309,18 @@ export class GlobeRenderer {
           this.callbacks.onClickGlobe(ll[0], ll[1], hit, { shiftKey: Boolean(ev.shiftKey) });
         }
       } else {
+        // P1 #1: Preserve coasting inertia unless pointer rested > 120ms before release.
+        if (performance.now() - this.lastPointerTime > 120) {
+          this.velocity.lngPerSec = 0;
+          this.velocity.latPerSec = 0;
+        }
         this._requestRender();
       }
     };
     this._boundHandlers.cancel = (ev) => {
-      this._cleanupDrag(ev);
+      // P1 #1: Only zero velocity if a drag was ACTUALLY still active (ignore synthetic
+      // lostpointercapture fired by our own releasePointerCapture inside pointerup!).
+      if (!this._cleanupDrag(ev)) return;
       this.velocity.lngPerSec = 0;
       this.velocity.latPerSec = 0;
       this._requestRender();
@@ -1272,14 +1340,22 @@ export class GlobeRenderer {
     this.canvas.addEventListener("wheel", this._boundHandlers.wheel, { passive: false });
   }
 
-  // M11: Clean teardown releasing RAF, observers, and DOM listeners.
+  // M11 & #12: Clean teardown releasing RAF, pulse timer, observers, and DOM listeners.
   dispose() {
     this._disposed = true;
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    if (this._pulseTimerId) {
+      clearTimeout(this._pulseTimerId);
+      this._pulseTimerId = 0;
+    }
     if (this._ro) this._ro.disconnect();
+    if (this._io) this._io.disconnect();
+    if (this._boundHandlers.visibility) {
+      document.removeEventListener("visibilitychange", this._boundHandlers.visibility);
+    }
     if (this._motionMq && this._boundHandlers.motion) {
       this._motionMq.removeEventListener("change", this._boundHandlers.motion);
     }
@@ -1293,7 +1369,7 @@ export class GlobeRenderer {
     this.canvas.removeEventListener("wheel", this._boundHandlers.wheel);
   }
 
-  _needsAnimationFrame() {
+  _needsContinuousFrame() {
     if (this.flyAnim) return true;
     if (
       this.activePointerId === null &&
@@ -1303,23 +1379,31 @@ export class GlobeRenderer {
     ) {
       return true;
     }
-    if (
+    return false;
+  }
+
+  _needsPulseTick() {
+    return (
+      this._isVisible &&
+      !document.hidden &&
       !this.hilbertPaused &&
       !this.reducedMotion &&
       !this.pointerInside &&
       this.layers.hilbert &&
       this._orderPathCache &&
       this._orderPathCache.pulseXyz.length > 1
-    ) {
-      return true;
-    }
-    return false;
+    );
   }
 
-  // M11: On-demand RAF scheduling (idle static scenes consume zero GPU/CPU).
+  // M11 & #12: On-demand RAF for interaction/inertia/flight; throttled 20fps timer for subtle path pulse,
+  // 0 draws/sec when paused, hovered, reduced-motion, offscreen, or background tab.
   _requestRender() {
     if (this._disposed) return;
     this._dirty = true;
+    if (this._pulseTimerId) {
+      clearTimeout(this._pulseTimerId);
+      this._pulseTimerId = 0;
+    }
     if (!this.rafId) {
       this.lastFrameTime = performance.now();
       this.rafId = requestAnimationFrame((now) => this._tick(now));
@@ -1330,20 +1414,26 @@ export class GlobeRenderer {
     this.rafId = 0;
     if (this._disposed) return;
 
-    // M10: Check live DPR changes
     const liveDpr = Math.min(window.devicePixelRatio || 1, 2);
     if (liveDpr !== this.dpr) {
       this.resize();
     }
 
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    const dt = Math.min(0.08, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
     this._stepPhysics(now, dt);
     this.render();
     this._dirty = false;
 
-    if (this._dirty || this._needsAnimationFrame()) {
+    if (this._dirty || this._needsContinuousFrame()) {
       this.rafId = requestAnimationFrame((t) => this._tick(t));
+    } else if (this._needsPulseTick()) {
+      this._pulseTimerId = setTimeout(() => {
+        this._pulseTimerId = 0;
+        if (!this._disposed && this._needsPulseTick()) {
+          this._requestRender();
+        }
+      }, 50);
     }
   }
 
@@ -1384,6 +1474,7 @@ export class GlobeRenderer {
   }
 
   render() {
+    this._renderCount++;
     const ctx = this.ctx;
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
@@ -1716,22 +1807,24 @@ export class GlobeRenderer {
       }
     }
 
-    // Subtle spherical limb depth shading inside the ocean disc
-    const limbGrad = ctx.createRadialGradient(
-      cam.cx - cam.radius * 0.28,
-      cam.cy - cam.radius * 0.28,
-      cam.radius * 0.15,
-      cam.cx,
-      cam.cy,
-      cam.radius
-    );
-    limbGrad.addColorStop(0, "transparent");
-    limbGrad.addColorStop(0.76, "transparent");
-    limbGrad.addColorStop(1, this.palette.space);
-    ctx.globalAlpha = 0.34;
-    ctx.fillStyle = limbGrad;
-    ctx.fillRect(cam.cx - cam.radius, cam.cy - cam.radius, cam.radius * 2, cam.radius * 2);
-    ctx.globalAlpha = 1;
+    // Subtle spherical limb depth shading inside the ocean disc (skipped at extreme zoom where limb is offscreen)
+    if (cam.radius <= Math.max(this.width, this.height) * 2.5) {
+      const limbGrad = ctx.createRadialGradient(
+        cam.cx - cam.radius * 0.28,
+        cam.cy - cam.radius * 0.28,
+        cam.radius * 0.15,
+        cam.cx,
+        cam.cy,
+        cam.radius
+      );
+      limbGrad.addColorStop(0, "transparent");
+      limbGrad.addColorStop(0.76, "transparent");
+      limbGrad.addColorStop(1, this.palette.space);
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = limbGrad;
+      ctx.fillRect(cam.cx - cam.radius, cam.cy - cam.radius, cam.radius * 2, cam.radius * 2);
+      ctx.globalAlpha = 1;
+    }
 
     ctx.restore();
 
@@ -1953,15 +2046,57 @@ export class GlobeRenderer {
   }
 
   _render2D(ctx) {
-    const box = this._get2DBox();
+    const baseBox = this._get2DBox();
+    const isWrapped = this.pan2d.zoom > 1.001;
+    const clipX = isWrapped ? 0 : baseBox.x0;
+    const clipW = isWrapped ? this.width : baseBox.mapW;
+    const clipY = Math.max(0, baseBox.y0);
+    const clipBottom = Math.min(this.height, baseBox.y0 + baseBox.mapH);
+    const clipH = Math.max(1, clipBottom - clipY);
+
+    // P1 #3: Compute visible horizontal world wrap shifts k so +/-180 deg scenes fill the stage seamlessly.
+    const tileShifts = [];
+    if (!isWrapped) {
+      tileShifts.push(0);
+    } else {
+      const kMin = Math.floor((0 - baseBox.x0) / baseBox.mapW) - 1;
+      const kMax = Math.ceil((this.width - baseBox.x0) / baseBox.mapW);
+      for (let k = kMin; k <= kMax; k++) {
+        const tx = baseBox.x0 + k * baseBox.mapW;
+        if (tx + baseBox.mapW >= -2 && tx <= this.width + 2) {
+          tileShifts.push(k);
+        }
+      }
+      if (!tileShifts.length) tileShifts.push(0);
+    }
+
     ctx.save();
     ctx.beginPath();
-    ctx.rect(box.x0, box.y0, box.mapW, box.mapH);
+    ctx.rect(clipX, clipY, clipW, clipH);
     ctx.fillStyle = this.palette.ocean;
     ctx.fill();
     ctx.clip();
 
-    // Graticule
+    for (const k of tileShifts) {
+      const box = {
+        x0: baseBox.x0 + k * baseBox.mapW,
+        y0: baseBox.y0,
+        mapW: baseBox.mapW,
+        mapH: baseBox.mapH,
+      };
+      this._render2DTile(ctx, box);
+    }
+
+    ctx.restore();
+
+    // Crisp map frame border
+    ctx.strokeStyle = this.palette.rim;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(clipX, clipY, clipW, clipH);
+  }
+
+  _render2DTile(ctx, box) {
+    // Graticule (including highlighted Equator and +/-180 deg antimeridian seam)
     ctx.lineWidth = 1;
     for (let lat = -60; lat <= 60; lat += 30) {
       const [, y] = this.project2D(lat, 0, box);
@@ -1980,6 +2115,17 @@ export class GlobeRenderer {
       ctx.moveTo(x, box.y0);
       ctx.lineTo(x, box.y0 + box.mapH);
       ctx.stroke();
+    }
+    // Highlight +/-180 deg antimeridian seam on wrapped 2D tiles
+    if (this.pan2d.zoom > 1.001) {
+      ctx.strokeStyle = this.palette.meridianSpecial;
+      ctx.globalAlpha = 0.72;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(box.x0, box.y0);
+      ctx.lineTo(box.x0, box.y0 + box.mapH);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.globalAlpha = 1;
 
@@ -2061,13 +2207,6 @@ export class GlobeRenderer {
       const [px, py] = this.project2D(this.probePoint.lat, this.probePoint.lng, box);
       this._drawCrosshair(ctx, px, py);
     }
-
-    ctx.restore();
-
-    // Map frame border
-    ctx.strokeStyle = this.palette.rim;
-    ctx.lineWidth = 1.25;
-    ctx.strokeRect(box.x0, box.y0, box.mapW, box.mapH);
   }
 
   _renderCells2D(ctx, box) {

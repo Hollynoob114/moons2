@@ -72,7 +72,7 @@
           <span class="hud-item mono" id="hud-zoom">1.04×</span>
           <span class="hud-divider" aria-hidden="true"></span>
           <button type="button" id="btn-zoom-in" class="hud-btn" data-i18n-aria="aria.zoomIn" aria-label="Zoom in">+</button>
-          <button type="button" id="btn-zoom-out" class="hud-btn" data-i18n-aria="aria.zoomOut" aria-label="Zoom out">-</button>
+          <button type="button" id="btn-zoom-out" class="hud-btn" data-i18n-aria="aria.zoomOut" aria-label="Zoom out">−</button>
           <button type="button" id="btn-reset-view" class="hud-btn" data-i18n="hud.reset">Reset view</button>
           <button type="button" id="btn-pause-curve" class="hud-btn" aria-pressed="false" data-i18n="hud.pause">Pause path</button>
         </div>
@@ -99,15 +99,22 @@
           </dl>
           <div id="inspector-bits" class="bit-layout" hidden>
             <div class="bit-bar">
-              <span id="bits-face" class="bit-seg bit-seg-face" data-i18n-title="title.bitsFace" title="3-bit cube face">000</span>
-              <span id="bits-hilbert" class="bit-seg bit-seg-hilbert" data-i18n-title="title.bitsHilbert" title="Hilbert curve bits">00</span>
-              <span id="bits-sentinel" class="bit-seg bit-seg-sentinel" data-i18n-title="title.bitsSentinel" title="Sentinel LSB">1</span>
-              <span id="bits-zero" class="bit-seg bit-seg-zero" data-i18n-title="title.bitsZero" title="Trailing zero padding">0</span>
-            </div>
-            <div class="bit-legend">
-              <span data-i18n="inspector.legendFace">3b face</span>
-              <span data-i18n="inspector.legendHilbert">2L Hilbert</span>
-              <span data-i18n="inspector.legendSentinel">1 sentinel</span>
+              <div id="bit-field-face" class="bit-field">
+                <span id="bits-face" class="bit-seg bit-seg-face" data-i18n-title="title.bitsFace" title="3-bit cube face">000</span>
+                <span class="bit-field-label" data-i18n="inspector.legendFace">Face</span>
+              </div>
+              <div id="bit-field-hilbert" class="bit-field">
+                <span id="bits-hilbert" class="bit-seg bit-seg-hilbert" data-i18n-title="title.bitsHilbert" title="2L Hilbert curve position bits">00</span>
+                <span class="bit-field-label" data-i18n="inspector.legendHilbert">Hilbert</span>
+              </div>
+              <div id="bit-field-sentinel" class="bit-field">
+                <span id="bits-sentinel" class="bit-seg bit-seg-sentinel" data-i18n-title="title.bitsSentinel" title="Sentinel lowest set bit">1</span>
+                <span class="bit-field-label" data-i18n="inspector.legendSentinel">Sentinel</span>
+              </div>
+              <div id="bit-field-zero" class="bit-field">
+                <span id="bits-zero" class="bit-seg bit-seg-zero" data-i18n-title="title.bitsZero" title="Trailing zero padding bits">0</span>
+                <span class="bit-field-label" data-i18n="inspector.legendZero">Zero pad</span>
+              </div>
             </div>
           </div>
         </section>

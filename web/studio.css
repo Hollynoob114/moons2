@@ -524,10 +524,24 @@
 .bit-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2xs);
+  align-items: flex-start;
+  gap: var(--space-xs);
   font-family: var(--font-outlier);
   font-size: var(--text-xs);
   line-height: 1.35;
+}
+
+.bit-field {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
+}
+
+.bit-field-label {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  line-height: 1.2;
 }
 
 .bit-seg {
@@ -558,15 +572,6 @@
   color: var(--color-muted);
 }
 
-.bit-legend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs);
-  font-size: var(--text-xs);
-  color: var(--color-muted);
-}
-
 .bit-empty {
   font-size: var(--text-sm);
   color: var(--color-ink-2);
@@ -594,7 +599,8 @@
   border-top: var(--rule-hair) solid var(--color-rule);
 }
 
-.dock-section:first-child {
+.dock-section:first-child,
+.dock-sheet-section + .dock-section {
   padding-top: 0;
   border-top: 0;
 }
@@ -784,6 +790,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-xs);
   min-height: 32px;
   font-size: var(--text-sm);
   font-weight: 500;
@@ -794,6 +801,21 @@
 
 .secondary-details summary::-webkit-details-marker {
   display: none;
+}
+
+.secondary-details summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--color-muted);
+  border-bottom: 1.5px solid var(--color-muted);
+  transform: rotate(-45deg);
+  transition: transform var(--dur-micro) var(--ease-out);
+  flex-shrink: 0;
+}
+
+.secondary-details[open] summary::after {
+  transform: rotate(45deg);
 }
 
 .secondary-details[open] summary {
@@ -904,16 +926,27 @@
   display: none;
 }
 
-/* N02: Stack bottom overlays cleanly before they can collide on narrower desktop/tablet stages */
+/* N02 & #13: Stack preset strip and bottom overlays cleanly below 74rem so zero chips or panels clip or collide */
 @media (max-width: 74rem) {
   .stage-pane {
     height: auto;
     min-height: 0;
-    grid-template-rows: 520px auto auto;
+    grid-template-rows: auto 500px auto auto;
+  }
+
+  .preset-bar {
+    position: static;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding: var(--space-xs) var(--space-sm);
+    background: var(--color-paper-2);
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    pointer-events: auto;
+    order: -1;
   }
 
   .globe-canvas {
-    height: 520px;
+    height: 500px;
   }
 
   .stage-hud {
@@ -949,6 +982,11 @@
     display: grid;
   }
 
+  .dock-sheet-section + .dock-section {
+    padding-top: var(--space-sm);
+    border-top: var(--rule-hair) solid var(--color-rule);
+  }
+
   .dock-toggle-btn {
     display: inline-flex;
   }
@@ -960,7 +998,7 @@
   }
 
   .stage-pane {
-    grid-template-rows: 420px auto auto;
+    grid-template-rows: auto 420px auto auto;
   }
 
   .globe-canvas {
@@ -983,7 +1021,7 @@
   }
 
   .stage-pane {
-    grid-template-rows: 360px auto auto;
+    grid-template-rows: auto 360px auto auto;
   }
 
   .globe-canvas {

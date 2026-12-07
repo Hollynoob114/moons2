@@ -51,14 +51,16 @@ const I18N = {
     "inspector.loading": "Loading MoonBit geometry engine.",
     "inspector.pending": "Waiting for MoonBit WASM-GC engine to compute cell tokens.",
     "inspector.error": "Engine unavailable or returned an invalid cell.",
+    "inspector.noCells": "No covered cells to inspect.",
     "inspector.hoverHint": "Hover or click a covered S2 cell to inspect its 64-bit layout.",
     "inspector.probeHint": "Click the globe or use the coordinate editor to probe an S2CellId.",
     "inspector.face": "Face",
     "inspector.level": "Level",
     "inspector.area": "Area",
-    "inspector.legendFace": "3b face",
-    "inspector.legendHilbert": "2L Hilbert",
-    "inspector.legendSentinel": "1 sentinel",
+    "inspector.legendFace": "Face",
+    "inspector.legendHilbert": "Hilbert",
+    "inspector.legendSentinel": "Sentinel",
+    "inspector.legendZero": "Zero pad",
     "dock.sheet": "Sheet",
     "dock.mode": "Query mode",
     "dock.coverer": "Region coverer",
@@ -90,9 +92,9 @@ const I18N = {
     "summary.queryTime": "Total query time",
     "summary.loading": "Loading",
     "summary.pending": "Pending",
-    "summary.unavailable": "N/A",
+    "summary.unavailable": "−",
     "summary.editing": "Editing",
-    "summary.error": "Error",
+    "summary.error": "−",
     "verify.provenExterior": "Proven exterior",
     "verify.provenInterior": "Proven interior",
     "verify.sampledPass": "Sampled ({n})",
@@ -125,6 +127,7 @@ const I18N = {
     "note.exported": "Covering GeoJSON exported.",
     "note.copied": "Cell tokens copied.",
     "note.tokenCopied": "Token copied.",
+    "note.copyFailed": "Clipboard access unavailable.",
     "note.pending": "Build ./engine/moons2.wasm to enable live S2 cell computation.",
     "note.engineError": "Engine error: {msg}",
     "note.queryError": "Query error: {msg}",
@@ -169,7 +172,7 @@ const I18N = {
     "preset.googleplex": "谷歌总部 10 km",
     "preset.fiji": "斐济 ±180°",
     "preset.north_pole": "北极点",
-    "preset.trans_pacific": "京旧大圆航线",
+    "preset.trans_pacific": "北京 / 旧金山",
     "preset.ring_harbor": "带孔海湾",
     "hud.reset": "复位视角",
     "hud.pause": "暂停路径",
@@ -179,14 +182,16 @@ const I18N = {
     "inspector.loading": "正在加载 MoonBit 几何引擎。",
     "inspector.pending": "等待构建 MoonBit WASM-GC 引擎以实时计算 S2 单元。",
     "inspector.error": "引擎不可用或返回了无效单元。",
+    "inspector.noCells": "当前无覆盖单元可检视。",
     "inspector.hoverHint": "悬停或点击任意覆盖单元，查看 64 位位布局。",
     "inspector.probeHint": "点击地球或输入坐标以查询对应 S2CellId。",
     "inspector.face": "立方体面",
     "inspector.level": "层级",
-    "inspector.area": "精确面积",
-    "inspector.legendFace": "3 位面号",
-    "inspector.legendHilbert": "2L 希尔伯特位",
-    "inspector.legendSentinel": "1 哨兵位",
+    "inspector.area": "面积",
+    "inspector.legendFace": "面号",
+    "inspector.legendHilbert": "希尔伯特",
+    "inspector.legendSentinel": "哨兵",
+    "inspector.legendZero": "补零",
     "dock.sheet": "制图底图",
     "dock.mode": "查询模式",
     "dock.coverer": "区域覆盖器",
@@ -218,12 +223,12 @@ const I18N = {
     "summary.queryTime": "总查询耗时",
     "summary.loading": "加载中",
     "summary.pending": "待连接",
-    "summary.unavailable": "无",
+    "summary.unavailable": "−",
     "summary.editing": "编辑中",
-    "summary.error": "异常",
+    "summary.error": "−",
     "verify.provenExterior": "外部严格校验",
     "verify.provenInterior": "内部严格校验",
-    "verify.sampledPass": "抽样通过 ({n})",
+    "verify.sampledPass": "抽样通过（{n}）",
     "verify.failed": "校验未通过",
     "verify.unchecked": "未校验",
     "action.export": "导出 GeoJSON",
@@ -253,6 +258,7 @@ const I18N = {
     "note.exported": "已导出覆盖 GeoJSON 文件。",
     "note.copied": "已复制全部单元 Token。",
     "note.tokenCopied": "已复制单元 Token。",
+    "note.copyFailed": "无法访问剪贴板。",
     "note.pending": "请先构建 ./engine/moons2.wasm 以启用实时 S2 覆盖计算。",
     "note.engineError": "引擎异常：{msg}",
     "note.queryError": "查询异常：{msg}",
@@ -274,28 +280,28 @@ const PRESETS = Object.freeze({
     mode: "cap",
     region: { type: "cap", lat: 39.9042, lng: 116.4074, radiusKm: 80 },
     coverer: { maxCells: 16, minLevel: 6, maxLevel: 14, interior: false },
-    camera: { lat: 39.0, lng: 116.5, zoom: 3.4 },
+    camera: { lat: 39.9042, lng: 116.4074, zoom: 24.0, zoom2d: 10.0 },
   },
   googleplex: {
     id: "googleplex",
     mode: "cap",
     region: { type: "cap", lat: 37.422, lng: -122.0841, radiusKm: 10 },
     coverer: { maxCells: 16, minLevel: 8, maxLevel: 16, interior: false },
-    camera: { lat: 37.42, lng: -122.08, zoom: 8.0 },
+    camera: { lat: 37.422, lng: -122.0841, zoom: 160.0, zoom2d: 45.0 },
   },
   fiji: {
     id: "fiji",
     mode: "rect",
     region: { type: "rect", swLat: -20.5, swLng: 176.2, neLat: -15.2, neLng: -177.8 },
     coverer: { maxCells: 16, minLevel: 4, maxLevel: 12, interior: false },
-    camera: { lat: -17.8, lng: 179.2, zoom: 2.2 },
+    camera: { lat: -17.85, lng: 179.2, zoom: 4.5, zoom2d: 4.5 },
   },
   north_pole: {
     id: "north_pole",
     mode: "cap",
     region: { type: "cap", lat: 90.0, lng: 0.0, radiusKm: 1350 },
     coverer: { maxCells: 24, minLevel: 2, maxLevel: 10, interior: false },
-    camera: { lat: 86.0, lng: 20.0, zoom: 1.04 },
+    camera: { lat: 86.0, lng: 20.0, zoom: 1.04, zoom2d: 1.75 },
   },
   trans_pacific: {
     id: "trans_pacific",
@@ -309,7 +315,7 @@ const PRESETS = Object.freeze({
       corridorKm: 240,
     },
     coverer: { maxCells: 24, minLevel: 3, maxLevel: 10, interior: false },
-    camera: { lat: 48.0, lng: 176.0, zoom: 1.04 },
+    camera: { lat: 48.0, lng: 178.5, zoom: 1.04, zoom2d: 1.75 },
   },
   ring_harbor: {
     id: "ring_harbor",
@@ -333,7 +339,7 @@ const PRESETS = Object.freeze({
       ],
     },
     coverer: { maxCells: 24, minLevel: 4, maxLevel: 12, interior: false },
-    camera: { lat: 29.5, lng: 124.5, zoom: 1.7 },
+    camera: { lat: 29.5, lng: 124.5, zoom: 2.6, zoom2d: 3.5 },
   },
 });
 
@@ -461,6 +467,7 @@ class MoonS2EngineAdapter {
     this.version = "";
     this.errorMessage = "";
     this._gen = 0;
+    this._jsRetry = 0;
   }
 
   _validateExportsAndSelfTest(exp) {
@@ -549,11 +556,12 @@ class MoonS2EngineAdapter {
       wasmError = String(err && err.message ? err.message : err);
     }
 
-    // 2. Fallback path: compiled MoonBit JS ESM bridge (B04: no HEAD prerequisite, stable module URL).
+    // 2. Fallback path: compiled MoonBit JS ESM bridge (#16: cache-bust ONLY after prior failure).
     let jsAbsent = false;
     let jsError = "";
+    const jsSpec = this._jsRetry > 0 ? `./engine/moons2.js?retry=${this._jsRetry}` : "./engine/moons2.js";
     try {
-      const mod = await import("./engine/moons2.js");
+      const mod = await import(jsSpec);
       if (gen !== this._gen) return { stale: true };
       const ver = this._validateExportsAndSelfTest(mod);
       this.api = mod;
@@ -562,6 +570,7 @@ class MoonS2EngineAdapter {
       return { stale: false, status: "js" };
     } catch (err) {
       if (gen !== this._gen) return { stale: true };
+      this._jsRetry += 1;
       try {
         const probe = await fetch("./engine/moons2.js", { cache: "no-store" });
         if (probe.status === 404) {
@@ -744,6 +753,18 @@ class MoonS2Studio {
     const initial = PRESETS[this.presetId];
     this.mode = initial.mode;
     this.region = cloneRegion(initial.region);
+    let initialCamera = initial.camera;
+
+    // #4: Restore custom URL geometry & mode cleanly on page reload.
+    const restored = this._restoreCustomFromUrl(params);
+    if (restored) {
+      this.isCustomGeometry = true;
+      this.mode = restored.mode;
+      this.region = restored.region;
+      const [cLat, cLng] = this._currentRegionCenter();
+      initialCamera = { lat: cLat, lng: cLng, zoom: 2.2, zoom2d: 2.2 };
+    }
+
     this.coverer = {
       maxCells: this._clampInt(params.get("maxCells"), 1, 64, initial.coverer.maxCells),
       minLevel: this._clampInt(params.get("minLevel"), 0, 20, initial.coverer.minLevel),
@@ -774,7 +795,7 @@ class MoonS2Studio {
       onHoverCell: (idx) => this._onHoverCell(idx),
       onClickGlobe: (lat, lng, hitIdx, mods) => this._onClickGlobe(lat, lng, hitIdx, mods),
       onZoomChange: (z) => {
-        this.dom.hudZoom.textContent = `${z.toFixed(2)}×`;
+        this.dom.hudZoom.textContent = z >= 100 ? `${z.toFixed(0)}×` : z >= 10 ? `${z.toFixed(1)}×` : `${z.toFixed(2)}×`;
       },
     });
 
@@ -786,11 +807,102 @@ class MoonS2Studio {
     this.globe.setProjection(this.projection);
     this.globe.setLayers(this.layers);
     this.globe.setRegion(this.region);
-    this.globe.flyTo(initial.camera.lat, initial.camera.lng, initial.camera.zoom);
-    this.dom.hudZoom.textContent = `${this.globe.getActiveZoom().toFixed(2)}×`;
+    this.globe.flyTo(initialCamera.lat, initialCamera.lng, initialCamera.zoom, initialCamera.zoom2d);
+    const activeZ = this.globe.getActiveZoom();
+    this.dom.hudZoom.textContent =
+      activeZ >= 100 ? `${activeZ.toFixed(0)}×` : activeZ >= 10 ? `${activeZ.toFixed(1)}×` : `${activeZ.toFixed(2)}×`;
 
     this._exposeHandle();
     this._initEngine();
+  }
+
+  _clampNum(raw, min, max, fallback) {
+    if (raw === null || raw === undefined || raw === "") return fallback;
+    const n = Number.parseFloat(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  // #4: Parse and validate serialized custom=1 URL query state safely.
+  _restoreCustomFromUrl(params) {
+    if (params.get("custom") !== "1") return null;
+    const mode = params.get("mode");
+    if (!["cap", "rect", "polygon", "route", "inspect"].includes(mode)) return null;
+    if (mode === "cap") {
+      return {
+        mode,
+        region: {
+          type: "cap",
+          lat: this._clampNum(params.get("lat"), -90, 90, 39.9042),
+          lng: this._clampNum(params.get("lng"), -180, 180, 116.4074),
+          radiusKm: this._clampNum(params.get("radiusKm"), 1, 20000, 120),
+        },
+      };
+    }
+    if (mode === "rect") {
+      const swLat = this._clampNum(params.get("swLat"), -90, 90, 20);
+      const neLat = this._clampNum(params.get("neLat"), -90, 90, 28);
+      if (swLat > neLat) return null;
+      return {
+        mode,
+        region: {
+          type: "rect",
+          swLat,
+          swLng: this._clampNum(params.get("swLng"), -180, 180, 110),
+          neLat,
+          neLng: this._clampNum(params.get("neLng"), -180, 180, 122),
+        },
+      };
+    }
+    if (mode === "route") {
+      return {
+        mode,
+        region: {
+          type: "route",
+          aLat: this._clampNum(params.get("aLat"), -90, 90, 39.9042),
+          aLng: this._clampNum(params.get("aLng"), -180, 180, 116.4074),
+          bLat: this._clampNum(params.get("bLat"), -90, 90, 37.7749),
+          bLng: this._clampNum(params.get("bLng"), -180, 180, -122.4194),
+          corridorKm: this._clampNum(params.get("corridorKm"), 1, 5000, 180),
+        },
+      };
+    }
+    if (mode === "polygon") {
+      const rawRings = params.get("rings");
+      if (rawRings) {
+        try {
+          const parsed = JSON.parse(rawRings);
+          if (
+            Array.isArray(parsed) &&
+            parsed.length > 0 &&
+            parsed.every(
+              (ring) =>
+                Array.isArray(ring) &&
+                ring.every(
+                  (pt) =>
+                    Array.isArray(pt) &&
+                    pt.length === 2 &&
+                    Number.isFinite(pt[0]) &&
+                    Number.isFinite(pt[1]) &&
+                    pt[0] >= -90 &&
+                    pt[0] <= 90 &&
+                    pt[1] >= -180 &&
+                    pt[1] <= 180
+                )
+            )
+          ) {
+            return { mode, region: { type: "polygon", rings: parsed } };
+          }
+        } catch {
+          // Fall through to default safe polygon
+        }
+      }
+      return {
+        mode,
+        region: cloneRegion(PRESETS.ring_harbor.region),
+      };
+    }
+    return { mode: "inspect", region: cloneRegion(PRESETS[this.presetId].region) };
   }
 
   _initLang(params) {
@@ -867,6 +979,8 @@ class MoonS2Studio {
       bitsHilbert: document.getElementById("bits-hilbert"),
       bitsSentinel: document.getElementById("bits-sentinel"),
       bitsZero: document.getElementById("bits-zero"),
+      bitFieldHilbert: document.getElementById("bit-field-hilbert"),
+      bitFieldZero: document.getElementById("bit-field-zero"),
       capRadiusRow: document.getElementById("cap-radius-row"),
       inputRadius: document.getElementById("input-radius"),
       valRadius: document.getElementById("val-radius"),
@@ -1175,7 +1289,7 @@ class MoonS2Studio {
     this.globe.setProbePoint(NaN, NaN);
     this.globe.setProbedCell(null);
     this.globe.setRegion(this.region);
-    this.globe.flyTo(preset.camera.lat, preset.camera.lng, preset.camera.zoom);
+    this.globe.flyTo(preset.camera.lat, preset.camera.lng, preset.camera.zoom, preset.camera.zoom2d);
     this.dom.canvas.classList.toggle("is-picking", false);
     this._setStatusNote(null);
     this._syncControlsFromState();
@@ -1862,6 +1976,8 @@ class MoonS2Studio {
         this.dom.inspectorEmpty.textContent = this.t("inspector.pending");
       } else if (this.mode === "inspect") {
         this.dom.inspectorEmpty.textContent = this.t("inspector.probeHint");
+      } else if (this.cells.length === 0) {
+        this.dom.inspectorEmpty.textContent = this.t("inspector.noCells");
       } else {
         this.dom.inspectorEmpty.textContent = this.t("inspector.hoverHint");
       }
@@ -1883,11 +1999,11 @@ class MoonS2Studio {
     const bits = cell.bits;
     this.dom.bitsFace.textContent = bits.face;
     this.dom.bitsHilbert.textContent = bits.hilbert;
-    this.dom.bitsHilbert.hidden = bits.hilbert.length === 0;
+    this.dom.bitFieldHilbert.hidden = bits.hilbert.length === 0;
     this.dom.bitsSentinel.textContent = bits.sentinel;
     this.dom.bitsZero.textContent =
       bits.zeros.length > 12 ? `${bits.zeros.slice(0, 8)}…(${bits.zeros.length})` : bits.zeros;
-    this.dom.bitsZero.hidden = bits.zeros.length === 0;
+    this.dom.bitFieldZero.hidden = bits.zeros.length === 0;
   }
 
   _renderCellList() {
@@ -1919,13 +2035,28 @@ class MoonS2Studio {
     });
   }
 
+  // #14: Normalize exported GeoJSON path kind to align with B14 UI copy without touching s2_api.mbt.
+  _getNormalizedGeoJson() {
+    if (!this.lastResult || !this.lastResult.geojson) return null;
+    const fc = JSON.parse(JSON.stringify(this.lastResult.geojson));
+    if (Array.isArray(fc.features)) {
+      for (const feat of fc.features) {
+        if (feat && feat.properties && feat.properties.kind === "hilbert_path") {
+          feat.properties.kind = "s2_id_order_path";
+        }
+      }
+    }
+    return fc;
+  }
+
   // B13 & M16: Export only validated engine FeatureCollection, named accurately for preset vs custom.
   _exportGeoJson() {
-    if (!this.lastResult || !this.lastResult.geojson) return;
+    const fc = this._getNormalizedGeoJson();
+    if (!fc) return;
     const filename = this.isCustomGeometry
       ? `moons2-custom-${this.region.type}.geojson`
       : `moons2-${this.presetId}.geojson`;
-    const blob = new Blob([JSON.stringify(this.lastResult.geojson, null, 2)], {
+    const blob = new Blob([JSON.stringify(fc, null, 2)], {
       type: "application/geo+json",
     });
     const url = URL.createObjectURL(blob);
@@ -1939,17 +2070,17 @@ class MoonS2Studio {
     this._setStatusNote("note.exported");
   }
 
+  // #6: Never dump 64+ raw tokens into the status line on clipboard failure.
   async _copyText(text, successKey) {
     try {
       await navigator.clipboard.writeText(text);
       this._setStatusNote(successKey);
     } catch {
-      this.statusNoteState = null;
-      this.dom.statusNote.textContent = text;
+      this._setStatusNote("note.copyFailed");
     }
   }
 
-  // M16: Explicitly reflect preset vs custom state in URL parameters.
+  // #4 & M16: Serialize both preset and custom region geometry into URL so reload restores exact state.
   _syncUrl() {
     try {
       const params = new URLSearchParams();
@@ -1958,6 +2089,25 @@ class MoonS2Studio {
       } else {
         params.set("custom", "1");
         params.set("mode", this.mode);
+        if (this.region.type === "cap") {
+          params.set("lat", String(Number(this.region.lat.toFixed(4))));
+          params.set("lng", String(Number(this.region.lng.toFixed(4))));
+          params.set("radiusKm", String(this.region.radiusKm));
+        } else if (this.region.type === "rect") {
+          params.set("swLat", String(Number(this.region.swLat.toFixed(4))));
+          params.set("swLng", String(Number(this.region.swLng.toFixed(4))));
+          params.set("neLat", String(Number(this.region.neLat.toFixed(4))));
+          params.set("neLng", String(Number(this.region.neLng.toFixed(4))));
+        } else if (this.region.type === "route") {
+          params.set("aLat", String(Number(this.region.aLat.toFixed(4))));
+          params.set("aLng", String(Number(this.region.aLng.toFixed(4))));
+          params.set("bLat", String(Number(this.region.bLat.toFixed(4))));
+          params.set("bLng", String(Number(this.region.bLng.toFixed(4))));
+          params.set("corridorKm", String(this.region.corridorKm));
+        } else if (this.region.type === "polygon") {
+          const serialized = JSON.stringify(this.region.rings);
+          if (serialized.length <= 1500) params.set("rings", serialized);
+        }
       }
       params.set("proj", this.projection);
       params.set("sheet", this.sheet);
@@ -1996,7 +2146,7 @@ class MoonS2Studio {
       latLngToScreen: (lat, lng) => this.globe.latLngToScreen(lat, lng),
       pickCellAt: (lat, lng) => this.globe.pickCellAt(lat, lng),
       getInspectedCell: () => this._getActiveInspectedCell(),
-      getGeoJson: () => (this.lastResult ? this.lastResult.geojson : null),
+      getGeoJson: () => this._getNormalizedGeoJson(),
       probePoint: (lat, lng, level) => {
         if (Number.isFinite(level)) {
           this.inspectLevel = Math.max(0, Math.min(30, level));

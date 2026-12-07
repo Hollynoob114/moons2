@@ -5,14 +5,17 @@
  * and verifies:
  *  - Live WASM-GC boot (honest WASM-GC badge, live ABI self-test, 0 console/page errors)
  *  - All 6 curated S2 presets with strict per-fixture verification evidence & ratio checks (M22)
+ *  - Fitted preset legibility in 3D (Googleplex 10 km & Beijing 80 km diameter >= 80 px) (#2)
+ *  - Real 300px drag + release rotational inertia drift on 3D globe (#1)
  *  - All 12 unique S2 cube edges, 8 vertices, degree 3 at every vertex (B09)
  *  - Real pointer picking & antipode rejection (B07, M23)
- *  - 3D Globe <-> 2D Map projection switching with immediate HUD zoom sync (B17)
+ *  - 3D Globe <-> 2D Map projection switching, wrapped Fiji seam & North Pole zero-void framing (#3, B17)
  *  - North Pole -> Rect/Polygon valid coordinate clamping (B12)
- *  - Inspect mode isolation & full 64-bit S2CellId reconstruction at L0, L15 (808fba024), L30 (B08, M03)
+ *  - Inspect mode isolation under real pointer hover + 64-bit S2CellId reconstruction at L0, L15, L30 (#15, B08, M03)
+ *  - Custom geometry URL reload round-trip (#4) & idle paused 0-frame render check (#12)
  *  - Interior covering proof, max_cells budget, and ResourceLimit budget handling (M15, M22)
- *  - ZH / EN bilingual switch, all 3 Cartographic Sheets, and RFC 7946 GeoJSON export (B13, M23)
- *  - Backend fallback/error honesty: JS-only fallback, Engine pending (both 404), Engine error (corrupt WASM) (B04, M23)
+ *  - ZH / EN bilingual switch, all 3 Cartographic Sheets, and RFC 7946 GeoJSON export (s2_id_order_path, #14)
+ *  - Backend fallback/error honesty & JS reconnect recovery after transient import failure (#16, B04, M23)
  *
  * Usage: node scripts/smoke-studio.mjs
  */
@@ -109,7 +112,17 @@ async function waitForFn(driver, fn, timeout = 10000) {
   }
 }
 
-let serverMode = "normal"; // "normal" | "js_only" | "both_missing" | "corrupt_wasm"
+async function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function angularDeltaDeg(a, b) {
+  let d = ((b - a + 540) % 360) - 180;
+  return Math.abs(d);
+}
+
+let serverMode = "normal"; // "normal" | "js_only" | "js_flaky_once" | "both_missing" | "corrupt_wasm"
+let jsFlakyFailed = false;
 const webSrv = await startWebServer({
   port: 0,
   beforeRequest(req, res) {
@@ -118,6 +131,19 @@ const webSrv = await startWebServer({
       res.writeHead(404);
       res.end("Not found");
       return true;
+    }
+    if (serverMode === "js_flaky_once") {
+      if (urlPath === "/engine/moons2.wasm") {
+        res.writeHead(404);
+        res.end("Not found");
+        return true;
+      }
+      if (urlPath === "/engine/moons2.js" && !jsFlakyFailed) {
+        jsFlakyFailed = true;
+        res.writeHead(500);
+        res.end("Transient error");
+        return true;
+      }
     }
     if (
       serverMode === "both_missing" &&
@@ -215,23 +241,174 @@ try {
     }
   }
 
-  // 4. B07: Antipode rejection & fine-level center picking
+  // 4. B07 & #2: Antipode rejection, fine-level picking, and fitted 3D preset legibility (>= 80 px diameter)
   await page.click('button[data-preset="beijing"]');
-  const pickCheck = await page.evaluate(() => ({
-    beijingHit: window.__MOONS2_STUDIO__.pickCellAt(39.9042, 116.4074),
-    antipodeHit: window.__MOONS2_STUDIO__.pickCellAt(-39.9042, -63.5926),
-  }));
+  await sleep(580);
+  const pickCheck = await page.evaluate(() => {
+    const c = window.__MOONS2_STUDIO__.latLngToScreen(39.9042, 116.4074);
+    const e = window.__MOONS2_STUDIO__.latLngToScreen(39.9042 + 80 / 111.32, 116.4074);
+    const pxRadius = c && e ? Math.hypot(e[0] - c[0], e[1] - c[1]) : 0;
+    return {
+      beijingHit: window.__MOONS2_STUDIO__.pickCellAt(39.9042, 116.4074),
+      antipodeHit: window.__MOONS2_STUDIO__.pickCellAt(-39.9042, -63.5926),
+      pxRadius,
+    };
+  });
   assert.ok(pickCheck.beijingHit >= 0, "Beijing center must hit a covered cell");
   assert.equal(pickCheck.antipodeHit, -1, "Antipode of Beijing must NOT select Beijing cell (B07)");
+  assert.ok(
+    pickCheck.pxRadius >= 40,
+    `Beijing 80 km cap must render >= 40 px radius (80 px diameter), got ${pickCheck.pxRadius.toFixed(1)} px (#2)`
+  );
 
   await page.click('button[data-preset="googleplex"]');
-  const gplexPick = await page.evaluate(() => window.__MOONS2_STUDIO__.pickCellAt(37.422, -122.0841));
-  assert.ok(gplexPick >= 0, "Fine-level Googleplex center must hit a covered cell (B07)");
+  await sleep(580);
+  const gplexCheck = await page.evaluate(() => {
+    const c = window.__MOONS2_STUDIO__.latLngToScreen(37.422, -122.0841);
+    const e = window.__MOONS2_STUDIO__.latLngToScreen(37.422 + 10 / 111.32, -122.0841);
+    const pxRadius = c && e ? Math.hypot(e[0] - c[0], e[1] - c[1]) : 0;
+    return {
+      hit: window.__MOONS2_STUDIO__.pickCellAt(37.422, -122.0841),
+      pxRadius,
+    };
+  });
+  assert.ok(gplexCheck.hit >= 0, "Fine-level Googleplex center must hit a covered cell (B07)");
+  assert.ok(
+    gplexCheck.pxRadius >= 40,
+    `Googleplex 10 km cap must render >= 40 px radius (80 px diameter), got ${gplexCheck.pxRadius.toFixed(1)} px (#2)`
+  );
 
-  // 5. B17: Switching Googleplex 8x 3D Globe -> 2D Map immediately publishes 1.00x HUD zoom
+  // 5. B17 & #3: 3D -> 2D HUD zoom sync, plus wrapped Fiji seam & North Pole zero-void 2D framing
   await page.click('button[data-proj="2d"]');
   const zoomAfter2D = await page.evaluate(() => document.getElementById("hud-zoom")?.textContent?.trim());
   assert.equal(zoomAfter2D, "1.00×", `Switching to 2D Map left stale HUD zoom: ${zoomAfter2D}`);
+
+  await page.click('button[data-preset="fiji"]');
+  await sleep(80);
+  const fiji2D = await page.evaluate(() => {
+    const canvas = document.getElementById("globe-canvas");
+    const rect = canvas.getBoundingClientRect();
+    const m = window.__MOONS2_STUDIO__.getGlobeMetrics();
+    const west = window.__MOONS2_STUDIO__.latLngToScreen(-17.85, 177.5);
+    const east = window.__MOONS2_STUDIO__.latLngToScreen(-17.85, -179.0);
+    const ctx = canvas.getContext("2d");
+    const sx = Math.max(0, Math.min(canvas.width - 1, Math.round((rect.width - 20) * m.dpr)));
+    const sy = Math.max(0, Math.min(canvas.height - 1, Math.round((rect.height * 0.5) * m.dpr)));
+    const rightPx = Array.from(ctx.getImageData(sx, sy, 1, 1).data);
+    // Parse --globe-space color via tiny offscreen probe
+    const probe = document.createElement("canvas");
+    probe.width = 1;
+    probe.height = 1;
+    const pctx = probe.getContext("2d");
+    pctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--globe-space").trim();
+    pctx.fillRect(0, 0, 1, 1);
+    const spacePx = Array.from(pctx.getImageData(0, 0, 1, 1).data);
+    return {
+      width: rect.width,
+      height: rect.height,
+      west,
+      east,
+      rightPx,
+      spacePx,
+      hudZoom: document.getElementById("hud-zoom")?.textContent?.trim(),
+    };
+  });
+  assert.ok(
+    fiji2D.west && fiji2D.west[0] >= fiji2D.width * 0.15 && fiji2D.west[0] <= fiji2D.width * 0.85,
+    `Fiji 2D west shore should be framed centrally, got ${JSON.stringify(fiji2D.west)} / ${fiji2D.width}`
+  );
+  assert.ok(
+    fiji2D.east && fiji2D.east[0] >= fiji2D.width * 0.15 && fiji2D.east[0] <= fiji2D.width * 0.85,
+    `Fiji 2D east shore should be framed centrally across +/-180 seam, got ${JSON.stringify(fiji2D.east)} / ${fiji2D.width}`
+  );
+  const fijiRightDiff =
+    Math.abs(fiji2D.rightPx[0] - fiji2D.spacePx[0]) +
+    Math.abs(fiji2D.rightPx[1] - fiji2D.spacePx[1]) +
+    Math.abs(fiji2D.rightPx[2] - fiji2D.spacePx[2]);
+  assert.ok(
+    fijiRightDiff > 3,
+    `Fiji 2D right canvas edge rendered empty space void instead of wrapped ocean (right=${fiji2D.rightPx}, space=${fiji2D.spacePx})`
+  );
+
+  await page.click('button[data-preset="north_pole"]');
+  await sleep(80);
+  const pole2D = await page.evaluate(() => {
+    const canvas = document.getElementById("globe-canvas");
+    const rect = canvas.getBoundingClientRect();
+    const m = window.__MOONS2_STUDIO__.getGlobeMetrics();
+    const pt89 = window.__MOONS2_STUDIO__.latLngToScreen(89, 20);
+    const ctx = canvas.getContext("2d");
+    const sx = Math.round(rect.width * 0.5 * m.dpr);
+    const sy = Math.round(12 * m.dpr);
+    const topPx = Array.from(ctx.getImageData(sx, sy, 1, 1).data);
+    const probe = document.createElement("canvas");
+    probe.width = 1;
+    probe.height = 1;
+    const pctx = probe.getContext("2d");
+    pctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--globe-space").trim();
+    pctx.fillRect(0, 0, 1, 1);
+    const spacePx = Array.from(pctx.getImageData(0, 0, 1, 1).data);
+    return {
+      height: rect.height,
+      pt89,
+      topPx,
+      spacePx,
+      hudZoom: document.getElementById("hud-zoom")?.textContent?.trim(),
+    };
+  });
+  assert.equal(pole2D.hudZoom, "1.75×", `North Pole 2D should fit to 1.75× (not trap at Fiji zoom), got ${pole2D.hudZoom}`);
+  assert.ok(
+    pole2D.pt89 && pole2D.pt89[1] >= 0 && pole2D.pt89[1] < pole2D.height * 0.15,
+    `North Pole 2D lat=89 should sit near top without blank void, got y=${pole2D.pt89?.[1]} / ${pole2D.height}`
+  );
+  const poleTopDiff =
+    Math.abs(pole2D.topPx[0] - pole2D.spacePx[0]) +
+    Math.abs(pole2D.topPx[1] - pole2D.spacePx[1]) +
+    Math.abs(pole2D.topPx[2] - pole2D.spacePx[2]);
+  assert.ok(
+    poleTopDiff > 3,
+    `North Pole 2D top edge exposed empty space void (top=${pole2D.topPx}, space=${pole2D.spacePx})`
+  );
+
+  // 5b. #1: Real 300px drag + release rotational inertia drift on 3D globe
+  await page.click('button[data-proj="3d"]');
+  await page.click('button[data-preset="fiji"]');
+  await sleep(580);
+  const dragBox = await page.evaluate(() => {
+    const r = document.getElementById("globe-canvas").getBoundingClientRect();
+    return { startX: r.left + r.width * 0.35, endX: r.left + r.width * 0.35 + 300, y: r.top + r.height * 0.5 };
+  });
+  await page.mouse.move(dragBox.startX, dragBox.y);
+  await page.mouse.down();
+  for (let s = 1; s <= 6; s++) {
+    const nx = dragBox.startX + ((dragBox.endX - dragBox.startX) * s) / 6;
+    await page.mouse.move(nx, dragBox.y);
+    await sleep(16);
+  }
+  await page.mouse.up();
+  const lngAtRelease = await page.evaluate(() => window.__MOONS2_STUDIO__.getGlobeMetrics().cameraLng);
+  await sleep(450);
+  const lngAfterCoast = await page.evaluate(() => window.__MOONS2_STUDIO__.getGlobeMetrics().cameraLng);
+  const inertiaDrift = angularDeltaDeg(lngAtRelease, lngAfterCoast);
+  assert.ok(
+    inertiaDrift > 1.0,
+    `3D globe must preserve rotational inertia after 300px drag release; drifted only ${inertiaDrift.toFixed(2)} deg (#1)`
+  );
+
+  // 5c. #12: Paused idle render loop must perform 0 unnecessary redraws
+  await page.click('button[data-preset="north_pole"]');
+  await sleep(580);
+  await page.click("#btn-pause-curve");
+  await sleep(220);
+  const renderBeforeIdle = await page.evaluate(() => window.__MOONS2_STUDIO__.getGlobeMetrics().renderCount);
+  await sleep(360);
+  const renderAfterIdle = await page.evaluate(() => window.__MOONS2_STUDIO__.getGlobeMetrics().renderCount);
+  assert.equal(
+    renderAfterIdle - renderBeforeIdle,
+    0,
+    `Idle paused canvas should draw 0 frames, drew ${renderAfterIdle - renderBeforeIdle} (#12)`
+  );
+  await page.click("#btn-pause-curve");
 
   // 6. B12: Switching North Pole (lat=90) -> Rect & Polygon produces valid clamped bounds
   await page.click('button[data-preset="north_pole"]');
@@ -274,10 +451,10 @@ try {
   const budgetNote = await page.evaluate(() => document.getElementById("status-note")?.textContent?.trim());
   assert.ok(budgetNote.includes("budget"), `Expected actionable ResourceLimit message, got: ${budgetNote}`);
 
-  // 8. B08 & M03: Inspect mode isolation + full 64-bit reconstruction at L0, L15, L30 + real canvas click
+  // 8. B08, M03 & #15: Inspect mode isolation under real pointer hover + L0/L15/L30 64-bit bits + real canvas click
   await page.click('button[data-preset="beijing"]');
+  await sleep(580);
   await page.click('button[data-mode="inspect"]');
-  // Hovering a cover cell must NOT populate or override the Inspect mode panel
   const probeL0 = await page.evaluate(() => window.__MOONS2_STUDIO__.probePoint(37.422, -122.0841, 0));
   assert.equal(probeL0.bits.face, "100");
   assert.equal(probeL0.bits.hilbert, "");
@@ -290,6 +467,26 @@ try {
   assert.equal(probeL15.bits.hilbert, "000001000111110111010000000100");
   assert.equal(probeL15.bits.sentinel, "1");
   assert.equal(probeL15.bits.zeros.length, 30);
+
+  // Real pointer hover over a rendered Beijing covered cell must NOT override Inspect mode's probed Googleplex cell!
+  const beijingPt = await page.evaluate(() => {
+    const r = document.getElementById("globe-canvas").getBoundingClientRect();
+    const p = window.__MOONS2_STUDIO__.latLngToScreen(39.9042, 116.4074);
+    return p ? { x: r.left + p[0], y: r.top + p[1] } : null;
+  });
+  assert.ok(beijingPt, "Beijing center should be visible on screen for hover isolation check");
+  await page.mouse.move(beijingPt.x, beijingPt.y);
+  await sleep(80);
+  const afterHover = await page.evaluate(() => ({
+    inspectedToken: window.__MOONS2_STUDIO__.getInspectedCell()?.token,
+    domToken: document.getElementById("inspector-token")?.textContent?.trim(),
+  }));
+  assert.equal(
+    afterHover.inspectedToken,
+    "808fba024",
+    `Hovering Beijing cell in Inspect mode must not clobber probed Googleplex cell (got ${afterHover.inspectedToken})`
+  );
+  assert.equal(afterHover.domToken, "808fba024");
 
   const probeL30 = await page.evaluate(() => window.__MOONS2_STUDIO__.probePoint(37.422, -122.0841, 30));
   assert.equal(probeL30.bits.face, "100");
@@ -331,16 +528,29 @@ try {
   assert.ok(
     geo.features.some(
       (f) =>
-        f.properties?.kind === "hilbert_path" &&
+        f.properties?.kind === "s2_id_order_path" &&
         (f.geometry?.type === "LineString" || f.geometry?.type === "MultiLineString")
     ),
-    "Fiji GeoJSON missing seam-safe path feature"
+    "Fiji GeoJSON missing seam-safe s2_id_order_path feature (#14)"
   );
+
+  // 9b. #4: Custom geometry URL reload restoration
+  await navigate(driver, `${webSrv.url}?custom=1&mode=rect&swLat=10&swLng=100&neLat=20&neLng=115&lang=en`);
+  await waitForFn(
+    driver,
+    () => window.__MOONS2_STUDIO__ && window.__MOONS2_STUDIO__.getState().engineStatus === "wasm"
+  );
+  const restoredCustom = await page.evaluate(() => window.__MOONS2_STUDIO__.getState());
+  assert.equal(restoredCustom.isCustomGeometry, true, "Reloaded custom URL must restore custom state (#4)");
+  assert.equal(restoredCustom.mode, "rect");
+  assert.equal(restoredCustom.region.swLat, 10);
+  assert.equal(restoredCustom.region.neLng, 115);
+  assert.ok(restoredCustom.cellCount > 0, "Restored custom rect must produce non-empty covering");
 
   assert.equal(consoleErrors.length, 0, `Console errors during live session: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors during live session: ${pageErrors.join("; ")}`);
 
-  // 10. B04 & M23: Verify honest JS-only fallback, Engine pending (both 404), and Engine error (corrupt WASM)
+  // 10. B04, M23 & #16: Honest JS fallback, JS reconnect recovery after transient error, pending (404), corrupt WASM
   serverMode = "js_only";
   await navigate(driver, baseUrl);
   await waitForFn(
@@ -351,6 +561,26 @@ try {
     await page.evaluate(() => document.getElementById("engine-badge")?.textContent?.trim()),
     "MoonBit JS",
     "JS fallback must honestly label itself MoonBit JS"
+  );
+
+  // #16: Transient moons2.js import failure must recover when clicking Reconnect engine
+  jsFlakyFailed = false;
+  serverMode = "js_flaky_once";
+  await navigate(driver, baseUrl);
+  await waitForFn(
+    driver,
+    () => window.__MOONS2_STUDIO__ && window.__MOONS2_STUDIO__.getState().engineStatus === "error"
+  );
+  await page.click(".secondary-details summary");
+  await page.click("#btn-reload-engine");
+  await waitForFn(
+    driver,
+    () => window.__MOONS2_STUDIO__ && window.__MOONS2_STUDIO__.getState().engineStatus === "js"
+  );
+  assert.equal(
+    await page.evaluate(() => document.getElementById("engine-badge")?.textContent?.trim()),
+    "MoonBit JS",
+    "Reconnect engine must recover from a cached failed ES module import (#16)"
   );
 
   serverMode = "both_missing";
@@ -380,7 +610,7 @@ try {
   assert.equal(errUi.exportDisabled, true, "Export GeoJSON must be disabled on engine error");
 
   console.log(
-    `MoonS2 Studio smoke test PASSED (${driver.kind}, WASM-GC + JS fallback + pending + corrupt error, 12 cube edges, antipode check, 6 presets, L0/L15/L30 64-bit bits, real click, ResourceLimit, ZH/EN, 3 sheets, GeoJSON, 0 live console errors).`
+    `MoonS2 Studio smoke test PASSED (${driver.kind}, WASM-GC + JS fallback/reconnect + pending + corrupt error, 12 cube edges, 300px inertia drift, >=80px preset legibility, 2D wrapped Fiji & zero-void North Pole, 0-frame paused idle, real hover isolation, custom URL reload, s2_id_order_path GeoJSON, 0 live console errors).`
   );
 } finally {
   try {
