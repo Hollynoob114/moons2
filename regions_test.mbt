@@ -3069,3 +3069,83 @@ test "Regression P0-1, P0-2, P0-3, P0-4, P0-5: Carbon backend GeoJSON edge cases
   assert_true(cap_m59_rt.contains_point(np))
   assert_true(!cap_m59_rt.contains_point(r_ll_pt(59.0, 180.0)))
 }
+
+///|
+test "Regression P1-1: >2pi non-polar stitched C-belt and <2pi cut-hole donut" {
+  let np = @moons2.S2Point::from_raw(0.0, 0.0, 1.0)
+  let sp = @moons2.S2Point::from_raw(0.0, 0.0, -1.0)
+  let sr_to_km2 = 6371.01 * 6371.01
+
+  // P1-1a: 356 deg x 160 deg non-polar equatorial C-belt split into two <2*pi halves!
+  let cbelt_mp = "{\"type\":\"MultiPolygon\",\"coordinates\":[[[[2,-80],[180,-80],[180,80],[2,80],[2,-80]]],[[[-180,-80],[-2,-80],[-2,80],[-180,80],[-180,-80]]]]}"
+  let cbelt = @moons2.parse_geojson_polygon(cbelt_mp).unwrap()
+  let expected_cbelt_km2 = @moons2.S2LatLngRect::from_degrees(
+      -80.0, 2.0, 80.0, -2.0,
+    ).area() *
+    sr_to_km2
+  r_assert_rel_close(cbelt.area() * sr_to_km2, expected_cbelt_km2, 0.005)
+  assert_true(cbelt.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(cbelt.contains_point(r_ll_pt(0.0, 90.0)))
+  assert_true(cbelt.contains_point(r_ll_pt(0.0, -90.0)))
+  assert_true(!cbelt.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(!cbelt.contains_point(np))
+  assert_true(!cbelt.contains_point(sp))
+
+  // Export -> parse round-trip preserves the >2*pi non-polar C-belt (zero inversion!)
+  let cbelt_rt = @moons2.parse_geojson_polygon(
+    @moons2.polygon_to_geojson(cbelt),
+  ).unwrap()
+  r_assert_rel_close(cbelt_rt.area(), cbelt.area(), 0.005)
+  assert_true(cbelt_rt.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(!cbelt_rt.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(!cbelt_rt.contains_point(np))
+
+  // P1-1b: >2*pi C-belt WITH an antimeridian-crossing cut hole round-trips accurately!
+  let cbelt_hole = @moons2.S2Loop::from_lat_lng_degrees([
+    (-10.0, 175.0),
+    (-10.0, 180.0),
+    (-10.0, -175.0),
+    (10.0, -175.0),
+    (10.0, 180.0),
+    (10.0, 175.0),
+  ]).unwrap()
+  let cbelt_donut = @moons2.S2Polygon::from_loops([
+    cbelt.loops[0].ring,
+    cbelt_hole,
+  ]).unwrap()
+  let cbelt_donut_rt = @moons2.parse_geojson_polygon(
+    @moons2.polygon_to_geojson(cbelt_donut),
+  ).unwrap()
+  r_assert_rel_close(cbelt_donut_rt.area(), cbelt_donut.area(), 0.005)
+  assert_true(!cbelt_donut_rt.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(!cbelt_donut_rt.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(cbelt_donut_rt.contains_point(r_ll_pt(0.0, 90.0)))
+  assert_true(cbelt_donut_rt.contains_point(r_ll_pt(40.0, 180.0)))
+
+  // P1-1c: <2*pi equatorial donut across +/-180 still inverts its inner CW cut-hole cleanly!
+  let small_shell = @moons2.S2Loop::from_lat_lng_degrees([
+    (-15.0, 165.0),
+    (-15.0, 180.0),
+    (-15.0, -165.0),
+    (15.0, -165.0),
+    (15.0, 180.0),
+    (15.0, 165.0),
+  ]).unwrap()
+  let small_hole = @moons2.S2Loop::from_lat_lng_degrees([
+    (-5.0, 175.0),
+    (-5.0, 180.0),
+    (-5.0, -175.0),
+    (5.0, -175.0),
+    (5.0, 180.0),
+    (5.0, 175.0),
+  ]).unwrap()
+  let small_donut = @moons2.S2Polygon::from_loops([small_shell, small_hole]).unwrap()
+  let small_donut_rt = @moons2.parse_geojson_polygon(
+    @moons2.polygon_to_geojson(small_donut),
+  ).unwrap()
+  assert_eq(small_donut_rt.num_loops(), 2)
+  r_assert_rel_close(small_donut_rt.area(), small_donut.area(), 0.005)
+  assert_true(!small_donut_rt.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(small_donut_rt.contains_point(r_ll_pt(10.0, 180.0)))
+  assert_true(small_donut_rt.contains_point(r_ll_pt(0.0, 170.0)))
+}

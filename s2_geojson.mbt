@@ -2552,7 +2552,6 @@ fn dissolve_antimeridian_seam_loops(
   let next_map : Map[(UInt64, UInt64, UInt64), Array[S2Point]] = Map([])
   let pt_lookup : Map[(UInt64, UInt64, UInt64), S2Point] = Map([])
   let start_keys : Array[(UInt64, UInt64, UInt64)] = []
-  let mut any_participating_large = false
   for s = 0; s < shells.length(); s = s + 1 {
     let l = shells[s]
     if l.is_empty_or_full() {
@@ -2582,9 +2581,6 @@ fn dissolve_antimeridian_seam_loops(
     if !had_cancel {
       out.push(l)
     } else {
-      if !l.is_normalized() {
-        any_participating_large = true
-      }
       for i = 0; i < surviving.length(); i = i + 1 {
         let (a, b) = surviving[i]
         let ka = point_bit_key(a)
@@ -2605,26 +2601,37 @@ fn dissolve_antimeridian_seam_loops(
     Ok(ls) => ls
     Err(e) => return Err(e)
   }
+  // Every participating piece already has its filled interior on the LEFT of its
+  // directed edges. Invert a stitched >2*pi cycle ONLY when its complement lies
+  // inside another stitched loop (an inner CW cut-hole cycle), preserving >2*pi
+  // stitched outer shells such as a split 356x160 equatorial C-belt (P1-1)!
+  let kept_stitched : Array[S2Loop] = []
   for i = 0; i < stitched.length(); i = i + 1 {
     let cur = stitched[i]
-    if !any_participating_large {
-      out.push(cur.normalize())
-    } else if stitched.length() == 1 {
-      out.push(cur)
+    if cur.is_normalized() {
+      kept_stitched.push(cur)
     } else {
-      // Distinguish outer >2*pi shell from inner CW cut-hole cycles enclosed inside it.
-      let mut is_inner_hole = false
-      if !cur.is_normalized() {
-        let cur_inv = cur.invert()
-        for j = 0; j < stitched.length(); j = j + 1 {
-          if j != i && stitched[j].contains_loop(cur_inv) {
-            is_inner_hole = true
+      let cur_inv = cur.invert()
+      let mut enclosed = false
+      for j = 0; j < kept_stitched.length(); j = j + 1 {
+        if kept_stitched[j].contains_loop(cur_inv) {
+          enclosed = true
+          break
+        }
+      }
+      if !enclosed {
+        for j = i + 1; j < stitched.length(); j = j + 1 {
+          if stitched[j].is_normalized() && stitched[j].contains_loop(cur_inv) {
+            enclosed = true
             break
           }
         }
       }
-      out.push(if is_inner_hole { cur.normalize() } else { cur })
+      kept_stitched.push(if enclosed { cur_inv } else { cur })
     }
+  }
+  for i = 0; i < kept_stitched.length(); i = i + 1 {
+    out.push(kept_stitched[i])
   }
   Ok(out)
 }
