@@ -2300,3 +2300,498 @@ test "Regression B24, B25, M9, M10, M11, M12, T6: s2_api strict typing, sound ve
     }
   }
 }
+
+///|
+fn count_geojson_polygon_holes(geom : Json) -> Int32 {
+  match geom {
+    Object(g) =>
+      match (g.get("type"), g.get("coordinates")) {
+        (Some(String("Polygon")), Some(Array(rings))) =>
+          if rings.length() > 1 {
+            rings.length() - 1
+          } else {
+            0
+          }
+        (Some(String("MultiPolygon")), Some(Array(polys))) => {
+          let mut total = 0
+          for i = 0; i < polys.length(); i = i + 1 {
+            match polys[i] {
+              Array(rings) =>
+                if rings.length() > 1 {
+                  total = total + rings.length() - 1
+                }
+              _ => ()
+            }
+          }
+          total
+        }
+        _ => -1
+      }
+    _ => -1
+  }
+}
+
+///|
+fn geojson_has_full_meridian_spike(geom : Json) -> Bool {
+  fn ring_has_spike(ring_json : Json) -> Bool {
+    match ring_json {
+      Array(pts) => {
+        for i = 0; i + 1 < pts.length(); i = i + 1 {
+          match (pts[i], pts[i + 1]) {
+            (
+              Array([Number(x1, ..), Number(y1, ..)]),
+              Array([Number(x2, ..), Number(y2, ..)]),
+            ) =>
+              if (x1.abs() - 180.0).abs() <= 1.0e-9 &&
+                (x2.abs() - 180.0).abs() <= 1.0e-9 &&
+                (y1 - y2).abs() >= 179.9 {
+                return true
+              }
+            _ => ()
+          }
+        }
+        false
+      }
+      _ => false
+    }
+  }
+  match geom {
+    Object(g) =>
+      match (g.get("type"), g.get("coordinates")) {
+        (Some(String("Polygon")), Some(Array(rings))) => {
+          for i = 0; i < rings.length(); i = i + 1 {
+            if ring_has_spike(rings[i]) {
+              return true
+            }
+          }
+          false
+        }
+        (Some(String("MultiPolygon")), Some(Array(polys))) => {
+          for p = 0; p < polys.length(); p = p + 1 {
+            match polys[p] {
+              Array(rings) =>
+                for i = 0; i < rings.length(); i = i + 1 {
+                  if ring_has_spike(rings[i]) {
+                    return true
+                  }
+                }
+              _ => ()
+            }
+          }
+          false
+        }
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+test "Regression R-B1, R-B2, R-M1, R-M2: complement antimeridian hole, large polar cap, world bowtie, polar annulus" {
+  let np = @moons2.S2Point::from_raw(0.0, 0.0, 1.0)
+  let sp = @moons2.S2Point::from_raw(0.0, 0.0, -1.0)
+
+  // R-B1a: 150-deg cap at (0, 0) whose excluded 30-deg hole crosses +/-180!
+  let cap150 = @moons2.S2Cap::from_center_angle(
+    r_ll_pt(0.0, 0.0),
+    @moons2.S1Angle::from_degrees(150.0),
+  )
+  let cap150_gj = @moons2.cap_to_geojson(cap150, segments=64)
+  match @json.parse(cap150_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      // Single indented CCW world exterior: ZERO holes, ZERO [180,90]->[180,-90] spike!
+      assert_eq(count_geojson_polygon_holes(geom), 0)
+      assert_true(!geojson_has_full_meridian_spike(geom))
+      assert_true(geojson_geom_contains_2d(geom, 0.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 0.0, 89.0))
+      assert_true(geojson_geom_contains_2d(geom, 0.0, -89.0))
+      assert_true(!geojson_geom_contains_2d(geom, 179.0, 0.0))
+      assert_true(!geojson_geom_contains_2d(geom, -179.0, 0.0))
+    }
+    _ => fail("expected Feature for 150-deg cap")
+  }
+  // Round-trip through parse_geojson_polygon, parse_geojson_loop, AND api_cover_query!
+  let rt150_poly = @moons2.parse_geojson_polygon(cap150_gj).unwrap()
+  assert_true(rt150_poly.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(rt150_poly.contains_point(np))
+  assert_true(rt150_poly.contains_point(sp))
+  assert_true(!rt150_poly.contains_point(r_ll_pt(0.0, 180.0)))
+  r_assert_rel_close(rt150_poly.area(), cap150.area(), 0.01)
+
+  let rt150_loop = @moons2.parse_geojson_loop(cap150_gj).unwrap()
+  assert_true(rt150_loop.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(!rt150_loop.contains_point(r_ll_pt(0.0, 180.0)))
+  r_assert_rel_close(rt150_loop.area(), cap150.area(), 0.01)
+
+  let api150_res = @moons2.api_cover_query(
+    "{\"mode\":\"cap\",\"lat\":0,\"lng\":0,\"radius_km\":16679.26,\"max_cells\":8}",
+  )
+  match @json.parse(api150_res) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(true)))
+      match m.get("geojson") {
+        Some(Object(fc)) =>
+          match fc.get("features") {
+            Some(Array(fs)) => {
+              let region_feat = fs[0]
+              let rt_req = "{\"mode\":\"polygon\",\"geojson\":" +
+                region_feat.stringify() +
+                ",\"max_cells\":8}"
+              match @json.parse(@moons2.api_cover_query(rt_req)) {
+                Object(m2) => assert_eq(m2.get("ok"), Some(Json::boolean(true)))
+                _ => fail("expected ok:true round-tripping 150-deg cap Feature")
+              }
+            }
+            _ => fail("expected features")
+          }
+        _ => fail("expected geojson")
+      }
+    }
+    _ => fail("expected ok response for 150-deg cap")
+  }
+
+  // R-B1b: externally pre-split holes touching +/-180 inside canonical full-world Polygon
+  let presplit_world_holes = "{\"type\":\"Polygon\",\"coordinates\":[[[-180,-90],[180,-90],[180,90],[-180,90],[-180,-90]],[[175,-5],[175,5],[180,5],[180,-5],[175,-5]],[[-180,-5],[-180,5],[-175,5],[-175,-5],[-180,-5]]]}"
+  let rt_presplit = @moons2.parse_geojson_polygon(presplit_world_holes).unwrap()
+  assert_true(rt_presplit.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(rt_presplit.contains_point(np))
+  assert_true(!rt_presplit.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(!rt_presplit.contains_point(r_ll_pt(0.0, 178.0)))
+  assert_true(!rt_presplit.contains_point(r_ll_pt(0.0, -178.0)))
+
+  // R-B1c: sphere complement with 2 antimeridian-crossing holes + 1 uncut interior hole!
+  let h_anti_1 = @moons2.S2Loop::from_lat_lng_degrees([
+      (-25.0, 175.0),
+      (-25.0, 180.0),
+      (-25.0, -175.0),
+      (-15.0, -175.0),
+      (-15.0, 180.0),
+      (-15.0, 175.0),
+    ])
+    .unwrap()
+    .invert()
+  let h_anti_2 = @moons2.S2Loop::from_lat_lng_degrees([
+      (15.0, 175.0),
+      (15.0, 180.0),
+      (15.0, -175.0),
+      (25.0, -175.0),
+      (25.0, 180.0),
+      (25.0, 175.0),
+    ])
+    .unwrap()
+    .invert()
+  let h_uncut = @moons2.S2Loop::from_lat_lng_degrees([
+      (-5.0, -5.0),
+      (-5.0, 5.0),
+      (5.0, 5.0),
+      (5.0, -5.0),
+    ])
+    .unwrap()
+    .invert()
+  let multi_comp = @moons2.S2Polygon::from_oriented_rings([
+    h_anti_1.vertices,
+    h_anti_2.vertices,
+    h_uncut.vertices,
+  ]).unwrap()
+  let multi_comp_gj = @moons2.polygon_to_geojson(multi_comp)
+  match @json.parse(multi_comp_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      // Only the 1 uncut hole remains as an interior ring; both cut holes are carved cleanly!
+      assert_eq(count_geojson_polygon_holes(geom), 1)
+      assert_true(!geojson_has_full_meridian_spike(geom))
+      assert_true(!geojson_geom_contains_2d(geom, 0.0, 0.0))
+      assert_true(!geojson_geom_contains_2d(geom, 179.0, -20.0))
+      assert_true(!geojson_geom_contains_2d(geom, -179.0, 20.0))
+      assert_true(geojson_geom_contains_2d(geom, 179.0, 0.0))
+    }
+    _ => fail("expected Feature for multi-hole sphere complement")
+  }
+  let rt_multi_comp = @moons2.parse_geojson_polygon(multi_comp_gj).unwrap()
+  assert_true(!rt_multi_comp.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(!rt_multi_comp.contains_point(r_ll_pt(-20.0, 180.0)))
+  assert_true(!rt_multi_comp.contains_point(r_ll_pt(20.0, 180.0)))
+  assert_true(rt_multi_comp.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(rt_multi_comp.contains_point(np))
+  assert_true(rt_multi_comp.contains_point(sp))
+
+  // R-B2: Large >2*pi North Polar cap (110 deg, lat >= -20) MUST NOT invert on round-trip!
+  let np110 = @moons2.S2Cap::from_center_angle(
+    np,
+    @moons2.S1Angle::from_degrees(110.0),
+  )
+  let np110_gj = @moons2.cap_to_geojson(np110, segments=64)
+  let np110_poly = @moons2.parse_geojson_polygon(np110_gj).unwrap()
+  assert_true(np110_poly.contains_point(np))
+  assert_true(np110_poly.contains_point(r_ll_pt(0.0, 0.0)))
+  assert_true(!np110_poly.contains_point(sp))
+  r_assert_rel_close(np110_poly.area(), np110.area(), 0.01)
+  let np110_loop = @moons2.parse_geojson_loop(np110_gj).unwrap()
+  assert_true(np110_loop.contains_point(np))
+  assert_true(!np110_loop.contains_point(sp))
+  r_assert_rel_close(np110_loop.area(), np110.area(), 0.01)
+  // Large South Polar cap (110 deg, lat <= +20) also preserves South Pole ownership!
+  let sp110 = @moons2.S2Cap::from_center_angle(
+    sp,
+    @moons2.S1Angle::from_degrees(110.0),
+  )
+  let sp110_poly = @moons2.parse_geojson_polygon(
+    @moons2.cap_to_geojson(sp110, segments=64),
+  ).unwrap()
+  assert_true(sp110_poly.contains_point(sp))
+  assert_true(!sp110_poly.contains_point(np))
+  r_assert_rel_close(sp110_poly.area(), sp110.area(), 0.01)
+
+  // R-M1: World bowtie MUST be rejected (never accepted as S2Loop::full())!
+  let bowtie = "{\"type\":\"Polygon\",\"coordinates\":[[[-180,-90],[180,90],[180,-90],[-180,90],[-180,-90]]]}"
+  match @moons2.parse_geojson_polygon(bowtie) {
+    Ok(_) =>
+      fail("expected world bowtie to be rejected by parse_geojson_polygon")
+    Err(_) => ()
+  }
+  match @moons2.parse_geojson_loop(bowtie) {
+    Ok(_) => fail("expected world bowtie to be rejected by parse_geojson_loop")
+    Err(_) => ()
+  }
+
+  // R-M2: Polar annulus (lat >= 60 minus lat >= 80) exports as ONE simple CCW ring
+  // with ZERO holes and ZERO shared +/-90 edges, and round-trips to 2 loops!
+  let np_outer = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(np, 30.0 * @math.PI / 180.0, 48),
+  ).unwrap()
+  let np_inner = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(np, 10.0 * @math.PI / 180.0, 48),
+  ).unwrap()
+  let np_annulus = @moons2.S2Polygon::from_loops([np_outer, np_inner]).unwrap()
+  let ann_gj = @moons2.polygon_to_geojson(np_annulus)
+  match @json.parse(ann_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      assert_eq(count_geojson_polygon_holes(geom), 0)
+      assert_true(geojson_geom_contains_2d(geom, 0.0, 70.0))
+      assert_true(geojson_geom_contains_2d(geom, 179.0, 70.0))
+      assert_true(!geojson_geom_contains_2d(geom, 0.0, 85.0))
+      assert_true(!geojson_geom_contains_2d(geom, 0.0, 50.0))
+      // Ensure no artificial y == 90 polar seam vertex exists on the spliced band!
+      match geom {
+        Object(g) =>
+          match g.get("coordinates") {
+            Some(Array([Array(ring0)])) =>
+              for k = 0; k < ring0.length(); k = k + 1 {
+                match ring0[k] {
+                  Array([_, Number(lat_v, ..)]) => assert_true(lat_v < 89.9)
+                  _ => ()
+                }
+              }
+            _ => fail("expected single Polygon ring for polar annulus")
+          }
+        _ => fail("expected Polygon geometry")
+      }
+    }
+    _ => fail("expected Feature for polar annulus")
+  }
+  let rt_ann = @moons2.parse_geojson_polygon(ann_gj).unwrap()
+  assert_eq(rt_ann.num_loops(), 2)
+  assert_true(rt_ann.contains_point(r_ll_pt(70.0, 0.0)))
+  assert_true(rt_ann.contains_point(r_ll_pt(70.0, 180.0)))
+  assert_true(!rt_ann.contains_point(np))
+  assert_true(!rt_ann.contains_point(r_ll_pt(50.0, 0.0)))
+  r_assert_rel_close(rt_ann.area(), np_annulus.area(), 0.01)
+
+  // South Polar annulus (lat <= -60 minus lat <= -80) also splices cleanly and round-trips!
+  let sp_outer = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(sp, 30.0 * @math.PI / 180.0, 48),
+  ).unwrap()
+  let sp_inner = @moons2.S2Loop::from_points(
+    make_cap_polygon_points(sp, 10.0 * @math.PI / 180.0, 48),
+  ).unwrap()
+  let sp_annulus = @moons2.S2Polygon::from_loops([sp_outer, sp_inner]).unwrap()
+  let sp_ann_gj = @moons2.polygon_to_geojson(sp_annulus)
+  match @json.parse(sp_ann_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      assert_eq(count_geojson_polygon_holes(geom), 0)
+      assert_true(geojson_geom_contains_2d(geom, 0.0, -70.0))
+      assert_true(!geojson_geom_contains_2d(geom, 0.0, -85.0))
+    }
+    _ => fail("expected Feature for South polar annulus")
+  }
+  let rt_sp_ann = @moons2.parse_geojson_polygon(sp_ann_gj).unwrap()
+  assert_eq(rt_sp_ann.num_loops(), 2)
+  assert_true(rt_sp_ann.contains_point(r_ll_pt(-70.0, 0.0)))
+  assert_true(!rt_sp_ann.contains_point(sp))
+  r_assert_rel_close(rt_sp_ann.area(), sp_annulus.area(), 0.01)
+}
+
+///|
+test "Regression R-B3, R-B4: wide shell hole period, grazing clip vertex, fail-fast MultiPolygon budget" {
+  // R-B3a: wide >180-deg non-polar shell lng in [-10, 200] (= -10 -> 180 -> -160)
+  // with cut hole [176, -176] whose first vertex starts at -176!
+  let wide_shell = @moons2.S2Loop::from_lat_lng_degrees([
+    (-20.0, -10.0),
+    (-20.0, 80.0),
+    (-20.0, 170.0),
+    (-20.0, 180.0),
+    (-20.0, -160.0),
+    (20.0, -160.0),
+    (20.0, 180.0),
+    (20.0, 170.0),
+    (20.0, 80.0),
+    (20.0, -10.0),
+  ]).unwrap()
+  let cut_hole_w = @moons2.S2Loop::from_lat_lng_degrees([
+      (-5.0, -176.0),
+      (5.0, -176.0),
+      (5.0, 180.0),
+      (5.0, 176.0),
+      (-5.0, 176.0),
+      (-5.0, 180.0),
+    ])
+    .unwrap()
+    .normalize()
+  let wide_poly = @moons2.S2Polygon::from_loops([wide_shell, cut_hole_w]).unwrap()
+  let wide_gj = @moons2.polygon_to_geojson(wide_poly)
+  match @json.parse(wide_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      // Cut hole MUST be carved into both clipped shells (ZERO boundary-touching CW holes)!
+      assert_eq(count_geojson_polygon_holes(geom), 0)
+      assert_true(!geojson_geom_contains_2d(geom, 179.0, 0.0))
+      assert_true(!geojson_geom_contains_2d(geom, -179.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 170.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, -170.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 178.0, 12.0))
+    }
+    _ => fail("expected Feature for wide shell with cut hole")
+  }
+  let rt_wide = @moons2.parse_geojson_polygon(wide_gj).unwrap()
+  assert_true(!rt_wide.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(rt_wide.contains_point(r_ll_pt(0.0, 170.0)))
+  assert_true(rt_wide.contains_point(r_ll_pt(0.0, -170.0)))
+  assert_true(rt_wide.contains_point(r_ll_pt(12.0, 180.0)))
+
+  // R-B3b: grazing vertex at (180, -5) between two cut holes [-12,-8] and [-2,+2]!
+  let graze_shell = @moons2.S2Loop::from_lat_lng_degrees([
+    (-16.0, 172.0),
+    (-16.0, 180.0),
+    (-16.0, -172.0),
+    (-6.0, -172.0),
+    (-5.0, 180.0),
+    (-4.0, -172.0),
+    (10.0, -172.0),
+    (10.0, 180.0),
+    (10.0, 172.0),
+  ]).unwrap()
+  let g_hole1 = @moons2.S2Loop::from_lat_lng_degrees([
+    (-12.0, 177.0),
+    (-12.0, 180.0),
+    (-12.0, -177.0),
+    (-8.0, -177.0),
+    (-8.0, 180.0),
+    (-8.0, 177.0),
+  ]).unwrap()
+  let g_hole2 = @moons2.S2Loop::from_lat_lng_degrees([
+    (-2.0, 177.0),
+    (-2.0, 180.0),
+    (-2.0, -177.0),
+    (2.0, -177.0),
+    (2.0, 180.0),
+    (2.0, 177.0),
+  ]).unwrap()
+  let graze_poly = @moons2.S2Polygon::from_loops([graze_shell, g_hole1, g_hole2]).unwrap()
+  let graze_gj = @moons2.polygon_to_geojson(graze_poly)
+  match @json.parse(graze_gj) {
+    Object(f) => {
+      let geom = f.get("geometry").unwrap()
+      assert_eq(count_geojson_polygon_holes(geom), 0)
+      assert_true(!geojson_geom_contains_2d(geom, 179.0, -10.0))
+      assert_true(!geojson_geom_contains_2d(geom, -179.0, -10.0))
+      assert_true(!geojson_geom_contains_2d(geom, 179.0, 0.0))
+      assert_true(!geojson_geom_contains_2d(geom, -179.0, 0.0))
+      assert_true(geojson_geom_contains_2d(geom, 178.0, -5.0))
+    }
+    _ => fail("expected Feature for grazing-vertex polygon")
+  }
+  let rt_graze = @moons2.parse_geojson_polygon(graze_gj).unwrap()
+  assert_true(!rt_graze.contains_point(r_ll_pt(-10.0, 180.0)))
+  assert_true(!rt_graze.contains_point(r_ll_pt(0.0, 180.0)))
+  assert_true(rt_graze.contains_point(r_ll_pt(-5.0, 178.0)))
+
+  // R-B4: 200 x 100-vertex MultiPolygon (= 20,000 verts > 16,384) fails fast with ResourceLimit!
+  let sb = StringBuilder()
+  sb.write_string("{\"type\":\"MultiPolygon\",\"coordinates\":[")
+  for p = 0; p < 200; p = p + 1 {
+    if p > 0 {
+      sb.write_string(",")
+    }
+    let row = p / 20
+    let col = p % 20
+    let cx = -170.0 + col.to_double() * 17.0
+    let cy = -60.0 + row.to_double() * 12.0
+    sb.write_string("[[")
+    for k = 0; k <= 100; k = k + 1 {
+      if k > 0 {
+        sb.write_string(",")
+      }
+      let ang = (k % 100).to_double() * (2.0 * @math.PI / 100.0)
+      let x = cx + 0.2 * @math.cos(ang)
+      let y = cy + 0.2 * @math.sin(ang)
+      sb.write_string("[")
+      sb.write_string(x.to_string())
+      sb.write_string(",")
+      sb.write_string(y.to_string())
+      sb.write_string("]")
+    }
+    sb.write_string("]]")
+  }
+  sb.write_string("]}")
+  let dos_mp = sb.to_string()
+  assert_eq(@moons2.parse_geojson_polygon(dos_mp), Err(@moons2.ResourceLimit))
+  let dos_api_req = "{\"mode\":\"polygon\",\"geojson\":" + dos_mp + "}"
+  match @json.parse(@moons2.api_cover_query(dos_api_req)) {
+    Object(m) => {
+      assert_eq(m.get("ok"), Some(Json::boolean(false)))
+      assert_eq(m.get("error_code"), Some(Json::string("ResourceLimit")))
+    }
+    _ =>
+      fail(
+        "expected ResourceLimit from api_cover_query on 200x100 MultiPolygon",
+      )
+  }
+
+  // R-B4b: 600 small disjoint triangles (> MAX_POLYGON_LOOPS = 512) also fail fast!
+  let sb_loops = StringBuilder()
+  sb_loops.write_string("{\"type\":\"MultiPolygon\",\"coordinates\":[")
+  for p = 0; p < 600; p = p + 1 {
+    if p > 0 {
+      sb_loops.write_string(",")
+    }
+    let row = p / 30
+    let col = p % 30
+    let x0 = -170.0 + col.to_double() * 11.0
+    let y0 = -80.0 + row.to_double() * 7.5
+    sb_loops.write_string("[[[")
+    sb_loops.write_string(x0.to_string())
+    sb_loops.write_string(",")
+    sb_loops.write_string(y0.to_string())
+    sb_loops.write_string("],[")
+    sb_loops.write_string((x0 + 0.5).to_string())
+    sb_loops.write_string(",")
+    sb_loops.write_string(y0.to_string())
+    sb_loops.write_string("],[")
+    sb_loops.write_string(x0.to_string())
+    sb_loops.write_string(",")
+    sb_loops.write_string((y0 + 0.5).to_string())
+    sb_loops.write_string("],[")
+    sb_loops.write_string(x0.to_string())
+    sb_loops.write_string(",")
+    sb_loops.write_string(y0.to_string())
+    sb_loops.write_string("]]]")
+  }
+  sb_loops.write_string("]}")
+  assert_eq(
+    @moons2.parse_geojson_polygon(sb_loops.to_string()),
+    Err(@moons2.ResourceLimit),
+  )
+}

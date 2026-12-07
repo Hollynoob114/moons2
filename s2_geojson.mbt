@@ -563,8 +563,9 @@ fn clean_ring_2d(ring : Array[(Double, Double)]) -> Array[(Double, Double)] {
 /// Unified vertical-line half-plane polygon clipper (`x <= cut` if `keep_le`,
 /// else `x >= cut`). Accepts ALL boundary rings of a filled region simultaneously
 /// (CCW outer shells and CW holes), extracting EVERY connected component,
-/// incorporating cut holes seamlessly into the clipped boundary, and preserving
-/// uncut holes intact.
+/// incorporating cut holes seamlessly into the clipped boundary, preserving
+/// uncut holes intact, discarding outside grazing vertices/whiskers, and splitting
+/// inside-touching pinch vertices on `x = cut` cleanly (R-B3).
 fn clip_region_halfplane_x(
   rings : Array[Array[(Double, Double)]],
   cut : Double,
@@ -578,34 +579,39 @@ fn clip_region_halfplane_x(
     if n < 3 {
       continue
     }
-    let mut any_in = false
-    let mut any_out = false
+    let mut any_strict_in = false
+    let mut any_strict_out = false
     let mut first_enter_edge = -1
     for i = 0; i < n; i = i + 1 {
       let x1 = ring[i].0
       let x2 = ring[(i + 1) % n].0
-      let in1 = if keep_le { x1 <= cut } else { x1 >= cut }
-      let in2 = if keep_le { x2 <= cut } else { x2 >= cut }
+      let in1 = if keep_le { x1 < cut } else { x1 > cut }
+      let in2 = if keep_le { x2 < cut } else { x2 > cut }
+      let out1 = if keep_le { x1 > cut } else { x1 < cut }
       if in1 {
-        any_in = true
-      } else {
-        any_out = true
+        any_strict_in = true
+      }
+      if out1 {
+        any_strict_out = true
       }
       if !in1 && in2 && first_enter_edge < 0 {
         first_enter_edge = i
       }
     }
-    if !any_in {
+    if !any_strict_in {
       continue
     }
-    if !any_out {
+    if !any_strict_out {
       untouched.push(ring)
       continue
     }
     if first_enter_edge < 0 {
       continue
     }
-    // Walk ring starting from an ENTER edge to extract every inside chain.
+    // Walk ring starting from a strict ENTER edge (!in1 && in2). Using strict
+    // inequality guarantees every chain has >= 1 strictly interior vertex,
+    // eliminates all outside grazing spikes/whiskers, and cleanly splits
+    // inside-touching pinch vertices on x == cut into simple components.
     let mut in_chain = false
     let mut cur_pts : Array[(Double, Double)] = []
     let mut cur_start_y = 0.0
@@ -613,12 +619,17 @@ fn clip_region_halfplane_x(
       let i = (first_enter_edge + step) % n
       let (x1, y1) = ring[i]
       let (x2, y2) = ring[(i + 1) % n]
-      let in1 = if keep_le { x1 <= cut } else { x1 >= cut }
-      let in2 = if keep_le { x2 <= cut } else { x2 >= cut }
+      let in1 = if keep_le { x1 < cut } else { x1 > cut }
+      let in2 = if keep_le { x2 < cut } else { x2 > cut }
       if !in1 && in2 {
         let dx = x2 - x1
-        let t = if dx.abs() > 1.0e-15 { (cut - x1) / dx } else { 0.0 }
-        let yc = y1 + t * (y2 - y1)
+        let yc = if (x1 - cut).abs() <= 1.0e-15 {
+          y1
+        } else if dx.abs() > 1.0e-15 {
+          y1 + (cut - x1) / dx * (y2 - y1)
+        } else {
+          y1
+        }
         cur_start_y = yc
         cur_pts = [(cut, yc), (x2, y2)]
         in_chain = true
@@ -629,8 +640,13 @@ fn clip_region_halfplane_x(
       } else if in1 && !in2 {
         if in_chain {
           let dx = x2 - x1
-          let t = if dx.abs() > 1.0e-15 { (cut - x1) / dx } else { 0.0 }
-          let yc = y1 + t * (y2 - y1)
+          let yc = if (x2 - cut).abs() <= 1.0e-15 {
+            y2
+          } else if dx.abs() > 1.0e-15 {
+            y1 + (cut - x1) / dx * (y2 - y1)
+          } else {
+            y2
+          }
           cur_pts.push((cut, yc))
           chains.push({ start_y: cur_start_y, end_y: yc, pts: cur_pts, })
           in_chain = false
@@ -645,6 +661,8 @@ fn clip_region_halfplane_x(
   }
   // Collect all ENTER and EXIT crossings along x = cut and sort in cut-traversal
   // direction (ascending y for x <= cut; descending y for x >= cut).
+  // On equal y (pinch vertex on x == cut), order ENTER before EXIT so the two
+  // lobes close into disjoint simple polygons rather than self-touching.
   let events : Array[CutEvent] = []
   for c = 0; c < m; c = c + 1 {
     events.push({ y: chains[c].start_y, is_enter: true, chain_idx: c, })
@@ -665,7 +683,7 @@ fn clip_region_halfplane_x(
       }
     } else if a.is_enter == b.is_enter {
       0
-    } else if !a.is_enter {
+    } else if a.is_enter {
       -1
     } else {
       1
@@ -731,18 +749,13 @@ fn unwrap_ring_continuous(
 }
 
 ///|
-/// Converts a polar-encircling `S2Loop` (containing exactly ONE pole: either
-/// North Pole with `pole_lat = +90`, or South Pole with `pole_lat = -90`) into
-/// a valid CCW planar ring on `[-180, 180] x [-90, 90]` closed along the polar
-/// boundary (`+90` or `-90`) and the `+/-180` antimeridian seam (B20).
-fn polar_loop_to_chart_ring(
-  ring : S2Loop,
-  north_pole : Bool,
-) -> Array[(Double, Double)] {
+/// Extracts the west-to-east open curve `(-180, cut_lat) -> ... -> (+180, cut_lat)`
+/// of a single-pole-encircling `S2Loop`.
+fn polar_loop_to_open_curve(ring : S2Loop) -> Array[(Double, Double)] {
   let raw = tessellate_loop_to_degrees(ring)
   let n = raw.length()
   if n < 3 {
-    return world_ring_ccw()
+    return [(-180.0, 0.0), (180.0, 0.0)]
   }
   // Find the edge crossing the +/-180 antimeridian seam.
   let mut cut_edge = -1
@@ -762,7 +775,6 @@ fn polar_loop_to_chart_ring(
     }
   }
   if cut_edge < 0 {
-    // Fallback: pick vertex closest to +/-180.
     let mut best_i = 0
     let mut best_abs = -1.0
     for i = 0; i < n; i = i + 1 {
@@ -774,40 +786,158 @@ fn polar_loop_to_chart_ring(
     cut_edge = best_i
     cut_lat = raw[best_i].1
   }
-  let seam_pts : Array[(Double, Double)] = []
-  let start_x = if north_pole { -180.0 } else { 180.0 }
-  let end_x = if north_pole { 180.0 } else { -180.0 }
-  let pole_y = if north_pole { 90.0 } else { -90.0 }
-  // Walk vertices starting right after cut_edge, collecting the open boundary curve.
   let open_curve : Array[(Double, Double)] = []
   for step = 1; step <= n; step = step + 1 {
     let idx = (cut_edge + step) % n
     open_curve.push((normalize_lng_deg(raw[idx].0), raw[idx].1))
   }
-  // Orient open_curve so it runs from start_x toward end_x:
-  // For North Pole (CCW): curve runs -180 -> +180, then closes (+180,90) -> (-180,90).
-  // For South Pole (CCW): curve runs +180 -> -180, then closes (-180,-90) -> (+180,-90).
+  let we : Array[(Double, Double)] = [(-180.0, cut_lat)]
   let first_x = open_curve[0].0
   let last_x = open_curve[open_curve.length() - 1].0
-  let need_reverse = if north_pole {
-    first_x > last_x
-  } else {
-    first_x < last_x
-  }
-  seam_pts.push((start_x, cut_lat))
-  if need_reverse {
+  if first_x > last_x {
     for i = open_curve.length() - 1; i >= 0; i = i - 1 {
-      seam_pts.push(open_curve[i])
+      we.push(open_curve[i])
     }
   } else {
     for i = 0; i < open_curve.length(); i = i + 1 {
-      seam_pts.push(open_curve[i])
+      we.push(open_curve[i])
     }
   }
-  seam_pts.push((end_x, cut_lat))
-  seam_pts.push((end_x, pole_y))
-  seam_pts.push((start_x, pole_y))
-  ensure_ring_orientation(clean_ring_2d(seam_pts), true)
+  we.push((180.0, cut_lat))
+  we
+}
+
+///|
+/// Tiles a west-to-east `[-180, 180]` curve into 3 continuous longitude periods
+/// `[-540, +540]` so antimeridian-crossing holes carve cleanly at `x = +/-180`.
+fn tile_open_curve_3period(
+  we : Array[(Double, Double)],
+) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  for i = 0; i < we.length(); i = i + 1 {
+    out.push((we[i].0 - 360.0, we[i].1))
+  }
+  for i = 1; i < we.length(); i = i + 1 {
+    out.push(we[i])
+  }
+  for i = 1; i < we.length(); i = i + 1 {
+    out.push((we[i].0 + 360.0, we[i].1))
+  }
+  out
+}
+
+///|
+/// Closes a west-to-east open curve `[x_lo, x_hi]` against the North (`+90`) or
+/// South (`-90`) pole boundary into a CCW planar chart ring.
+fn polar_open_curve_to_chart_ring(
+  we : Array[(Double, Double)],
+  north_pole : Bool,
+) -> Array[(Double, Double)] {
+  let pts : Array[(Double, Double)] = []
+  let x_lo = we[0].0
+  let x_hi = we[we.length() - 1].0
+  if north_pole {
+    for i = 0; i < we.length(); i = i + 1 {
+      pts.push(we[i])
+    }
+    pts.push((x_hi, 90.0))
+    pts.push((x_lo, 90.0))
+  } else {
+    for i = we.length() - 1; i >= 0; i = i - 1 {
+      pts.push(we[i])
+    }
+    pts.push((x_lo, -90.0))
+    pts.push((x_hi, -90.0))
+  }
+  ensure_ring_orientation(clean_ring_2d(pts), true)
+}
+
+///|
+/// Splices a lower-latitude west-to-east curve and an upper-latitude west-to-east
+/// curve directly along `x = +/-180` into ONE simple CCW latitude-band ring
+/// without any shared `+/-90` polar seam edges (R-M2).
+fn splice_latitude_band_ring(
+  lower_we : Array[(Double, Double)],
+  upper_we : Array[(Double, Double)],
+) -> Array[(Double, Double)] {
+  let pts : Array[(Double, Double)] = []
+  for i = 0; i < lower_we.length(); i = i + 1 {
+    pts.push(lower_we[i])
+  }
+  for i = upper_we.length() - 1; i >= 0; i = i - 1 {
+    pts.push(upper_we[i])
+  }
+  ensure_ring_orientation(clean_ring_2d(pts), true)
+}
+
+///|
+/// Converts a polar-encircling `S2Loop` (containing exactly ONE pole: either
+/// North Pole with `pole_lat = +90`, or South Pole with `pole_lat = -90`) into
+/// a valid CCW planar ring on `[-180, 180] x [-90, 90]` closed along the polar
+/// boundary (`+90` or `-90`) and the `+/-180` antimeridian seam (B20).
+fn polar_loop_to_chart_ring(
+  ring : S2Loop,
+  north_pole : Bool,
+) -> Array[(Double, Double)] {
+  if ring.num_vertices() < 3 {
+    return world_ring_ccw()
+  }
+  polar_open_curve_to_chart_ring(polar_loop_to_open_curve(ring), north_pole)
+}
+
+///|
+/// Clips a periodic CCW shell spanning at least `[-540, +540]` (such as wide
+/// world `[-540, 540] x [-90, 90]`, a 3-period polar cap, or a 3-period latitude
+/// band) together with all overlapping periodic copies of CW `holes_cw` onto the
+/// single fundamental chart strip `[-180, 180]` (R-B1, R-M2).
+fn clip_periodic_shell_with_holes_to_chart(
+  shell_3period_ccw : Array[(Double, Double)],
+  holes_cw : Array[Array[(Double, Double)]],
+) -> Array[Array[(Double, Double)]] {
+  let region : Array[Array[(Double, Double)]] = [shell_3period_ccw]
+  for h = 0; h < holes_cw.length(); h = h + 1 {
+    let hole = holes_cw[h]
+    if hole.length() < 3 {
+      continue
+    }
+    let mut h_min_x = @double.infinity
+    let mut h_max_x = -@double.infinity
+    for i = 0; i < hole.length(); i = i + 1 {
+      let x = hole[i].0
+      if x < h_min_x {
+        h_min_x = x
+      }
+      if x > h_max_x {
+        h_max_x = x
+      }
+    }
+    let k_lo = ((h_min_x - 180.0 + 1.0e-12) / 360.0).ceil().to_int()
+    let k_hi = ((h_max_x + 180.0 - 1.0e-12) / 360.0).floor().to_int()
+    for k = k_lo; k <= k_hi; k = k + 1 {
+      region.push(shift_ring_x(hole, -360.0 * k.to_double()))
+    }
+  }
+  let left = clip_region_halfplane_x(region, -180.0, false)
+  clip_region_halfplane_x(left, 180.0, true)
+}
+
+///|
+/// Clips unshifted `World = [-180, 180] x [-90, 90]` minus CW `holes_cw` cleanly
+/// onto `[-180, 180]`, carving any antimeridian-crossing holes into `x = +/-180`
+/// without ever shifting `world_ring_ccw()` out of `[-180, 180]` (R-B1).
+fn clip_world_with_holes_to_chart(
+  holes_cw : Array[Array[(Double, Double)]],
+) -> Array[Array[(Double, Double)]] {
+  if holes_cw.length() == 0 {
+    return [world_ring_ccw()]
+  }
+  let wide_world : Array[(Double, Double)] = [
+    (-540.0, -90.0),
+    (540.0, -90.0),
+    (540.0, 90.0),
+    (-540.0, 90.0),
+  ]
+  clip_periodic_shell_with_holes_to_chart(wide_world, holes_cw)
 }
 
 ///|
@@ -939,7 +1069,8 @@ fn s2_loop_to_chart_rings(ring : S2Loop) -> Array[Array[(Double, Double)]] {
       let has_np = ring.contains_point(np)
       let has_sp = ring.contains_point(sp)
       if has_np && has_sp {
-        // Complement region containing both poles: World minus inverted loop (CW hole).
+        // Complement region containing both poles: World minus inverted loop (CW hole),
+        // carved cleanly against unshifted [-180, 180] world boundary (R-B1).
         let inv = ring.invert()
         let inv_raw = tessellate_loop_to_degrees(inv)
         if inv_raw.length() < 3 {
@@ -949,11 +1080,7 @@ fn s2_loop_to_chart_rings(ring : S2Loop) -> Array[Array[(Double, Double)]] {
           unwrap_ring_continuous(inv_raw, inv_raw[0].0),
           false,
         )
-        let clipped_holes = wrap_and_clip_rings_to_chart([
-          world_ring_ccw(),
-          inv_unwrapped,
-        ])
-        clipped_holes
+        clip_world_with_holes_to_chart([inv_unwrapped])
       } else if has_np {
         [polar_loop_to_chart_ring(ring, true)]
       } else if has_sp {
@@ -1284,97 +1411,202 @@ pub fn polygon_to_geojson_json(polygon : S2Polygon) -> Json {
     )
   }
   let all_poly_coords : Array[Json] = []
+  let np : S2Point = { x: 0.0, y: 0.0, z: 1.0, }
+  let sp : S2Point = { x: 0.0, y: 0.0, z: -1.0, }
   let n = polygon.loops.length()
   for i = 0; i < n; i = i + 1 {
     let nl = polygon.loops[i]
     if (nl.depth & 1) != 0 {
       continue
     }
-    // Collect shell chart ring(s) (CCW) plus all direct child holes (CW) into ONE
-    // unified planar region so antimeridian cutting preserves EVERY hole (B19).
-    let region_rings : Array[Array[(Double, Double)]] = []
-    let anchor_lng : Double = if nl.ring.is_full() {
-      0.0
-    } else if nl.ring.num_vertices() > 0 {
-      S2LatLng::from_point(nl.ring.vertices[0]).lng_degrees()
-    } else {
-      0.0
+    if nl.ring.is_empty() {
+      continue
     }
-    let shell_is_chart_ready = match nl.ring.kind {
-      FullLoop => {
-        region_rings.push(world_ring_ccw())
-        true
-      }
-      EmptyLoop => true
-      VertexLoop => {
-        let np : S2Point = { x: 0.0, y: 0.0, z: 1.0, }
-        let sp : S2Point = { x: 0.0, y: 0.0, z: -1.0, }
-        let has_np = nl.ring.contains_point(np)
-        let has_sp = nl.ring.contains_point(sp)
-        if has_np || has_sp {
-          let sr = s2_loop_to_chart_rings(nl.ring)
-          for k = 0; k < sr.length(); k = k + 1 {
-            region_rings.push(sr[k])
-          }
-          true
-        } else {
-          let raw = tessellate_loop_to_degrees(nl.ring)
-          if raw.length() >= 3 {
-            region_rings.push(
-              ensure_ring_orientation(
-                unwrap_ring_continuous(raw, anchor_lng),
-                true,
-              ),
-            )
-          }
-          false
-        }
-      }
-    }
-    // Attach direct child holes (oriented CW).
+    // Classify direct child holes into North-polar, South-polar, and non-polar.
+    let np_holes : Array[S2Loop] = []
+    let sp_holes : Array[S2Loop] = []
+    let ordinary_holes_cw : Array[Array[(Double, Double)]] = []
     for j = i + 1; j < n; j = j + 1 {
       let child = polygon.loops[j]
       match child.parent_index {
         Some(p) if p == i => {
-          let np : S2Point = { x: 0.0, y: 0.0, z: 1.0, }
-          let sp : S2Point = { x: 0.0, y: 0.0, z: -1.0, }
           let h_np = child.ring.contains_point(np)
           let h_sp = child.ring.contains_point(sp)
-          if h_np || h_sp {
-            let hr = s2_loop_to_chart_rings(child.ring)
-            for k = 0; k < hr.length(); k = k + 1 {
-              region_rings.push(ensure_ring_orientation(hr[k], false))
-            }
+          if h_np && !h_sp {
+            np_holes.push(child.ring)
+          } else if h_sp && !h_np {
+            sp_holes.push(child.ring)
           } else {
             let h_raw = tessellate_loop_to_degrees(child.ring)
             if h_raw.length() >= 3 {
-              let hole_anchor = if shell_is_chart_ready {
-                h_raw[0].0
-              } else {
-                anchor_lng
-              }
-              let h_unwrapped = ensure_ring_orientation(
-                unwrap_ring_continuous(h_raw, hole_anchor),
-                false,
+              ordinary_holes_cw.push(
+                ensure_ring_orientation(
+                  unwrap_ring_continuous(h_raw, h_raw[0].0),
+                  false,
+                ),
               )
-              if shell_is_chart_ready {
-                // Clip hole independently onto [-180, 180] if shell is already world/polar.
-                let clipped_h = wrap_and_clip_rings_to_chart([h_unwrapped])
-                for k = 0; k < clipped_h.length(); k = k + 1 {
-                  region_rings.push(clipped_h[k])
-                }
-              } else {
-                region_rings.push(h_unwrapped)
-              }
             }
           }
         }
         _ => ()
       }
     }
-    // Clip shell + holes together across +/-180 deg strips so cut holes carve cleanly
-    // into clipped boundaries and uncut holes attach to their enclosing clipped shell!
-    let clipped = wrap_and_clip_rings_to_chart(region_rings)
+    let shell_has_np = nl.ring.is_full() || nl.ring.contains_point(np)
+    let shell_has_sp = nl.ring.is_full() || nl.ring.contains_point(sp)
+    let clipped : Array[Array[(Double, Double)]] = if shell_has_np &&
+      shell_has_sp {
+      // FullLoop or both-poles complement shell: World minus inverted boundary & child holes (R-B1).
+      if !nl.ring.is_full() {
+        let inv_raw = tessellate_loop_to_degrees(nl.ring.invert())
+        if inv_raw.length() >= 3 {
+          ordinary_holes_cw.push(
+            ensure_ring_orientation(
+              unwrap_ring_continuous(inv_raw, inv_raw[0].0),
+              false,
+            ),
+          )
+        }
+      }
+      if np_holes.length() == 1 && sp_holes.length() == 1 {
+        let lower_we = polar_loop_to_open_curve(sp_holes[0])
+        let upper_we = polar_loop_to_open_curve(np_holes[0])
+        if ordinary_holes_cw.length() == 0 {
+          [splice_latitude_band_ring(lower_we, upper_we)]
+        } else {
+          let band3 = splice_latitude_band_ring(
+            tile_open_curve_3period(lower_we),
+            tile_open_curve_3period(upper_we),
+          )
+          clip_periodic_shell_with_holes_to_chart(band3, ordinary_holes_cw)
+        }
+      } else if np_holes.length() == 1 && sp_holes.length() == 0 {
+        let we = polar_loop_to_open_curve(np_holes[0])
+        if ordinary_holes_cw.length() == 0 {
+          [polar_open_curve_to_chart_ring(we, false)]
+        } else {
+          let shell3 = polar_open_curve_to_chart_ring(
+            tile_open_curve_3period(we),
+            false,
+          )
+          clip_periodic_shell_with_holes_to_chart(shell3, ordinary_holes_cw)
+        }
+      } else if sp_holes.length() == 1 && np_holes.length() == 0 {
+        let we = polar_loop_to_open_curve(sp_holes[0])
+        if ordinary_holes_cw.length() == 0 {
+          [polar_open_curve_to_chart_ring(we, true)]
+        } else {
+          let shell3 = polar_open_curve_to_chart_ring(
+            tile_open_curve_3period(we),
+            true,
+          )
+          clip_periodic_shell_with_holes_to_chart(shell3, ordinary_holes_cw)
+        }
+      } else {
+        clip_world_with_holes_to_chart(ordinary_holes_cw)
+      }
+    } else if shell_has_np {
+      // North-polar shell; splice coaxial North-polar hole into ONE simple CCW latitude band (R-M2)!
+      let outer_we = polar_loop_to_open_curve(nl.ring)
+      if np_holes.length() == 1 {
+        let inner_we = polar_loop_to_open_curve(np_holes[0])
+        if ordinary_holes_cw.length() == 0 {
+          [splice_latitude_band_ring(outer_we, inner_we)]
+        } else {
+          let band3 = splice_latitude_band_ring(
+            tile_open_curve_3period(outer_we),
+            tile_open_curve_3period(inner_we),
+          )
+          clip_periodic_shell_with_holes_to_chart(band3, ordinary_holes_cw)
+        }
+      } else if ordinary_holes_cw.length() == 0 {
+        [polar_open_curve_to_chart_ring(outer_we, true)]
+      } else {
+        let shell3 = polar_open_curve_to_chart_ring(
+          tile_open_curve_3period(outer_we),
+          true,
+        )
+        clip_periodic_shell_with_holes_to_chart(shell3, ordinary_holes_cw)
+      }
+    } else if shell_has_sp {
+      // South-polar shell; splice coaxial South-polar hole into ONE simple CCW latitude band (R-M2)!
+      let outer_we = polar_loop_to_open_curve(nl.ring)
+      if sp_holes.length() == 1 {
+        let inner_we = polar_loop_to_open_curve(sp_holes[0])
+        if ordinary_holes_cw.length() == 0 {
+          [splice_latitude_band_ring(inner_we, outer_we)]
+        } else {
+          let band3 = splice_latitude_band_ring(
+            tile_open_curve_3period(inner_we),
+            tile_open_curve_3period(outer_we),
+          )
+          clip_periodic_shell_with_holes_to_chart(band3, ordinary_holes_cw)
+        }
+      } else if ordinary_holes_cw.length() == 0 {
+        [polar_open_curve_to_chart_ring(outer_we, false)]
+      } else {
+        let shell3 = polar_open_curve_to_chart_ring(
+          tile_open_curve_3period(outer_we),
+          false,
+        )
+        clip_periodic_shell_with_holes_to_chart(shell3, ordinary_holes_cw)
+      }
+    } else {
+      // Non-polar shell: anchor each child hole into the shell's exact unwrapped longitude period (R-B3)!
+      let raw = tessellate_loop_to_degrees(nl.ring)
+      if raw.length() < 3 {
+        []
+      } else {
+        let s_unwrapped = ensure_ring_orientation(
+          unwrap_ring_continuous(raw, raw[0].0),
+          true,
+        )
+        let mut s_min_x = @double.infinity
+        let mut s_max_x = -@double.infinity
+        for k = 0; k < s_unwrapped.length(); k = k + 1 {
+          let x = s_unwrapped[k].0
+          if x < s_min_x {
+            s_min_x = x
+          }
+          if x > s_max_x {
+            s_max_x = x
+          }
+        }
+        let shell_mid_x = 0.5 * (s_min_x + s_max_x)
+        let region_rings : Array[Array[(Double, Double)]] = [s_unwrapped]
+        for h = 0; h < ordinary_holes_cw.length(); h = h + 1 {
+          let h_rel = ordinary_holes_cw[h]
+          let mut h_min_x = @double.infinity
+          let mut h_max_x = -@double.infinity
+          for k = 0; k < h_rel.length(); k = k + 1 {
+            let x = h_rel[k].0
+            if x < h_min_x {
+              h_min_x = x
+            }
+            if x > h_max_x {
+              h_max_x = x
+            }
+          }
+          let h_mid_x = 0.5 * (h_min_x + h_max_x)
+          let k0 = ((h_mid_x - shell_mid_x) / 360.0).round().to_int()
+          let (sx, sy) = planar_ring_sample_point(h_rel)
+          let cand_ks = [k0, k0 - 1, k0 + 1]
+          let mut chosen_k = k0
+          for ci = 0; ci < cand_ks.length(); ci = ci + 1 {
+            let ck = cand_ks[ci]
+            if planar_ring_contains_point(
+                s_unwrapped,
+                sx - 360.0 * ck.to_double(),
+                sy,
+              ) {
+              chosen_k = ck
+              break
+            }
+          }
+          region_rings.push(shift_ring_x(h_rel, -360.0 * chosen_k.to_double()))
+        }
+        wrap_and_clip_rings_to_chart(region_rings)
+      }
+    }
     let polys = assemble_geojson_polygons(clipped)
     for k = 0; k < polys.length(); k = k + 1 {
       all_poly_coords.push(polys[k])
@@ -1437,38 +1669,71 @@ fn positions_equal_exact(a : Array[Double], b : Array[Double]) -> Bool {
 }
 
 ///|
-/// Detects canonical RFC 7946 full-world rectangle `[-180, 180] x [-90, 90]`.
+/// Detects canonical RFC 7946 full-world rectangle `[-180, 180] x [-90, 90]`,
+/// requiring every consecutive edge to lie on a single outer box boundary
+/// (forbidding diagonals like the world bowtie) and full planar area `64800` (R-M1).
 fn is_canonical_world_ring(coords : Array[(Double, Double)]) -> Bool {
-  if coords.length() < 4 {
+  let n = coords.length()
+  if n < 4 {
     return false
   }
   let mut has_sw = false
   let mut has_se = false
   let mut has_ne = false
   let mut has_nw = false
-  for i = 0; i < coords.length(); i = i + 1 {
-    let (lng, lat) = coords[i]
-    let on_west = (lng + 180.0).abs() <= 1.0e-12
-    let on_east = (lng - 180.0).abs() <= 1.0e-12
-    let on_south = (lat + 90.0).abs() <= 1.0e-12
-    let on_north = (lat - 90.0).abs() <= 1.0e-12
-    if !(on_west || on_east || on_south || on_north) {
+  for i = 0; i < n; i = i + 1 {
+    let (lng1, lat1) = coords[i]
+    let (lng2, lat2) = coords[(i + 1) % n]
+    let w1 = (lng1 + 180.0).abs() <= 1.0e-12
+    let e1 = (lng1 - 180.0).abs() <= 1.0e-12
+    let s1 = (lat1 + 90.0).abs() <= 1.0e-12
+    let n1 = (lat1 - 90.0).abs() <= 1.0e-12
+    if !(w1 || e1 || s1 || n1) {
       return false
     }
-    if on_west && on_south {
+    let w2 = (lng2 + 180.0).abs() <= 1.0e-12
+    let e2 = (lng2 - 180.0).abs() <= 1.0e-12
+    let s2 = (lat2 + 90.0).abs() <= 1.0e-12
+    let n2 = (lat2 - 90.0).abs() <= 1.0e-12
+    if !((w1 && w2) || (e1 && e2) || (s1 && s2) || (n1 && n2)) {
+      return false
+    }
+    if w1 && s1 {
       has_sw = true
     }
-    if on_east && on_south {
+    if e1 && s1 {
       has_se = true
     }
-    if on_east && on_north {
+    if e1 && n1 {
       has_ne = true
     }
-    if on_west && on_north {
+    if w1 && n1 {
       has_nw = true
     }
   }
-  has_sw && has_se && has_ne && has_nw
+  has_sw &&
+  has_se &&
+  has_ne &&
+  has_nw &&
+  signed_area_2d(coords).abs() >= 64799.9
+}
+
+///|
+/// Shared mutable cumulative resource budget threaded through GeoJSON parsing
+/// so oversized MultiPolygons / FeatureCollections fail fast in < 5 ms (R-B4).
+priv struct GeoJsonBudget {
+  mut remaining_loops : Int32
+  mut remaining_vertices : Int32
+}
+
+///|
+/// Parsed single GeoJSON Polygon component:
+/// - `StandardComponent(ext, holes)`: ordinary/full-world/single-pole exterior + holes
+/// - `OrientedComponent(oriented_loops)`: already-oriented loops from a self-seaming
+///   chart ring (indented world ring R-B1, polar annulus / latitude band R-M2).
+priv enum GeoJsonComponent {
+  StandardComponent(S2Loop, Array[S2Loop])
+  OrientedComponent(Array[S2Loop])
 }
 
 ///|
@@ -1482,7 +1747,7 @@ fn parse_rfc_linear_ring_coords(
 ) -> Result[Array[(Double, Double)], S2Error] {
   match j {
     Array(items) => {
-      if items.length() > max_vertices + 1 {
+      if max_vertices < 3 || items.length() > max_vertices + 1 {
         return Err(ResourceLimit)
       }
       if items.length() < 4 {
@@ -1518,15 +1783,19 @@ fn parse_rfc_linear_ring_coords(
 }
 
 ///|
-/// Strips artificial `(+/-180, +/-90)` polar-closure boundary from a single-pole
-/// chart ring (like an exported Face 2 or Face 5) back into its closed spherical
-/// boundary points on `S^2`.
+/// Strips artificial `(+/-180, +/-90)` polar-closure boundary from a simple
+/// single-pole chart ring (like an exported Face 2/5 or a large `> 2*pi` polar cap)
+/// back into `(is_north, boundary_coords)` (R-B2). Returns `None` if both poles
+/// appear or if extra interior notches occur along `x = +/-180` (handled by
+/// `decompose_self_seaming_chart_ring`).
 fn strip_polar_chart_closure(
   coords : Array[(Double, Double)],
-) -> Array[(Double, Double)]? {
+) -> (Bool, Array[(Double, Double)])? {
   let n = coords.length()
   let mut has_np_seam = false
   let mut has_sp_seam = false
+  let mut east_seam_edges = 0
+  let mut west_seam_edges = 0
   for i = 0; i < n; i = i + 1 {
     let (x1, y1) = coords[i]
     let (x2, y2) = coords[(i + 1) % n]
@@ -1540,11 +1809,26 @@ fn strip_polar_chart_closure(
       (x1 - x2).abs() >= 359.9 {
       has_sp_seam = true
     }
+    if (x1 - 180.0).abs() <= 1.0e-12 &&
+      (x2 - 180.0).abs() <= 1.0e-12 &&
+      (y1 - y2).abs() > 1.0e-12 {
+      east_seam_edges = east_seam_edges + 1
+    }
+    if (x1 + 180.0).abs() <= 1.0e-12 &&
+      (x2 + 180.0).abs() <= 1.0e-12 &&
+      (y1 - y2).abs() > 1.0e-12 {
+      west_seam_edges = west_seam_edges + 1
+    }
   }
   if !(has_np_seam || has_sp_seam) || (has_np_seam && has_sp_seam) {
     return None
   }
-  let pole_y = if has_np_seam { 90.0 } else { -90.0 }
+  // If extra notches occur along x = +/-180, defer to general seam decomposition.
+  if east_seam_edges > 1 || west_seam_edges > 1 {
+    return None
+  }
+  let is_north = has_np_seam
+  let pole_y = if is_north { 90.0 } else { -90.0 }
   let kept : Array[(Double, Double)] = []
   for i = 0; i < n; i = i + 1 {
     let (x, y) = coords[i]
@@ -1565,33 +1849,342 @@ fn strip_polar_chart_closure(
     let _ = kept.pop()
   }
   if kept.length() >= 3 {
-    Some(kept)
+    Some((is_north, kept))
   } else {
     None
   }
 }
 
 ///|
-/// Converts parsed Cartesian `(lng, lat)` ring coordinates into an `S2Loop`,
-/// handling canonical world rings (`S2Loop::full()`), polar-chart rings, and
+/// Canonical `S2Point` conversion for chart coordinates snapping exact poles and
+/// mapping `-180` to `+180` so opposite antimeridian edges share bit-identical points.
+fn chart_deg_to_s2_point(lng_deg : Double, lat_deg : Double) -> S2Point {
+  if (lat_deg - 90.0).abs() <= 1.0e-12 {
+    { x: 0.0, y: 0.0, z: 1.0, }
+  } else if (lat_deg + 90.0).abs() <= 1.0e-12 {
+    { x: 0.0, y: 0.0, z: -1.0, }
+  } else {
+    let cx = if (lng_deg.abs() - 180.0).abs() <= 1.0e-12 {
+      180.0
+    } else {
+      lng_deg
+    }
+    S2LatLng::from_degrees(lat_deg, cx).to_point()
+  }
+}
+
+///|
+/// Decomposes a single self-seaming chart ring (such as an indented world ring
+/// with antimeridian-crossing notches R-B1, a polar annulus / latitude band R-M2,
+/// or a notched polar cap) into its exact oriented spherical `S2Loop`s by dropping
+/// pole-collapsed `y = +/-90` edges and cancelling opposite vertical `x = +/-180`
+/// seam edges on `S^2`. Returns `Ok(None)` for ordinary non-self-seaming rings.
+fn decompose_self_seaming_chart_ring(
+  coords : Array[(Double, Double)],
+  max_vertices : Int32,
+) -> Result[Array[S2Loop]?, S2Error] {
+  let n = coords.length()
+  if n < 3 {
+    return Ok(None)
+  }
+  // Ensure CCW planar orientation so filled interior lies to the LEFT on S^2.
+  let ccw : Array[(Double, Double)] = if signed_area_2d(coords) < 0.0 {
+    let rev : Array[(Double, Double)] = []
+    for i = n - 1; i >= 0; i = i - 1 {
+      rev.push(coords[i])
+    }
+    rev
+  } else {
+    coords
+  }
+  // Collect vertical seam segments on East (+180) and West (-180) and check overlap.
+  let east_segs : Array[(Double, Double)] = []
+  let west_segs : Array[(Double, Double)] = []
+  for i = 0; i < n; i = i + 1 {
+    let (x1, y1) = ccw[i]
+    let (x2, y2) = ccw[(i + 1) % n]
+    if (y1 - y2).abs() <= 1.0e-12 {
+      continue
+    }
+    if (x1 - 180.0).abs() <= 1.0e-12 && (x2 - 180.0).abs() <= 1.0e-12 {
+      east_segs.push((Double::min(y1, y2), Double::max(y1, y2)))
+    } else if (x1 + 180.0).abs() <= 1.0e-12 && (x2 + 180.0).abs() <= 1.0e-12 {
+      west_segs.push((Double::min(y1, y2), Double::max(y1, y2)))
+    }
+  }
+  if east_segs.length() == 0 || west_segs.length() == 0 {
+    return Ok(None)
+  }
+  let mut has_overlap = false
+  for e = 0; e < east_segs.length() && !has_overlap; e = e + 1 {
+    let (e_lo, e_hi) = east_segs[e]
+    for w = 0; w < west_segs.length(); w = w + 1 {
+      let (w_lo, w_hi) = west_segs[w]
+      if Double::min(e_hi, w_hi) - Double::max(e_lo, w_lo) > 1.0e-9 {
+        has_overlap = true
+        break
+      }
+    }
+  }
+  if !has_overlap {
+    return Ok(None)
+  }
+  // Cluster seam y-coordinates within 1e-9 degrees so East/West seam intersections
+  // map to bit-identical S2Points even under 1-ULP clip drift.
+  let raw_ys : Array[Double] = []
+  for i = 0; i < n; i = i + 1 {
+    let (x, y) = ccw[i]
+    if (x.abs() - 180.0).abs() <= 1.0e-12 {
+      let cy = if (y - 90.0).abs() <= 1.0e-12 {
+        90.0
+      } else if (y + 90.0).abs() <= 1.0e-12 {
+        -90.0
+      } else {
+        y
+      }
+      raw_ys.push(cy)
+    }
+  }
+  raw_ys.sort()
+  let canonical_ys : Array[Double] = []
+  for i = 0; i < raw_ys.length(); i = i + 1 {
+    let y = raw_ys[i]
+    if canonical_ys.length() == 0 {
+      canonical_ys.push(y)
+    } else if (y - canonical_ys[canonical_ys.length() - 1]).abs() > 1.0e-9 {
+      canonical_ys.push(y)
+    } else if (y - 90.0).abs() <= 1.0e-12 {
+      canonical_ys[canonical_ys.length() - 1] = 90.0
+    } else if (y + 90.0).abs() <= 1.0e-12 {
+      canonical_ys[canonical_ys.length() - 1] = -90.0
+    }
+  }
+  fn snap_seam_y(y : Double) -> Double {
+    if (y - 90.0).abs() <= 1.0e-12 {
+      return 90.0
+    }
+    if (y + 90.0).abs() <= 1.0e-12 {
+      return -90.0
+    }
+    for k = 0; k < canonical_ys.length(); k = k + 1 {
+      if (canonical_ys[k] - y).abs() <= 1.0e-9 {
+        return canonical_ys[k]
+      }
+    }
+    y
+  }
+  let snapped : Array[(Double, Double)] = []
+  for i = 0; i < n; i = i + 1 {
+    let (x, y) = ccw[i]
+    if (x.abs() - 180.0).abs() <= 1.0e-12 {
+      snapped.push((x, snap_seam_y(y)))
+    } else {
+      snapped.push((x, y))
+    }
+  }
+  // Collect directed spherical edges (dropping pole-collapse edges and subdividing
+  // vertical seam edges at all canonical seam y breakpoints).
+  let dir_edges : Array[(S2Point, S2Point, Bool)] = []
+  for i = 0; i < n; i = i + 1 {
+    let (x1, y1) = snapped[i]
+    let (x2, y2) = snapped[(i + 1) % n]
+    // Pole-collapsed horizontal edge along y = +/-90 maps to a single point on S^2.
+    if ((y1 - 90.0).abs() <= 1.0e-12 && (y2 - 90.0).abs() <= 1.0e-12) ||
+      ((y1 + 90.0).abs() <= 1.0e-12 && (y2 + 90.0).abs() <= 1.0e-12) {
+      continue
+    }
+    if (x1.abs() - 180.0).abs() <= 1.0e-12 &&
+      (x2.abs() - 180.0).abs() <= 1.0e-12 {
+      if (y1 - y2).abs() <= 1.0e-12 {
+        continue
+      }
+      let ys : Array[Double] = [y1]
+      if y2 > y1 {
+        for k = 0; k < canonical_ys.length(); k = k + 1 {
+          let cy = canonical_ys[k]
+          if cy > y1 + 1.0e-9 && cy < y2 - 1.0e-9 {
+            ys.push(cy)
+          }
+        }
+      } else {
+        for k = canonical_ys.length() - 1; k >= 0; k = k - 1 {
+          let cy = canonical_ys[k]
+          if cy < y1 - 1.0e-9 && cy > y2 + 1.0e-9 {
+            ys.push(cy)
+          }
+        }
+      }
+      ys.push(y2)
+      for k = 0; k + 1 < ys.length(); k = k + 1 {
+        let pa = chart_deg_to_s2_point(180.0, ys[k])
+        let pb = chart_deg_to_s2_point(180.0, ys[k + 1])
+        if pa != pb {
+          dir_edges.push((pa, pb, true))
+        }
+      }
+      continue
+    }
+    let p1 = chart_deg_to_s2_point(x1, y1)
+    let p2 = chart_deg_to_s2_point(x2, y2)
+    if p1 == p2 {
+      continue
+    }
+    let sub : Array[S2Point] = []
+    match
+      tessellate_cartesian_edge_to_s2(
+        x1, y1, x2, y2, p1, p2, 0, max_vertices, sub,
+      ) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
+    let mut prev = p1
+    for k = 0; k < sub.length(); k = k + 1 {
+      let cur = sub[k]
+      if cur != prev {
+        if dir_edges.length() >= max_vertices {
+          return Err(ResourceLimit)
+        }
+        dir_edges.push((prev, cur, false))
+        prev = cur
+      }
+    }
+  }
+  // Cancel opposite directed seam edge pairs (a -> b) against (b -> a).
+  let seam_dir_count : Map[
+    ((UInt64, UInt64, UInt64), (UInt64, UInt64, UInt64)),
+    Int32,
+  ] = Map([])
+  for i = 0; i < dir_edges.length(); i = i + 1 {
+    let (a, b, is_seam) = dir_edges[i]
+    if is_seam {
+      let k = (point_bit_key(a), point_bit_key(b))
+      let prev = match seam_dir_count.get(k) {
+        Some(c) => c
+        None => 0
+      }
+      seam_dir_count[k] = prev + 1
+    }
+  }
+  let to_skip : Map[((UInt64, UInt64, UInt64), (UInt64, UInt64, UInt64)), Int32] = Map([],
+  )
+  for i = 0; i < dir_edges.length(); i = i + 1 {
+    let (a, b, is_seam) = dir_edges[i]
+    if is_seam {
+      let ka = point_bit_key(a)
+      let kb = point_bit_key(b)
+      let fwd = match seam_dir_count.get((ka, kb)) {
+        Some(c) => c
+        None => 0
+      }
+      let rev = match seam_dir_count.get((kb, ka)) {
+        Some(c) => c
+        None => 0
+      }
+      let m = if fwd < rev { fwd } else { rev }
+      if m > 0 {
+        to_skip[(ka, kb)] = m
+      }
+    }
+  }
+  let next_map : Map[(UInt64, UInt64, UInt64), Array[S2Point]] = Map([])
+  let pt_lookup : Map[(UInt64, UInt64, UInt64), S2Point] = Map([])
+  let start_keys : Array[(UInt64, UInt64, UInt64)] = []
+  let mut kept_edges = 0
+  for i = 0; i < dir_edges.length(); i = i + 1 {
+    let (a, b, is_seam) = dir_edges[i]
+    let ka = point_bit_key(a)
+    let kb = point_bit_key(b)
+    if is_seam {
+      let skip_rem = match to_skip.get((ka, kb)) {
+        Some(c) => c
+        None => 0
+      }
+      if skip_rem > 0 {
+        to_skip[(ka, kb)] = skip_rem - 1
+        continue
+      }
+    }
+    kept_edges = kept_edges + 1
+    pt_lookup[ka] = a
+    match next_map.get(ka) {
+      Some(arr) => arr.push(b)
+      None => {
+        next_map[ka] = [b]
+        start_keys.push(ka)
+      }
+    }
+  }
+  if kept_edges < 3 {
+    return Err(InvalidCoordinates)
+  }
+  // Trace oriented closed cycles on S^2 without normalizing!
+  let loops : Array[S2Loop] = []
+  for idx = 0; idx < start_keys.length(); idx = idx + 1 {
+    let sk = start_keys[idx]
+    while true {
+      let first_next = match next_map.get(sk) {
+        Some(arr) => if arr.length() > 0 { arr.pop() } else { None }
+        None => None
+      }
+      match first_next {
+        None => break
+        Some(first_b) => {
+          let cycle : Array[S2Point] = [pt_lookup.get(sk).unwrap()]
+          let mut cur_pt = first_b
+          let mut guard_steps = 0
+          while point_bit_key(cur_pt) != sk && guard_steps <= max_vertices {
+            cycle.push(cur_pt)
+            guard_steps = guard_steps + 1
+            let ck = point_bit_key(cur_pt)
+            match next_map.get(ck) {
+              Some(arr) =>
+                match arr.pop() {
+                  Some(nxt) => cur_pt = nxt
+                  None => return Err(InvalidLoopNesting)
+                }
+              None => return Err(InvalidLoopNesting)
+            }
+          }
+          if point_bit_key(cur_pt) != sk {
+            return Err(ResourceLimit)
+          }
+          match S2Loop::from_points_with_limit(cycle, max_vertices~) {
+            Ok(l) => loops.push(l)
+            Err(e) => return Err(e)
+          }
+        }
+      }
+    }
+  }
+  if loops.length() == 0 {
+    Err(InvalidCoordinates)
+  } else {
+    Ok(Some(loops))
+  }
+}
+
+///|
+/// Converts parsed Cartesian `(lng, lat)` ring coordinates into `(S2Loop, preserve_orientation)`,
+/// handling canonical world rings (`S2Loop::full()`), single-pole chart rings
+/// (preserving explicit pole ownership even when `area > 2*pi`, R-B2), and
 /// Cartesian-to-geodesic edge tessellation (`B23`).
 fn cartesian_coords_to_s2_loop(
   coords : Array[(Double, Double)],
   max_vertices : Int32,
-) -> Result[S2Loop, S2Error] {
+) -> Result[(S2Loop, Bool), S2Error] {
   if is_canonical_world_ring(coords) {
-    return Ok(S2Loop::full())
+    return Ok((S2Loop::full(), true))
   }
-  // Handle single-pole chart rings (e.g. exported Face 2 / Face 5).
+  // Handle simple single-pole chart rings (e.g. Face 2/5 or 110-deg polar cap, R-B2).
   match strip_polar_chart_closure(coords) {
-    Some(polar_open) => {
+    Some((is_north, polar_open)) => {
       let pts : Array[S2Point] = []
       let m = polar_open.length()
       for i = 0; i < m; i = i + 1 {
         let (x1, y1) = polar_open[i]
         let (x2, y2) = polar_open[(i + 1) % m]
-        let p1 = S2LatLng::from_degrees(y1, x1).to_point()
-        let p2 = S2LatLng::from_degrees(y2, x2).to_point()
+        let p1 = chart_deg_to_s2_point(x1, y1)
+        let p2 = chart_deg_to_s2_point(x2, y2)
         if i == 0 {
           pts.push(p1)
         }
@@ -1623,7 +2216,21 @@ fn cartesian_coords_to_s2_loop(
       if pts.length() > 1 && pts[pts.length() - 1] == pts[0] {
         let _ = pts.pop()
       }
-      return S2Loop::from_points_with_limit(pts, max_vertices~)
+      let raw_loop = match S2Loop::from_points_with_limit(pts, max_vertices~) {
+        Ok(l) => l
+        Err(e) => return Err(e)
+      }
+      let pole : S2Point = if is_north {
+        { x: 0.0, y: 0.0, z: 1.0, }
+      } else {
+        { x: 0.0, y: 0.0, z: -1.0, }
+      }
+      let oriented = if raw_loop.contains_point(pole) {
+        raw_loop
+      } else {
+        raw_loop.invert()
+      }
+      return Ok((oriented, true))
     }
     None => ()
   }
@@ -1633,11 +2240,8 @@ fn cartesian_coords_to_s2_loop(
   for i = 0; i < n; i = i + 1 {
     let (x1, y1) = coords[i]
     let (x2, y2) = coords[(i + 1) % n]
-    // Canonicalize -180 to +180 on the antimeridian seam so seam points match exactly.
-    let cx1 = if (x1 + 180.0).abs() <= 1.0e-12 { 180.0 } else { x1 }
-    let cx2 = if (x2 + 180.0).abs() <= 1.0e-12 { 180.0 } else { x2 }
-    let p1 = S2LatLng::from_degrees(y1, cx1).to_point()
-    let p2 = S2LatLng::from_degrees(y2, cx2).to_point()
+    let p1 = chart_deg_to_s2_point(x1, y1)
+    let p2 = chart_deg_to_s2_point(x2, y2)
     if i == 0 {
       pts.push(p1)
     }
@@ -1668,13 +2272,17 @@ fn cartesian_coords_to_s2_loop(
   if pts.length() > 1 && pts[pts.length() - 1] == pts[0] {
     let _ = pts.pop()
   }
-  S2Loop::from_points_with_limit(pts, max_vertices~)
+  match S2Loop::from_points_with_limit(pts, max_vertices~) {
+    Ok(l) => Ok((l, false))
+    Err(e) => Err(e)
+  }
 }
 
 ///|
-/// Dissolves matching reversed antimeridian seam edges across adjacent shells
-/// in a `MultiPolygon` (e.g. an antimeridian-split Fiji rectangle) into seamless
-/// `S2Loop`s so B13's no-shared-edge rule is respected without seam gaps (T5).
+/// Dissolves matching reversed antimeridian seam edges across adjacent loops
+/// (e.g. an antimeridian-split Fiji rectangle or pre-split holes touching `+/-180`,
+/// R-B1 / T5) into seamless `S2Loop`s, clustering seam `z`-coordinates within `1e-9`
+/// to absorb 1-ULP clip drift across `+180` vs `-180`.
 fn dissolve_antimeridian_seam_loops(
   shells : Array[S2Loop],
   max_vertices : Int32,
@@ -1682,45 +2290,64 @@ fn dissolve_antimeridian_seam_loops(
   if shells.length() <= 1 {
     return Ok(shells)
   }
-  // Check whether any undirected edge appears reversed on the +/-180 seam (y == 0, x <= 0).
-  let edge_count : Map[
-    ((UInt64, UInt64, UInt64), (UInt64, UInt64, UInt64)),
-    Int32,
-  ] = Map([])
-  let mut has_seam_pair = false
+  fn is_seam_pt(p : S2Point) -> Bool {
+    p.y.abs() <= 1.0e-12 && p.x <= 1.0e-12
+  }
+  // Collect and cluster seam points within 1e-9 in z so +/-180 cut vertices
+  // share bit-identical S2Points even under 1-ULP arithmetic drift.
+  let seam_pts : Array[S2Point] = []
   for s = 0; s < shells.length(); s = s + 1 {
     let l = shells[s]
     if l.is_empty_or_full() {
       continue
     }
-    let nv = l.vertices.length()
-    for i = 0; i < nv; i = i + 1 {
-      let a = l.vertices[i]
-      let b = l.vertices[(i + 1) % nv]
-      // Antimeridian points have y ~= 0 and x <= 0 (lng = +/-180 deg).
-      if a.y.abs() <= 1.0e-12 &&
-        a.x <= 1.0e-12 &&
-        b.y.abs() <= 1.0e-12 &&
-        b.x <= 1.0e-12 {
-        let key = undirected_edge_key(a, b)
-        let prev = match edge_count.get(key) {
-          Some(c) => c
-          None => 0
-        }
-        edge_count[key] = prev + 1
-        if prev + 1 == 2 {
-          has_seam_pair = true
-        }
+    for i = 0; i < l.vertices.length(); i = i + 1 {
+      let p = l.vertices[i]
+      if is_seam_pt(p) {
+        seam_pts.push(p)
       }
     }
   }
-  if !has_seam_pair {
+  if seam_pts.length() < 4 {
     return Ok(shells)
   }
-  // Collect directed edges cancelling any doubled seam edges, and stitch cycles.
-  let next_map : Map[(UInt64, UInt64, UInt64), Array[S2Point]] = Map([])
-  let pt_lookup : Map[(UInt64, UInt64, UInt64), S2Point] = Map([])
-  let start_keys : Array[(UInt64, UInt64, UInt64)] = []
+  seam_pts.sort_by(fn(a, b) {
+    if a.z < b.z {
+      -1
+    } else if a.z > b.z {
+      1
+    } else {
+      0
+    }
+  })
+  let canon_seam : Array[S2Point] = []
+  for i = 0; i < seam_pts.length(); i = i + 1 {
+    let p = seam_pts[i]
+    if canon_seam.length() == 0 ||
+      (p.z - canon_seam[canon_seam.length() - 1].z).abs() > 1.0e-9 {
+      canon_seam.push(p)
+    }
+  }
+  fn snap_pt(p : S2Point) -> S2Point {
+    if !is_seam_pt(p) {
+      return p
+    }
+    for k = 0; k < canon_seam.length(); k = k + 1 {
+      if (canon_seam[k].z - p.z).abs() <= 1.0e-9 {
+        return canon_seam[k]
+      }
+    }
+    p
+  }
+  // Collect all directed edges, subdividing vertical antimeridian seam edges
+  // at every intermediate canonical seam vertex so partial-overlap / grazing-split
+  // seam edges cancel cleanly in exact opposite pairs!
+  let all_edges : Array[(S2Point, S2Point, Bool)] = []
+  let seam_dir_count : Map[
+    ((UInt64, UInt64, UInt64), (UInt64, UInt64, UInt64)),
+    Int32,
+  ] = Map([])
+  let mut has_seam_pair = false
   let out : Array[S2Loop] = []
   for s = 0; s < shells.length(); s = s + 1 {
     let l = shells[s]
@@ -1730,24 +2357,100 @@ fn dissolve_antimeridian_seam_loops(
     }
     let nv = l.vertices.length()
     for i = 0; i < nv; i = i + 1 {
-      let a = l.vertices[i]
-      let b = l.vertices[(i + 1) % nv]
-      let ukey = undirected_edge_key(a, b)
-      let is_cancelled = match edge_count.get(ukey) {
-        Some(c) => c >= 2
-        None => false
-      }
-      if is_cancelled {
+      let a = snap_pt(l.vertices[i])
+      let b = snap_pt(l.vertices[(i + 1) % nv])
+      if a == b {
         continue
       }
-      let ka = point_bit_key(a)
-      pt_lookup[ka] = a
-      match next_map.get(ka) {
-        Some(arr) => arr.push(b)
-        None => {
-          next_map[ka] = [b]
-          start_keys.push(ka)
+      if is_seam_pt(a) && is_seam_pt(b) {
+        let pts_seq : Array[S2Point] = [a]
+        if b.z > a.z {
+          for k = 0; k < canon_seam.length(); k = k + 1 {
+            let cp = canon_seam[k]
+            if cp.z > a.z + 1.0e-9 && cp.z < b.z - 1.0e-9 {
+              pts_seq.push(cp)
+            }
+          }
+        } else {
+          for k = canon_seam.length() - 1; k >= 0; k = k - 1 {
+            let cp = canon_seam[k]
+            if cp.z < a.z - 1.0e-9 && cp.z > b.z + 1.0e-9 {
+              pts_seq.push(cp)
+            }
+          }
         }
+        pts_seq.push(b)
+        for k = 0; k + 1 < pts_seq.length(); k = k + 1 {
+          let pa = pts_seq[k]
+          let pb = pts_seq[k + 1]
+          if pa != pb {
+            all_edges.push((pa, pb, true))
+            let ka = point_bit_key(pa)
+            let kb = point_bit_key(pb)
+            let prev = match seam_dir_count.get((ka, kb)) {
+              Some(c) => c
+              None => 0
+            }
+            seam_dir_count[(ka, kb)] = prev + 1
+            match seam_dir_count.get((kb, ka)) {
+              Some(rc) if rc > 0 => has_seam_pair = true
+              _ => ()
+            }
+          }
+        }
+      } else {
+        all_edges.push((a, b, false))
+      }
+    }
+  }
+  if !has_seam_pair {
+    return Ok(shells)
+  }
+  let to_skip : Map[((UInt64, UInt64, UInt64), (UInt64, UInt64, UInt64)), Int32] = Map([],
+  )
+  for i = 0; i < all_edges.length(); i = i + 1 {
+    let (a, b, is_seam) = all_edges[i]
+    if is_seam {
+      let ka = point_bit_key(a)
+      let kb = point_bit_key(b)
+      let fwd = match seam_dir_count.get((ka, kb)) {
+        Some(c) => c
+        None => 0
+      }
+      let rev = match seam_dir_count.get((kb, ka)) {
+        Some(c) => c
+        None => 0
+      }
+      let m = if fwd < rev { fwd } else { rev }
+      if m > 0 {
+        to_skip[(ka, kb)] = m
+      }
+    }
+  }
+  // Collect surviving directed edges and stitch cycles.
+  let next_map : Map[(UInt64, UInt64, UInt64), Array[S2Point]] = Map([])
+  let pt_lookup : Map[(UInt64, UInt64, UInt64), S2Point] = Map([])
+  let start_keys : Array[(UInt64, UInt64, UInt64)] = []
+  for i = 0; i < all_edges.length(); i = i + 1 {
+    let (a, b, is_seam) = all_edges[i]
+    let ka = point_bit_key(a)
+    let kb = point_bit_key(b)
+    if is_seam {
+      let skip_rem = match to_skip.get((ka, kb)) {
+        Some(c) => c
+        None => 0
+      }
+      if skip_rem > 0 {
+        to_skip[(ka, kb)] = skip_rem - 1
+        continue
+      }
+    }
+    pt_lookup[ka] = a
+    match next_map.get(ka) {
+      Some(arr) => arr.push(b)
+      None => {
+        next_map[ka] = [b]
+        start_keys.push(ka)
       }
     }
   }
@@ -1817,44 +2520,161 @@ fn unwrap_strict_feature_geometry(
 
 ///|
 /// Parses a strict RFC 7946 GeoJSON `Polygon` geometry coordinates array
-/// (`[exterior_ring, hole1, ...]`), validating local exterior-contains-hole
-/// relationships and rejecting disjoint rings inside a single `Polygon` (B22).
+/// (`[exterior_ring, hole1, ...]`), enforcing shared cumulative `GeoJsonBudget`
+/// (R-B4), preserving pole orientation on large polar chart rings (R-B2),
+/// decomposing self-seaming chart rings (indented world R-B1, polar annulus R-M2),
+/// and validating local exterior-contains-hole relationships (B22).
 fn parse_single_geojson_polygon_coords(
   rings_json : Array[Json],
-  max_loops : Int32,
-  max_vertices : Int32,
-) -> Result[(S2Loop, Array[S2Loop]), S2Error] {
+  budget : GeoJsonBudget,
+) -> Result[GeoJsonComponent, S2Error] {
   if rings_json.length() == 0 {
     return Err(InvalidCoordinates)
   }
-  if rings_json.length() > max_loops {
+  if rings_json.length() > budget.remaining_loops {
     return Err(ResourceLimit)
   }
+  budget.remaining_loops = budget.remaining_loops - 1
+  let ext_max_v = Int32::min(MAX_LOOP_VERTICES, budget.remaining_vertices)
   let ext_coords = match
-    parse_rfc_linear_ring_coords(rings_json[0], max_vertices) {
+    parse_rfc_linear_ring_coords(rings_json[0], ext_max_v) {
     Ok(c) => c
     Err(e) => return Err(e)
   }
-  let ext_raw = match cartesian_coords_to_s2_loop(ext_coords, max_vertices) {
-    Ok(l) => l
+  // Check canonical full-world and simple single-pole rings before self-seaming decomposition.
+  let is_world = is_canonical_world_ring(ext_coords)
+  let is_simple_polar = !is_world &&
+    strip_polar_chart_closure(ext_coords) is Some(_)
+  if !is_world && !is_simple_polar {
+    match decompose_self_seaming_chart_ring(ext_coords, ext_max_v) {
+      Err(e) => return Err(e)
+      Ok(Some(ext_oriented)) => {
+        if ext_oriented.length() > 1 {
+          let extra = ext_oriented.length() - 1
+          if extra > budget.remaining_loops {
+            return Err(ResourceLimit)
+          }
+          budget.remaining_loops = budget.remaining_loops - extra
+        }
+        let mut ext_verts = 0
+        for k = 0; k < ext_oriented.length(); k = k + 1 {
+          ext_verts = ext_verts + ext_oriented[k].num_vertices()
+        }
+        if ext_verts > budget.remaining_vertices {
+          return Err(ResourceLimit)
+        }
+        budget.remaining_vertices = budget.remaining_vertices - ext_verts
+        // Validate base exterior polygon via S2Polygon::from_oriented_rings.
+        let ext_rings : Array[Array[S2Point]] = []
+        for k = 0; k < ext_oriented.length(); k = k + 1 {
+          ext_rings.push(ext_oriented[k].vertices)
+        }
+        let ext_poly = match S2Polygon::from_oriented_rings(ext_rings) {
+          Ok(p) => p
+          Err(e) => return Err(e)
+        }
+        let all_oriented : Array[S2Loop] = []
+        for k = 0; k < ext_oriented.length(); k = k + 1 {
+          all_oriented.push(ext_oriented[k])
+        }
+        let holes : Array[S2Loop] = []
+        for r = 1; r < rings_json.length(); r = r + 1 {
+          if budget.remaining_loops <= 0 {
+            return Err(ResourceLimit)
+          }
+          budget.remaining_loops = budget.remaining_loops - 1
+          let h_max_v = Int32::min(MAX_LOOP_VERTICES, budget.remaining_vertices)
+          let h_coords = match
+            parse_rfc_linear_ring_coords(rings_json[r], h_max_v) {
+            Ok(c) => c
+            Err(e) => return Err(e)
+          }
+          let (h_raw, h_preserve) = match
+            cartesian_coords_to_s2_loop(h_coords, h_max_v) {
+            Ok(res) => res
+            Err(e) => return Err(e)
+          }
+          if h_raw.is_full() {
+            return Err(InvalidLoopNesting)
+          }
+          if h_raw.num_vertices() > budget.remaining_vertices {
+            return Err(ResourceLimit)
+          }
+          budget.remaining_vertices = budget.remaining_vertices -
+            h_raw.num_vertices()
+          let h_loop = if h_preserve { h_raw } else { h_raw.normalize() }
+          // Verify hole lies inside ext_poly without crossing or enclosing an excluded region.
+          if !ext_poly.contains_point(h_loop.vertex(0)) {
+            return Err(InvalidLoopNesting)
+          }
+          for k = 0; k < ext_poly.loops.length(); k = k + 1 {
+            let nl = ext_poly.loops[k]
+            if nl.ring.is_empty_or_full() {
+              continue
+            }
+            if (nl.depth & 1) == 0 {
+              if !nl.ring.contains_loop(h_loop) {
+                return Err(InvalidLoopNesting)
+              }
+            } else if h_loop.intersects_loop(nl.ring) ||
+              h_loop.contains_loop(nl.ring) ||
+              nl.ring.contains_loop(h_loop) {
+              return Err(InvalidLoopNesting)
+            }
+          }
+          for prev = 0; prev < holes.length(); prev = prev + 1 {
+            if holes[prev].intersects_loop(h_loop) ||
+              holes[prev].contains_loop(h_loop) ||
+              h_loop.contains_loop(holes[prev]) {
+              return Err(InvalidLoopNesting)
+            }
+          }
+          holes.push(h_loop)
+          all_oriented.push(h_loop.invert())
+        }
+        return Ok(OrientedComponent(all_oriented))
+      }
+      Ok(None) => ()
+    }
+  }
+  let (ext_raw, ext_preserve) = match
+    cartesian_coords_to_s2_loop(ext_coords, ext_max_v) {
+    Ok(res) => res
     Err(e) => return Err(e)
   }
-  let ext_loop = if ext_raw.is_full() { ext_raw } else { ext_raw.normalize() }
+  if ext_raw.num_vertices() > budget.remaining_vertices {
+    return Err(ResourceLimit)
+  }
+  budget.remaining_vertices = budget.remaining_vertices - ext_raw.num_vertices()
+  let ext_loop = if ext_raw.is_full() || ext_preserve {
+    ext_raw
+  } else {
+    ext_raw.normalize()
+  }
   let holes : Array[S2Loop] = []
   for r = 1; r < rings_json.length(); r = r + 1 {
-    let h_coords = match
-      parse_rfc_linear_ring_coords(rings_json[r], max_vertices) {
+    if budget.remaining_loops <= 0 {
+      return Err(ResourceLimit)
+    }
+    budget.remaining_loops = budget.remaining_loops - 1
+    let h_max_v = Int32::min(MAX_LOOP_VERTICES, budget.remaining_vertices)
+    let h_coords = match parse_rfc_linear_ring_coords(rings_json[r], h_max_v) {
       Ok(c) => c
       Err(e) => return Err(e)
     }
-    let h_raw = match cartesian_coords_to_s2_loop(h_coords, max_vertices) {
-      Ok(l) => l
+    let (h_raw, h_preserve) = match
+      cartesian_coords_to_s2_loop(h_coords, h_max_v) {
+      Ok(res) => res
       Err(e) => return Err(e)
     }
     if h_raw.is_full() {
       return Err(InvalidLoopNesting)
     }
-    let h_loop = h_raw.normalize()
+    if h_raw.num_vertices() > budget.remaining_vertices {
+      return Err(ResourceLimit)
+    }
+    budget.remaining_vertices = budget.remaining_vertices - h_raw.num_vertices()
+    let h_loop = if h_preserve { h_raw } else { h_raw.normalize() }
     // Local Polygon contract (B22): every interior ring MUST lie inside exterior ring.
     if !ext_loop.contains_loop(h_loop) {
       return Err(InvalidLoopNesting)
@@ -1869,7 +2689,7 @@ fn parse_single_geojson_polygon_coords(
     }
     holes.push(h_loop)
   }
-  Ok((ext_loop, holes))
+  Ok(StandardComponent(ext_loop, holes))
 }
 
 ///|
@@ -1912,8 +2732,9 @@ pub fn parse_geojson_point(geojson : String) -> Result[S2Point, S2Error] {
 ///|
 /// Parses a strict RFC 7946 GeoJSON `Polygon` (or `Feature` wrapping a `Polygon`)
 /// into its exterior `S2Loop`. Validates ALL supplied rings before projecting the
-/// outer loop (M7), applies Cartesian-to-geodesic tessellation (B23), and
-/// reconstructs full-world rings as `S2Loop::full()`.
+/// outer loop (M7), applies Cartesian-to-geodesic tessellation (B23), preserves
+/// pole orientation on large polar chart rings (R-B2), handles single-loop
+/// indented world rings (R-B1), and reconstructs full-world rings as `S2Loop::full()`.
 pub fn parse_geojson_loop(geojson : String) -> Result[S2Loop, S2Error] {
   if geojson.length() > MAX_GEOJSON_BYTES ||
     json_exceeds_depth(geojson, MAX_GEOJSON_NESTING_DEPTH) {
@@ -1941,13 +2762,18 @@ pub fn parse_geojson_loop(geojson : String) -> Result[S2Loop, S2Error] {
           if rings.length() == 0 {
             return Ok(S2Loop::empty())
           }
-          match
-            parse_single_geojson_polygon_coords(
-              rings,
-              MAX_POLYGON_LOOPS,
-              MAX_LOOP_VERTICES,
-            ) {
-            Ok((ext_loop, _)) => Ok(ext_loop)
+          let budget : GeoJsonBudget = {
+            remaining_loops: MAX_POLYGON_LOOPS,
+            remaining_vertices: MAX_POLYGON_TOTAL_VERTICES,
+          }
+          match parse_single_geojson_polygon_coords(rings, budget) {
+            Ok(StandardComponent(ext_loop, _)) => Ok(ext_loop)
+            Ok(OrientedComponent(loops)) =>
+              if loops.length() == 1 {
+                Ok(loops[0])
+              } else {
+                Err(InvalidLoopNesting)
+              }
             Err(e) => Err(e)
           }
         }
@@ -1958,14 +2784,14 @@ pub fn parse_geojson_loop(geojson : String) -> Result[S2Loop, S2Error] {
 }
 
 ///|
-/// Collects locally validated `(exterior, holes)` polygon components from a
-/// GeoJSON Geometry (`Polygon`, `MultiPolygon`), `Feature`, or `FeatureCollection`.
+/// Collects locally validated `GeoJsonComponent`s from a GeoJSON Geometry
+/// (`Polygon`, `MultiPolygon`), `Feature`, or `FeatureCollection`, enforcing
+/// shared cumulative `GeoJsonBudget` fail-fast on every ring (R-B4).
 fn collect_geojson_polygon_components(
   node : Json,
   allow_top_wrapper : Bool,
-  max_loops : Int32,
-  max_vertices : Int32,
-  components : Array[(S2Loop, Array[S2Loop])],
+  budget : GeoJsonBudget,
+  components : Array[GeoJsonComponent],
 ) -> Result[Unit, S2Error] {
   match node {
     Object(obj) =>
@@ -1976,10 +2802,7 @@ fn collect_geojson_polygon_components(
               if rings.length() == 0 {
                 return Ok(())
               }
-              match
-                parse_single_geojson_polygon_coords(
-                  rings, max_loops, max_vertices,
-                ) {
+              match parse_single_geojson_polygon_coords(rings, budget) {
                 Ok(comp) => {
                   components.push(comp)
                   Ok(())
@@ -1992,17 +2815,14 @@ fn collect_geojson_polygon_components(
         Some(String("MultiPolygon")) =>
           match obj.get("coordinates") {
             Some(Array(polys)) => {
+              if polys.length() > budget.remaining_loops * 4 + 1024 {
+                return Err(ResourceLimit)
+              }
               for p = 0; p < polys.length(); p = p + 1 {
-                if components.length() >= max_loops {
-                  return Err(ResourceLimit)
-                }
                 match polys[p] {
                   Array(rings) =>
                     if rings.length() > 0 {
-                      match
-                        parse_single_geojson_polygon_coords(
-                          rings, max_loops, max_vertices,
-                        ) {
+                      match parse_single_geojson_polygon_coords(rings, budget) {
                         Ok(comp) => components.push(comp)
                         Err(e) => return Err(e)
                       }
@@ -2022,7 +2842,7 @@ fn collect_geojson_polygon_components(
             Ok(Null) => Ok(())
             Ok(geom) =>
               collect_geojson_polygon_components(
-                geom, false, max_loops, max_vertices, components,
+                geom, false, budget, components,
               )
             Err(e) => Err(e)
           }
@@ -2033,6 +2853,9 @@ fn collect_geojson_polygon_components(
           }
           match obj.get("features") {
             Some(Array(feats)) => {
+              if feats.length() > budget.remaining_loops * 4 + 1024 {
+                return Err(ResourceLimit)
+              }
               for i = 0; i < feats.length(); i = i + 1 {
                 match feats[i] {
                   Object(fobj) =>
@@ -2043,7 +2866,7 @@ fn collect_geojson_polygon_components(
                           Ok(geom) =>
                             match
                               collect_geojson_polygon_components(
-                                geom, false, max_loops, max_vertices, components,
+                                geom, false, budget, components,
                               ) {
                               Ok(_) => ()
                               Err(e) => return Err(e)
@@ -2067,56 +2890,112 @@ fn collect_geojson_polygon_components(
 }
 
 ///|
-/// Builds an `S2Polygon` from locally validated GeoJSON `(exterior, holes)`
-/// components, dissolving antimeridian seam splits and rejecting overlapping or
+/// Builds an `S2Polygon` from locally validated `GeoJsonComponent`s, dissolving
+/// antimeridian seam splits on both shells and holes (R-B1), culling disjoint
+/// component checks with `S2Cap` bounds (R-B4), and rejecting overlapping or
 /// improperly nested distinct Polygon members (B22).
 fn build_s2_polygon_from_geojson_components(
-  components : Array[(S2Loop, Array[S2Loop])],
+  components : Array[GeoJsonComponent],
   max_loops : Int32,
   max_total_vertices : Int32,
 ) -> Result[S2Polygon, S2Error] {
   if components.length() == 0 {
     return Ok(S2Polygon::empty())
   }
-  // Special case: single canonical world exterior with holes -> complement polygon!
-  if components.length() == 1 && components[0].0.is_full() {
-    let holes = components[0].1
-    if holes.length() == 0 {
-      return Ok(S2Polygon::from_loop(S2Loop::full()))
+  // Single self-seaming oriented component (indented world R-B1, polar annulus R-M2).
+  if components.length() == 1 {
+    match components[0] {
+      OrientedComponent(loops) => {
+        let rings : Array[Array[S2Point]] = []
+        for i = 0; i < loops.length(); i = i + 1 {
+          rings.push(loops[i].vertices)
+        }
+        return S2Polygon::from_oriented_rings(rings)
+      }
+      StandardComponent(ext, holes) =>
+        if ext.is_full() {
+          if holes.length() == 0 {
+            return Ok(S2Polygon::from_loop(S2Loop::full()))
+          }
+          // Dissolve antimeridian seam edges on pre-split holes touching +/-180 (R-B1).
+          let dissolved_holes = match
+            dissolve_antimeridian_seam_loops(holes, max_total_vertices) {
+            Ok(h) => h
+            Err(e) => return Err(e)
+          }
+          let oriented_rings : Array[Array[S2Point]] = []
+          for h = 0; h < dissolved_holes.length(); h = h + 1 {
+            let cw = dissolved_holes[h].invert()
+            oriented_rings.push(cw.vertices)
+          }
+          return S2Polygon::from_oriented_rings(oriented_rings)
+        }
     }
-    let oriented_rings : Array[Array[S2Point]] = []
-    for h = 0; h < holes.length(); h = h + 1 {
-      let cw = holes[h].invert()
-      oriented_rings.push(cw.vertices)
-    }
-    return S2Polygon::from_oriented_rings(oriented_rings)
   }
-  // Reject full-world component mixed with additional disjoint components.
+  // Normalize multi-component inputs (StandardComponent or mixed with OrientedComponent).
+  let std_comps : Array[(S2Loop, Array[S2Loop])] = []
   for i = 0; i < components.length(); i = i + 1 {
-    if components[i].0.is_full() {
-      return Err(InvalidLoopNesting)
+    match components[i] {
+      StandardComponent(ext, holes) => {
+        if ext.is_full() {
+          return Err(InvalidLoopNesting)
+        }
+        std_comps.push((ext, holes))
+      }
+      OrientedComponent(loops) => {
+        let rings : Array[Array[S2Point]] = []
+        for k = 0; k < loops.length(); k = k + 1 {
+          rings.push(loops[k].vertices)
+        }
+        let sub_poly = match S2Polygon::from_oriented_rings(rings) {
+          Ok(p) => p
+          Err(e) => return Err(e)
+        }
+        for k = 0; k < sub_poly.loops.length(); k = k + 1 {
+          let nl = sub_poly.loops[k]
+          if (nl.depth & 1) == 0 {
+            if nl.ring.is_full() {
+              return Err(InvalidLoopNesting)
+            }
+            let sub_holes : Array[S2Loop] = []
+            for j = k + 1; j < sub_poly.loops.length(); j = j + 1 {
+              match sub_poly.loops[j].parent_index {
+                Some(p) if p == k => sub_holes.push(sub_poly.loops[j].ring)
+                _ => ()
+              }
+            }
+            std_comps.push((nl.ring, sub_holes))
+          }
+        }
+      }
     }
+  }
+  // Precompute S2Cap bounds for O(1) culling before pairwise contains_loop checks (R-B4).
+  let ext_caps : Array[S2Cap] = []
+  for i = 0; i < std_comps.length(); i = i + 1 {
+    ext_caps.push(std_comps[i].0.get_cap_bound())
   }
   // Validate distinct Polygon components do NOT nest one exterior inside another
-  // (a FeatureCollection of two overlapping/nested filled features must NEVER
-  // silently turn the inner feature into a hole — B22!).
-  for i = 0; i < components.length(); i = i + 1 {
-    let ext_i = components[i].0
-    for j = i + 1; j < components.length(); j = j + 1 {
-      let ext_j = components[j].0
+  // unless nested strictly inside a hole (an island — B22!).
+  for i = 0; i < std_comps.length(); i = i + 1 {
+    let ext_i = std_comps[i].0
+    for j = i + 1; j < std_comps.length(); j = j + 1 {
+      if !ext_caps[i].intersects_cap(ext_caps[j]) {
+        continue
+      }
+      let ext_j = std_comps[j].0
       if ext_i.contains_loop(ext_j) || ext_j.contains_loop(ext_i) {
-        // Only valid if nested strictly inside a hole of the other component (an island!).
         let mut inside_hole = false
         if ext_i.contains_loop(ext_j) {
-          for h = 0; h < components[i].1.length(); h = h + 1 {
-            if components[i].1[h].contains_loop(ext_j) {
+          for h = 0; h < std_comps[i].1.length(); h = h + 1 {
+            if std_comps[i].1[h].contains_loop(ext_j) {
               inside_hole = true
               break
             }
           }
         } else {
-          for h = 0; h < components[j].1.length(); h = h + 1 {
-            if components[j].1[h].contains_loop(ext_i) {
+          for h = 0; h < std_comps[j].1.length(); h = h + 1 {
+            if std_comps[j].1[h].contains_loop(ext_i) {
               inside_hole = true
               break
             }
@@ -2128,13 +3007,14 @@ fn build_s2_polygon_from_geojson_components(
       }
     }
   }
-  // Dissolve any artificial +/-180 seam edges shared between adjacent split shells.
+  // Dissolve any artificial +/-180 seam edges shared between adjacent split shells
+  // or adjacent split holes (R-B1 / T5).
   let raw_shells : Array[S2Loop] = []
-  let all_holes : Array[S2Loop] = []
-  for i = 0; i < components.length(); i = i + 1 {
-    raw_shells.push(components[i].0)
-    for h = 0; h < components[i].1.length(); h = h + 1 {
-      all_holes.push(components[i].1[h])
+  let raw_holes : Array[S2Loop] = []
+  for i = 0; i < std_comps.length(); i = i + 1 {
+    raw_shells.push(std_comps[i].0)
+    for h = 0; h < std_comps[i].1.length(); h = h + 1 {
+      raw_holes.push(std_comps[i].1[h])
     }
   }
   let dissolved_shells = match
@@ -2142,14 +3022,45 @@ fn build_s2_polygon_from_geojson_components(
     Ok(s) => s
     Err(e) => return Err(e)
   }
+  let dissolved_holes = match
+    dissolve_antimeridian_seam_loops(raw_holes, max_total_vertices) {
+    Ok(h) => h
+    Err(e) => return Err(e)
+  }
   let all_loops : Array[S2Loop] = []
   for i = 0; i < dissolved_shells.length(); i = i + 1 {
     all_loops.push(dissolved_shells[i])
   }
-  for i = 0; i < all_holes.length(); i = i + 1 {
-    all_loops.push(all_holes[i])
+  for i = 0; i < dissolved_holes.length(); i = i + 1 {
+    all_loops.push(dissolved_holes[i])
   }
   S2Polygon::from_loops_with_limit(all_loops, max_loops~, max_total_vertices~)
+}
+
+///|
+/// Parses an already-decoded GeoJSON `Json` value into a validated `S2Polygon`
+/// using fail-fast cumulative loop & vertex budgets (shared by `parse_geojson_polygon_with_limit`
+/// and `s2_api.mbt`, R-B4).
+fn parse_geojson_polygon_json_with_limit(
+  root : Json,
+  max_loops : Int32,
+  max_total_vertices : Int32,
+) -> Result[S2Polygon, S2Error] {
+  if max_loops < 1 || max_total_vertices < 3 {
+    return Err(ResourceLimit)
+  }
+  let budget : GeoJsonBudget = {
+    remaining_loops: max_loops,
+    remaining_vertices: max_total_vertices,
+  }
+  let components : Array[GeoJsonComponent] = []
+  match collect_geojson_polygon_components(root, true, budget, components) {
+    Ok(_) =>
+      build_s2_polygon_from_geojson_components(
+        components, max_loops, max_total_vertices,
+      )
+    Err(e) => Err(e)
+  }
 }
 
 ///|
@@ -2170,17 +3081,7 @@ pub fn parse_geojson_polygon_with_limit(
     return Err(ResourceLimit)
   }
   let root = @json.parse(geojson) catch { _ => return Err(InvalidCoordinates) }
-  let components : Array[(S2Loop, Array[S2Loop])] = []
-  match
-    collect_geojson_polygon_components(
-      root, true, max_loops, max_total_vertices, components,
-    ) {
-    Ok(_) =>
-      build_s2_polygon_from_geojson_components(
-        components, max_loops, max_total_vertices,
-      )
-    Err(e) => Err(e)
-  }
+  parse_geojson_polygon_json_with_limit(root, max_loops, max_total_vertices)
 }
 
 ///|

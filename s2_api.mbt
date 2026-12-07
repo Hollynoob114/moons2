@@ -770,32 +770,14 @@ pub fn api_cover_query(json_request : String) -> String {
                 )
               Err(_) => return api_error_json("invalid GeoJSON polygon")
             }
-          geom_json => {
-            let comps : Array[(S2Loop, Array[S2Loop])] = []
+          geom_json =>
             match
-              collect_geojson_polygon_components(
+              parse_geojson_polygon_json_with_limit(
                 geom_json,
-                true,
                 MAX_POLYGON_LOOPS,
                 MAX_POLYGON_TOTAL_VERTICES,
-                comps,
               ) {
-              Ok(_) =>
-                match
-                  build_s2_polygon_from_geojson_components(
-                    comps,
-                    MAX_POLYGON_LOOPS,
-                    MAX_POLYGON_TOTAL_VERTICES,
-                  ) {
-                  Ok(p) => p
-                  Err(ResourceLimit) =>
-                    return api_error_json(
-                      "GeoJSON polygon exceeds resource budget",
-                      error_code="ResourceLimit",
-                    )
-                  Err(_) =>
-                    return api_error_json("invalid GeoJSON polygon nesting")
-                }
+              Ok(p) => p
               Err(ResourceLimit) =>
                 return api_error_json(
                   "GeoJSON polygon exceeds resource budget",
@@ -803,18 +785,16 @@ pub fn api_cover_query(json_request : String) -> String {
                 )
               Err(_) => return api_error_json("invalid GeoJSON geometry object")
             }
-          }
         }
       } else if has_coords {
-        // Strict RFC 7946 Polygon `coordinates` array (`[ext, hole1, ...]`) (B22, M6).
+        // Strict RFC 7946 Polygon `coordinates` array (`[ext, hole1, ...]`) (B22, M6, R-B4).
         match obj.get("coordinates").unwrap() {
-          Array(rings_json) =>
-            match
-              parse_single_geojson_polygon_coords(
-                rings_json,
-                MAX_POLYGON_LOOPS,
-                MAX_LOOP_VERTICES,
-              ) {
+          Array(rings_json) => {
+            let budget : GeoJsonBudget = {
+              remaining_loops: MAX_POLYGON_LOOPS,
+              remaining_vertices: MAX_POLYGON_TOTAL_VERTICES,
+            }
+            match parse_single_geojson_polygon_coords(rings_json, budget) {
               Ok(comp) =>
                 match
                   build_s2_polygon_from_geojson_components(
@@ -840,6 +820,7 @@ pub fn api_cover_query(json_request : String) -> String {
                   "invalid RFC 7946 Polygon coordinates array",
                 )
             }
+          }
           _ => return api_error_json("coordinates must be an array of rings")
         }
       } else {
