@@ -166,15 +166,15 @@ pub fn face_xyz_to_uvw(face : Int32, p : S2Point) -> S2Point {
 
 ///|
 /// Returns the right-handed normal to the plane of constant `u` on `face`,
-/// pointing in the `+u` direction (`U - u * W`).
+/// pointing in the `-u` direction (`u * W - U`), matching Google S2 `S2::GetUNorm`.
 pub fn get_u_norm(face : Int32, u : Double) -> S2Point {
   match face {
-    0 => { x: -u, y: 1.0, z: 0.0, }
-    1 => { x: -1.0, y: -u, z: 0.0, }
-    2 => { x: -1.0, y: 0.0, z: -u, }
-    3 => { x: u, y: 0.0, z: -1.0, }
-    4 => { x: 0.0, y: u, z: -1.0, }
-    _ => { x: 0.0, y: 1.0, z: u, }
+    0 => { x: u, y: -1.0, z: 0.0, }
+    1 => { x: 1.0, y: u, z: 0.0, }
+    2 => { x: 1.0, y: 0.0, z: u, }
+    3 => { x: -u, y: 0.0, z: 1.0, }
+    4 => { x: 0.0, y: -u, z: 1.0, }
+    _ => { x: 0.0, y: -1.0, z: -u, }
   }
 }
 

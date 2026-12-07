@@ -40,13 +40,13 @@ fn dyadic_zero() -> Dyadic {
 
 ///|
 /// Decomposes any finite IEEE-754 binary64 `Double` into its exact value
-/// `mant * 2^exp` without rounding.
+/// `mant * 2^exp` without rounding. Non-finite inputs return zero.
 fn dyadic_from_double(x : Double) -> Dyadic {
   let bits = x.reinterpret_as_uint64()
   let sign = bits >> 63 != 0UL
   let raw_exp = ((bits >> 52) & 0x7ffUL).to_int()
   let frac = bits & 0x000fffffffffffffUL
-  if raw_exp == 0 && frac == 0UL {
+  if raw_exp == 0x7ff || (raw_exp == 0 && frac == 0UL) {
     return dyadic_zero()
   }
   let (sig, base_exp) = if raw_exp == 0 {
@@ -327,8 +327,11 @@ fn sos_sign(a : S2Point, b : S2Point, c : S2Point) -> Int32 {
 ///|
 /// Exact orientation test using arbitrary-precision dyadic 3x3 determinant
 /// followed by Simulation of Simplicity (SoS) if exact determinant is zero.
-/// Returns `0` iff any two input points are equal.
+/// Returns `0` if any input is non-finite or any two input points are equal.
 pub fn expensive_sign(a : S2Point, b : S2Point, c : S2Point) -> Int32 {
+  if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+    return 0
+  }
   if a == b || b == c || c == a {
     return 0
   }
@@ -400,12 +403,35 @@ pub fn ordered_ccw(a : S2Point, b : S2Point, c : S2Point, o : S2Point) -> Bool {
 // ============================================================================
 
 ///|
+let k_min_normalizable : Double = @math.scalbn(1.0, -242)
+
+///|
+let k_max_normalizable : Double = @math.scalbn(1.0, 242)
+
+///|
+/// Rescales a non-zero vector so `norm2()` cannot underflow or overflow,
+/// dividing directly by the largest component (avoiding `1/m` overflow).
+fn ensure_normalizable(p : S2Point) -> S2Point {
+  let m = Double::max(p.x.abs(), Double::max(p.y.abs(), p.z.abs()))
+  if m == 0.0 {
+    p
+  } else if m < k_min_normalizable || m > k_max_normalizable {
+    { x: p.x / m, y: p.y / m, z: p.z / m, }
+  } else {
+    p
+  }
+}
+
+///|
 /// Computes a numerically accurate vector in the direction of `a × b`
-/// matching Google S2 `S2::RobustCrossProd`:
+/// matching Google S2 `S2::RobustCrossProd` (requires finite inputs `a`, `b`):
 /// - fast path `(a - b) × (a + b) = 2*(a × b)` when norm2 exceeds certified bound
 /// - exact dyadic cross product fallback rescaled by an exact power of 2
-/// - `a.ortho()` when `a == b`, and SoS-consistent symbolic normal when antipodal/collinear.
+/// - `a.ortho()` when `a == b`, and normalizable SoS-consistent symbolic normal when antipodal/collinear.
 pub fn robust_cross_prod(a : S2Point, b : S2Point) -> S2Point {
+  if !a.is_finite() || !b.is_finite() {
+    return { x: 0.0, y: 0.0, z: 0.0, }
+  }
   if a == b {
     return a.ortho()
   }
@@ -421,7 +447,7 @@ pub fn robust_cross_prod(a : S2Point, b : S2Point) -> S2Point {
     !exact.2.mant.is_zero() {
     return dyadic_vec_to_s2point(exact)
   }
-  // Distinct proportional/antipodal points: symbolic cross product consistent with SoS.
+  // Distinct proportional/antipodal points: normalizable symbolic cross product consistent with SoS.
   let (hi, parity) = if a.lex_compare(b) < 0 { (b, 1.0) } else { (a, -1.0) }
   let sym : S2Point = if hi.x != 0.0 || hi.y != 0.0 {
     { x: -hi.y, y: hi.x, z: 0.0, }
@@ -430,7 +456,7 @@ pub fn robust_cross_prod(a : S2Point, b : S2Point) -> S2Point {
   } else {
     { x: 0.0, y: 0.0, z: 1.0, }
   }
-  sym.mul(parity)
+  ensure_normalizable(sym).mul(parity)
 }
 
 // ============================================================================
@@ -509,7 +535,7 @@ pub fn vertex_crossing(
     return ordered_ccw(b.ortho(), c, a, b)
   }
   if a == d {
-    return ordered_ccw(a.ortho(), c, b, a)
+    return b == c || ordered_ccw(a.ortho(), c, b, a)
   }
   if b == c {
     return ordered_ccw(b.ortho(), d, a, b)

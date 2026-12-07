@@ -20,15 +20,35 @@ let m_sqrt2 : Double = 2.0.sqrt()
 const MAX_CHORD_LENGTH2 : Double = 4.0
 
 ///|
+/// Exact IEEE-754 remainder `remainder(x, 2*pi)` using round-to-nearest-even
+/// quotient, returning a value in `[-pi, +pi]` (preserving `-pi`).
+fn ieee_remainder_two_pi(x : Double) -> Double {
+  let pi = @math.PI
+  let two_pi = 2.0 * pi
+  let three_pi = 3.0 * pi
+  let four_pi = 4.0 * pi
+  let r = x % four_pi
+  if r >= 0.0 {
+    if r <= pi {
+      r
+    } else if r < three_pi {
+      r - two_pi
+    } else {
+      r - four_pi
+    }
+  } else if r >= -pi {
+    r
+  } else if r > -three_pi {
+    r + two_pi
+  } else {
+    r + four_pi
+  }
+}
+
+///|
 /// Reduces `x` modulo `2*pi` into `(-pi, +pi]` (canonicalizing `-pi` to `+pi`).
 fn remainder_two_pi(x : Double) -> Double {
-  let two_pi = 2.0 * @math.PI
-  let mut r = x % two_pi
-  if r > @math.PI {
-    r = r - two_pi
-  } else if r <= -@math.PI {
-    r = r + two_pi
-  }
+  let r = ieee_remainder_two_pi(x)
   if r <= -@math.PI {
     @math.PI
   } else {
@@ -337,11 +357,12 @@ pub fn S1ChordAngle::plus_error(
 }
 
 ///|
-/// Returns the maximum additive error in `length2` for `between_points`.
+/// Returns the maximum additive error in `length2` for `between_points`,
+/// matching Google S2 `S1ChordAngle::GetS2PointConstructorMaxError`.
 pub fn S1ChordAngle::get_s2_point_constructor_max_error(
   self : S1ChordAngle,
 ) -> Double {
-  1.5 * DBL_EPSILON * self.length2 + 3.0 * DBL_EPSILON
+  4.5 * DBL_EPSILON * self.length2 + 16.0 * DBL_EPSILON * DBL_EPSILON
 }
 
 ///|
@@ -600,6 +621,14 @@ pub fn R1Interval::approx_equals(
   }
 }
 
+///|
+/// Equality on `R1Interval` treating all empty intervals (`lo > hi`) as equal,
+/// matching Google S2 `R1Interval::operator==`.
+pub impl Eq for R1Interval with fn equal(self, other) {
+  (self.lo == other.lo && self.hi == other.hi) ||
+  (self.is_empty() && other.is_empty())
+}
+
 // ============================================================================
 // S1Interval
 // ============================================================================
@@ -657,13 +686,13 @@ pub fn S1Interval::is_valid(self : S1Interval) -> Bool {
 ///|
 /// Returns `true` if this interval covers the full circle `[-pi, +pi]`.
 pub fn S1Interval::is_full(self : S1Interval) -> Bool {
-  self.hi - self.lo == 2.0 * @math.PI
+  self.lo == -@math.PI && self.hi == @math.PI
 }
 
 ///|
 /// Returns `true` if this interval is empty `[+pi, -pi]`.
 pub fn S1Interval::is_empty(self : S1Interval) -> Bool {
-  self.lo - self.hi == 2.0 * @math.PI
+  self.lo == @math.PI && self.hi == -@math.PI
 }
 
 ///|
@@ -688,15 +717,12 @@ pub fn S1Interval::center(self : S1Interval) -> Double {
 ///|
 /// Returns the length of the interval in `[0, 2*pi]`, or `-1.0` if empty.
 pub fn S1Interval::length(self : S1Interval) -> Double {
-  let mut len = self.hi - self.lo
-  if len >= 0.0 {
-    return len
-  }
-  len = len + 2.0 * @math.PI
-  if len > 0.0 {
-    len
-  } else {
+  if self.is_empty() {
     -1.0
+  } else if self.is_full() {
+    2.0 * @math.PI
+  } else {
+    positive_distance(self.lo, self.hi)
   }
 }
 

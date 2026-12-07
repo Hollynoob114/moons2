@@ -26,10 +26,11 @@ pub fn S2LatLng::invalid() -> S2LatLng {
 }
 
 ///|
-/// Converts a 3D point on (or direction toward) `S^2` into `S2LatLng`.
+/// Converts a 3D point on (or direction toward) `S^2` into `S2LatLng`,
+/// canonicalizing `-0.0` to `+0.0` per Google S2 `S2LatLng::Latitude/Longitude`.
 pub fn S2LatLng::from_point(p : S2Point) -> S2LatLng {
-  let lat = @math.atan2(p.z, (p.x * p.x + p.y * p.y).sqrt())
-  let lng = @math.atan2(p.y, p.x)
+  let lat = @math.atan2(p.z + 0.0, (p.x * p.x + p.y * p.y).sqrt())
+  let lng = @math.atan2(p.y + 0.0, p.x + 0.0)
   S2LatLng::from_radians(lat, lng)
 }
 
@@ -79,16 +80,21 @@ pub fn S2LatLng::is_valid(self : S2LatLng) -> Bool {
 }
 
 ///|
-/// Clamps latitude to `[-pi/2, +pi/2]` and wraps longitude into `(-pi, +pi]`.
+/// Clamps latitude to `[-pi/2, +pi/2]` and wraps longitude into `[-pi, +pi]`
+/// via exact IEEE-754 `remainder(lng, 2*pi)`, returning `S2LatLng::invalid()`
+/// if either coordinate is non-finite.
 pub fn S2LatLng::normalized(self : S2LatLng) -> S2LatLng {
+  if !self.lat.radians.is_finite() || !self.lng.radians.is_finite() {
+    return S2LatLng::invalid()
+  }
   let lat = Double::max(-m_pi_2, Double::min(m_pi_2, self.lat.radians))
-  let lng = remainder_two_pi(self.lng.radians)
+  let lng = ieee_remainder_two_pi(self.lng.radians)
   S2LatLng::from_radians(lat, lng)
 }
 
 ///|
 /// Returns the great-circle angular distance between two valid `S2LatLng`s
-/// using the numerically stable Haversine formula matching Google S2.
+/// using the exact Google S2 Haversine formula (`2 * asin(sqrt(min(1, x)))`).
 pub fn S2LatLng::get_distance(self : S2LatLng, other : S2LatLng) -> S1Angle {
   let lat1 = self.lat.radians
   let lat2 = other.lat.radians
@@ -97,9 +103,7 @@ pub fn S2LatLng::get_distance(self : S2LatLng, other : S2LatLng) -> S1Angle {
   let dlat = @math.sin(0.5 * (lat2 - lat1))
   let dlng = @math.sin(0.5 * (lng2 - lng1))
   let x = dlat * dlat + dlng * dlng * @math.cos(lat1) * @math.cos(lat2)
-  S1Angle::from_radians(
-    2.0 * @math.atan2(x.sqrt(), Double::max(0.0, 1.0 - x).sqrt()),
-  )
+  S1Angle::from_radians(2.0 * @math.asin(Double::min(1.0, x).sqrt()))
 }
 
 ///|

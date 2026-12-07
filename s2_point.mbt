@@ -8,6 +8,32 @@ pub fn S2Point::from_raw(x : Double, y : Double, z : Double) -> S2Point {
 }
 
 ///|
+/// Smallest positive normal binary64 (`2^-1022`).
+let min_normal_double : Double = @math.scalbn(1.0, -1022)
+
+///|
+/// Normalizes a finite non-zero 3D vector without overflow or subnormal norm2 loss,
+/// using the exact Google S2 `1.0 / norm` scaling on the ordinary fast path.
+fn normalize_finite(x : Double, y : Double, z : Double) -> S2Point {
+  let n2 = x * x + y * y + z * z
+  if n2.is_finite() && n2 >= min_normal_double {
+    let inv = 1.0 / n2.sqrt()
+    { x: x * inv, y: y * inv, z: z * inv, }
+  } else {
+    let scale = Double::max(x.abs(), Double::max(y.abs(), z.abs()))
+    if scale == 0.0 {
+      { x, y, z, }
+    } else {
+      let sx = x / scale
+      let sy = y / scale
+      let sz = z / scale
+      let inv = 1.0 / (sx * sx + sy * sy + sz * sz).sqrt()
+      { x: sx * inv, y: sy * inv, z: sz * inv, }
+    }
+  }
+}
+
+///|
 /// Checked constructor validating finite coordinates and non-zero length,
 /// returning a unit-length `S2Point` on `S^2`.
 pub fn S2Point::new(
@@ -18,34 +44,10 @@ pub fn S2Point::new(
   if !x.is_finite() || !y.is_finite() || !z.is_finite() {
     return Err(NonFiniteValue)
   }
-  let p : S2Point = { x, y, z, }
-  let n2 = p.norm2()
-  if !n2.is_finite() {
-    // Rescale by largest component to avoid overflow on huge finite vectors.
-    let scale = Double::max(x.abs(), Double::max(y.abs(), z.abs()))
-    if scale == 0.0 {
-      return Err(ZeroVector)
-    }
-    let sx = x / scale
-    let sy = y / scale
-    let sz = z / scale
-    let inv = 1.0 / (sx * sx + sy * sy + sz * sz).sqrt()
-    return Ok({ x: sx * inv, y: sy * inv, z: sz * inv, })
+  if x == 0.0 && y == 0.0 && z == 0.0 {
+    return Err(ZeroVector)
   }
-  if n2 == 0.0 {
-    // Handle subnormal non-zero vectors whose squares underflow to 0.0.
-    let scale = Double::max(x.abs(), Double::max(y.abs(), z.abs()))
-    if scale == 0.0 {
-      return Err(ZeroVector)
-    }
-    let sx = x / scale
-    let sy = y / scale
-    let sz = z / scale
-    let inv = 1.0 / (sx * sx + sy * sy + sz * sz).sqrt()
-    return Ok({ x: sx * inv, y: sy * inv, z: sz * inv, })
-  }
-  let inv = 1.0 / n2.sqrt()
-  Ok({ x: x * inv, y: y * inv, z: z * inv, })
+  Ok(normalize_finite(x, y, z))
 }
 
 ///|
@@ -78,20 +80,19 @@ pub fn S2Point::norm(self : S2Point) -> Double {
 }
 
 ///|
-/// Returns `true` if this vector has approximately unit length (`|norm2 - 1| <= 5e-14`).
+/// Returns `true` if this vector has unit length within Google S2's tolerance
+/// (`|norm2 - 1| <= 5 * DBL_EPSILON`).
 pub fn S2Point::is_unit(self : S2Point) -> Bool {
-  (self.norm2() - 1.0).abs() <= 5.0e-14
+  (self.norm2() - 1.0).abs() <= 5.0 * DBL_EPSILON
 }
 
 ///|
-/// Returns a unit vector in the direction of `self` (or `self` if zero).
+/// Returns a unit vector in the direction of `self` (or `self` if zero or non-finite).
 pub fn S2Point::normalize(self : S2Point) -> S2Point {
-  let n = self.norm()
-  if n == 0.0 {
+  if !self.is_finite() || (self.x == 0.0 && self.y == 0.0 && self.z == 0.0) {
     self
   } else {
-    let inv = 1.0 / n
-    { x: self.x * inv, y: self.y * inv, z: self.z * inv, }
+    normalize_finite(self.x, self.y, self.z)
   }
 }
 

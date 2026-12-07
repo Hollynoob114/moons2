@@ -740,13 +740,14 @@ pub fn S2CellId::edge_neighbors(self : S2CellId) -> Array[S2CellId] {
 }
 
 ///|
-/// Returns the cells at `level` (`level < MAX_CELL_LEVEL`) adjacent to the
+/// Returns the cells at `level` (`0 <= level < self.level()`) adjacent to the
 /// vertex closest to this cell's center (3 cells at cube corners, 4 elsewhere).
+/// Returns `[]` if `self` is invalid or `level` violates `0 <= level < self.level()`.
 pub fn S2CellId::vertex_neighbors(
   self : S2CellId,
   level : Int32,
 ) -> Array[S2CellId] {
-  if level < 0 || level >= MAX_CELL_LEVEL {
+  if !self.is_valid() || level < 0 || level >= self.level() {
     return []
   }
   let fij = self.to_face_ij_orientation()

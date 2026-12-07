@@ -28,7 +28,7 @@ pub(all) struct S1ChordAngle {
 
 ///|
 /// A closed interval `[lo, hi]` on the real line (empty when `lo > hi`).
-#derive(Eq, Debug)
+#derive(Debug)
 pub(all) struct R1Interval {
   lo : Double
   hi : Double

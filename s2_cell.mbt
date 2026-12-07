@@ -131,9 +131,9 @@ pub fn S2Cell::get_vertex(self : S2Cell, k : Int32) -> S2Point {
 pub fn S2Cell::get_edge_raw(self : S2Cell, k : Int32) -> S2Point {
   match k & 3 {
     0 => get_v_norm(self.face, self.uv.v.lo)
-    1 => get_u_norm(self.face, self.uv.u.hi).neg()
+    1 => get_u_norm(self.face, self.uv.u.hi)
     2 => get_v_norm(self.face, self.uv.v.hi).neg()
-    _ => get_u_norm(self.face, self.uv.u.lo)
+    _ => get_u_norm(self.face, self.uv.u.lo).neg()
   }
 }
 
@@ -268,15 +268,19 @@ pub fn S2Cell::get_rect_bound(self : S2Cell) -> S2LatLngRect {
 }
 
 ///|
-/// Returns `true` if `p` lies in the closed `(u, v)` bounds of this cell.
+/// Returns `true` if `p` lies in the closed `(u, v)` bounds of this cell,
+/// expanding UV bounds by `(5 / 3) * DBL_EPSILON` per Google S2 `s2cell.cc` so
+/// `S2Cell::from_point(p).contains_point(p)` always holds.
 pub fn S2Cell::contains_point(self : S2Cell, p : S2Point) -> Bool {
   match face_xyz_to_uv(self.face, p) {
     None => false
-    Some((u, v)) =>
-      u >= self.uv.u.lo &&
-      u <= self.uv.u.hi &&
-      v >= self.uv.v.lo &&
-      v <= self.uv.v.hi
+    Some((u, v)) => {
+      let eps = 5.0 / 3.0 * DBL_EPSILON
+      u >= self.uv.u.lo - eps &&
+      u <= self.uv.u.hi + eps &&
+      v >= self.uv.v.lo - eps &&
+      v <= self.uv.v.hi + eps
+    }
   }
 }
 
@@ -304,7 +308,9 @@ fn sin2_to_chord_length2(sin2 : Double) -> Double {
 }
 
 ///|
-/// Exact distance from unit point `x` to geodesic edge `(a, b)` as `S1ChordAngle`.
+/// Exact distance from unit point `x` to geodesic edge `(a, b)` as `S1ChordAngle`,
+/// computing projected-plane cosine via `n × x` to stay full-precision near 90 deg
+/// per Google S2 `s2edge_distances.cc`.
 pub fn point_to_edge_distance(
   x : S2Point,
   a : S2Point,
@@ -322,7 +328,9 @@ pub fn point_to_edge_distance(
     let n2 = n.norm2()
     if n2 > 0.0 {
       let d = x.dot(n)
-      let len2 = sin2_to_chord_length2(d * d / n2)
+      let cx = n.cross(x)
+      let qr = 1.0 - Double::max(0.0, cx.norm2() / n2).sqrt()
+      let len2 = d * d / n2 + qr * qr
       if len2 < best {
         best = len2
       }
@@ -363,42 +371,51 @@ fn S2Cell::get_distance_internal(
     return S1ChordAngle::from_length2(sin2_to_chord_length2(q_min))
   }
   // Outside the cell: test projection onto any outside edge interior, plus all 4 vertices.
+  // Use projected-plane cosine `sqrt(other^2 + w_proj^2 / (1 + coord^2))` for full precision near 90 deg.
   let mut best_len2 = MAX_CHORD_LENGTH2
   if d_left < 0.0 {
+    let n2 = 1.0 + u0 * u0
     let w_proj = p.z + u0 * p.x
-    let s = p.y * (1.0 + u0 * u0)
+    let s = p.y * n2
     if w_proj > 0.0 && s > v0 * w_proj && s < v1 * w_proj {
-      let len2 = sin2_to_chord_length2(d_left * d_left / (1.0 + u0 * u0))
+      let qr = 1.0 - (p.y * p.y + w_proj * w_proj / n2).sqrt()
+      let len2 = d_left * d_left / n2 + qr * qr
       if len2 < best_len2 {
         best_len2 = len2
       }
     }
   }
   if d_right < 0.0 {
+    let n2 = 1.0 + u1 * u1
     let w_proj = p.z + u1 * p.x
-    let s = p.y * (1.0 + u1 * u1)
+    let s = p.y * n2
     if w_proj > 0.0 && s > v0 * w_proj && s < v1 * w_proj {
-      let len2 = sin2_to_chord_length2(d_right * d_right / (1.0 + u1 * u1))
+      let qr = 1.0 - (p.y * p.y + w_proj * w_proj / n2).sqrt()
+      let len2 = d_right * d_right / n2 + qr * qr
       if len2 < best_len2 {
         best_len2 = len2
       }
     }
   }
   if d_bottom < 0.0 {
+    let n2 = 1.0 + v0 * v0
     let w_proj = p.z + v0 * p.y
-    let s = p.x * (1.0 + v0 * v0)
+    let s = p.x * n2
     if w_proj > 0.0 && s > u0 * w_proj && s < u1 * w_proj {
-      let len2 = sin2_to_chord_length2(d_bottom * d_bottom / (1.0 + v0 * v0))
+      let qr = 1.0 - (p.x * p.x + w_proj * w_proj / n2).sqrt()
+      let len2 = d_bottom * d_bottom / n2 + qr * qr
       if len2 < best_len2 {
         best_len2 = len2
       }
     }
   }
   if d_top < 0.0 {
+    let n2 = 1.0 + v1 * v1
     let w_proj = p.z + v1 * p.y
-    let s = p.x * (1.0 + v1 * v1)
+    let s = p.x * n2
     if w_proj > 0.0 && s > u0 * w_proj && s < u1 * w_proj {
-      let len2 = sin2_to_chord_length2(d_top * d_top / (1.0 + v1 * v1))
+      let qr = 1.0 - (p.x * p.x + w_proj * w_proj / n2).sqrt()
+      let len2 = d_top * d_top / n2 + qr * qr
       if len2 < best_len2 {
         best_len2 = len2
       }

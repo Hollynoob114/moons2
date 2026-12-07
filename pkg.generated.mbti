@@ -216,7 +216,7 @@ pub(all) struct NestedLoop {
   parent_index : Int32?
 }
 
-#derive(Eq, @debug.Debug)
+#derive(@debug.Debug)
 pub(all) struct R1Interval {
   lo : Double
   hi : Double
@@ -241,6 +241,7 @@ pub fn R1Interval::is_empty(Self) -> Bool
 pub fn R1Interval::length(Self) -> Double
 pub fn R1Interval::new(Double, Double) -> Self
 pub fn R1Interval::union(Self, Self) -> Self
+pub impl Eq for R1Interval
 
 #derive(Compare, Eq, @debug.Debug)
 pub(all) struct S1Angle {

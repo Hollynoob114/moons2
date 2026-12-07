@@ -613,7 +613,14 @@ test "Hilbert next/prev/wrap/advance_wrap, common_ancestor_level & vertex_neighb
   let leaf0 = @moons2.S2CellId::begin(30)
   assert_eq(leaf0.advance_wrap(1L), leaf0.next_wrap())
   assert_eq(leaf0.advance_wrap(-1L), leaf0.prev_wrap())
-  let back = leaf0.advance_wrap(1000000000000L).advance_wrap(-1000000000000L)
+  // Exact INT64_MIN / INT64_MAX wrap checks (audit finding #18)
+  let int64_min = -9223372036854775807L - 1L
+  let int64_max = 9223372036854775807L
+  assert_eq(leaf0.advance_wrap(int64_min).value, 0x8000000000000001UL)
+  assert_eq(leaf0.advance_wrap(int64_max).value, 0x3fffffffffffffffUL)
+  assert_eq(f0.advance_wrap(int64_min), @moons2.S2CellId::from_face(4))
+  assert_eq(f0.advance_wrap(int64_max), @moons2.S2CellId::from_face(1))
+  let back = leaf0.advance_wrap(int64_max).advance_wrap(-int64_max)
   assert_eq(back, leaf0)
   assert_eq(f0.common_ancestor_level(f5), None)
   assert_eq(f0.common_ancestor_level(f0), Some(0))
@@ -622,12 +629,42 @@ test "Hilbert next/prev/wrap/advance_wrap, common_ancestor_level & vertex_neighb
   assert_eq(c0.common_ancestor_level(c1), Some(0))
   assert_eq(c0.child(0).common_ancestor_level(c0.child(3)), Some(1))
   assert_eq(leaf0.common_ancestor_level(leaf0), Some(30))
+  // Exact vertex_neighbors sets and precondition enforcement (audit findings #18, #19)
+  assert_eq(f0.vertex_neighbors(0).length(), 0)
+  assert_eq(f0.vertex_neighbors(5).length(), 0)
+  assert_eq(c0.vertex_neighbors(1).length(), 0)
   let corner_leaf = @moons2.S2CellId::from_face_ij(0, 0, 0)
-  assert_eq(corner_leaf.vertex_neighbors(1).length(), 3)
-  assert_eq(corner_leaf.vertex_neighbors(10).length(), 3)
+  let vn_corner_1 = corner_leaf.vertex_neighbors(1)
+  vn_corner_1.sort()
+  assert_eq(tokens_of(vn_corner_1), ["04", "94", "bc"])
+  let vn_corner_10 = corner_leaf.vertex_neighbors(10)
+  vn_corner_10.sort()
+  assert_eq(tokens_of(vn_corner_10), ["000001", "955555", "bfffff"])
   let mid_leaf = @moons2.S2CellId::from_face_ij(0, 1 << 29, 1 << 29)
-  assert_eq(mid_leaf.vertex_neighbors(1).length(), 4)
-  assert_eq(mid_leaf.vertex_neighbors(10).length(), 4)
+  let vn_mid_1 = mid_leaf.vertex_neighbors(1)
+  vn_mid_1.sort()
+  assert_eq(tokens_of(vn_mid_1), ["04", "0c", "14", "1c"])
+  let vn_mid_10 = mid_leaf.vertex_neighbors(10)
+  vn_mid_10.sort()
+  assert_eq(tokens_of(vn_mid_10), ["055555", "0fffff", "100001", "1aaaab"])
+  assert_eq(corner_leaf.vertex_neighbors(30).length(), 0)
+  // Finer-level all_neighbors (nbr_level > self.level()) across seams & corners
+  let f0_l1_nbrs = f0.all_neighbors(1)
+  // Face 0 at L1 has 4 edges * 2 cells/edge = 8 cells on adjacent faces (no corners on face 0's perimeter)
+  assert_eq(f0_l1_nbrs.length(), 8)
+  for k = 1; k < f0_l1_nbrs.length(); k = k + 1 {
+    assert_true(f0_l1_nbrs[k - 1].value < f0_l1_nbrs[k].value)
+    assert_eq(f0_l1_nbrs[k].level(), 1)
+    assert_true(f0_l1_nbrs[k].face() != 0)
+  }
+  // Cube corner L1 "04" at nbr_level=2: 2+2+2+2 edge cells + 3 non-corner diagonals = 11 unique cells
+  let c04_l2_nbrs = c0.all_neighbors(2)
+  assert_eq(c04_l2_nbrs.length(), 11)
+  for k = 1; k < c04_l2_nbrs.length(); k = k + 1 {
+    assert_true(c04_l2_nbrs[k - 1].value < c04_l2_nbrs[k].value)
+    assert_eq(c04_l2_nbrs[k].level(), 2)
+    assert_false(c0.contains(c04_l2_nbrs[k]))
+  }
 }
 
 // ============================================================================
@@ -664,20 +701,66 @@ test "spherical triangle areas: octant, narrow skinny & long skinny Girard fallb
 
 ///|
 test "coplanar SoS sign invariance & exact dyadic cancellation determinant" {
-  // Golden vector PHASE0_VERIFIED_SPEC 5.2 B #7
+  // Golden vector PHASE0_VERIFIED_SPEC 5.2 B #7: explicit upstream sign +1 for (X, Y, -X)
   let a = @moons2.S2Point::from_raw(1.0, 0.0, 0.0)
   let b = @moons2.S2Point::from_raw(0.0, 1.0, 0.0)
   let c = @moons2.S2Point::from_raw(-1.0, 0.0, 0.0)
-  let s_abc = @moons2.sign(a, b, c)
-  assert_true(s_abc == 1 || s_abc == -1)
-  assert_eq(@moons2.sign(b, c, a), s_abc)
-  assert_eq(@moons2.sign(c, a, b), s_abc)
-  assert_eq(@moons2.sign(b, a, c), -s_abc)
-  assert_eq(@moons2.sign(a, c, b), -s_abc)
-  assert_eq(@moons2.sign(c, b, a), -s_abc)
+  assert_eq(@moons2.sign(a, b, c), 1)
+  assert_eq(@moons2.sign(b, c, a), 1)
+  assert_eq(@moons2.sign(c, a, b), 1)
+  assert_eq(@moons2.sign(b, a, c), -1)
+  assert_eq(@moons2.sign(a, c, b), -1)
+  assert_eq(@moons2.sign(c, b, a), -1)
   assert_eq(@moons2.sign(a, a, b), 0)
   assert_eq(@moons2.sign(a, b, b), 0)
   assert_eq(@moons2.sign(a, b, a), 0)
+
+  // Deeper SoS cascade fixtures (terms 2, 3, 5, 6, 8) with explicit upstream signs:
+  // Term 2: (b x c).y on sorted (-1,0,0) < (0,0,1) < (1,0,0) -> (0,0,1) x (1,0,0) = (0,+1,0) => +1
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(-1.0, 0.0, 0.0),
+      @moons2.S2Point::from_raw(0.0, 0.0, 1.0),
+      @moons2.S2Point::from_raw(1.0, 0.0, 0.0),
+    ),
+    1,
+  )
+  // Term 3: (b x c).x on sorted (0,-1,0) < (0,0,1) < (0,1,0) -> (0,0,1) x (0,1,0) = (-1,0,0) => -1
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(0.0, -1.0, 0.0),
+      @moons2.S2Point::from_raw(0.0, 0.0, 1.0),
+      @moons2.S2Point::from_raw(0.0, 1.0, 0.0),
+    ),
+    -1,
+  )
+  // Term 5: c.x on proportional (-3,-3,-3) < (1,1,1) < (2,2,2) => +1
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(-3.0, -3.0, -3.0),
+      @moons2.S2Point::from_raw(1.0, 1.0, 1.0),
+      @moons2.S2Point::from_raw(2.0, 2.0, 2.0),
+    ),
+    1,
+  )
+  // Term 6: -c.y on (0,-1,0) < (0,1,0) < (0,2,0) => -1
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(0.0, -1.0, 0.0),
+      @moons2.S2Point::from_raw(0.0, 1.0, 0.0),
+      @moons2.S2Point::from_raw(0.0, 2.0, 0.0),
+    ),
+    -1,
+  )
+  // Term 8: c.z on (0,0,-1) < (0,0,1) < (0,0,2) => +1
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(0.0, 0.0, -1.0),
+      @moons2.S2Point::from_raw(0.0, 0.0, 1.0),
+      @moons2.S2Point::from_raw(0.0, 0.0, 2.0),
+    ),
+    1,
+  )
 
   // Deep cancellation (>106 bits) where double-double fails, exact dyadic BigInt succeeds
   let eps40 = @math.scalbn(1.0, -40)
@@ -688,14 +771,33 @@ test "coplanar SoS sign invariance & exact dyadic cancellation determinant" {
   assert_eq(@moons2.sign(p0, p1, p2), 1)
   assert_eq(@moons2.sign(p0, p2, p1), -1)
 
-  // Proportional collinear points -> exact det == 0, SoS cyclic & antisymmetric
-  let z0 = @moons2.S2Point::from_raw(1.0, 1.0, 1.0)
-  let z1 = @moons2.S2Point::from_raw(2.0, 2.0, 2.0)
-  let z2 = @moons2.S2Point::from_raw(-3.0, -3.0, -3.0)
-  let sz = @moons2.sign(z0, z1, z2)
-  assert_true(sz == 1 || sz == -1)
-  assert_eq(@moons2.sign(z1, z2, z0), sz)
-  assert_eq(@moons2.sign(z1, z0, z2), -sz)
+  // Mixed huge exponent + subnormal exact determinant
+  let sub = @math.scalbn(1.0, -1074)
+  let huge = @math.scalbn(1.0, 500)
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(huge, 0.0, 0.0),
+      @moons2.S2Point::from_raw(0.0, sub, 0.0),
+      @moons2.S2Point::from_raw(0.0, 0.0, sub),
+    ),
+    1,
+  )
+  assert_eq(
+    @moons2.sign(
+      @moons2.S2Point::from_raw(huge, 0.0, 0.0),
+      @moons2.S2Point::from_raw(0.0, 0.0, sub),
+      @moons2.S2Point::from_raw(0.0, sub, 0.0),
+    ),
+    -1,
+  )
+
+  // Non-finite rejection in both sign and expensive_sign (audit finding #12)
+  let inf_p = @moons2.S2Point::from_raw(@double.infinity, 0.0, 0.0)
+  let nan_p = @moons2.S2Point::from_raw(@double.not_a_number, 0.0, 0.0)
+  let z_axis = @moons2.S2Point::from_raw(0.0, 0.0, 1.0)
+  assert_eq(@moons2.expensive_sign(inf_p, b, z_axis), 0)
+  assert_eq(@moons2.expensive_sign(nan_p, b, z_axis), 0)
+  assert_eq(@moons2.sign(inf_p, b, z_axis), 0)
 }
 
 ///|
@@ -718,11 +820,22 @@ test "robust_cross_prod, crossing_sign, vertex_crossing, get_intersection & turn
   assert_close(r_eq.dot(x), 0.0, 1.0e-15)
   assert_true(r_eq.norm() > 0.99)
 
-  // Antipodal points -> antisymmetric and orthogonal
+  // Antipodal points -> normalizable, exact orientation & antisymmetric (audit findings #4, #16)
   let r_anti_1 = @moons2.robust_cross_prod(x, x.neg())
   let r_anti_2 = @moons2.robust_cross_prod(x.neg(), x)
+  assert_true(r_anti_1.norm2() > 0.0)
   assert_close(r_anti_1.dot(x), 0.0, 1.0e-15)
+  assert_eq(r_anti_1.normalize(), y.neg())
   assert_eq(r_anti_1, r_anti_2.neg())
+  // Near-axis unit antipodes with t = 2^-600 (audit finding #4 counterexample)
+  let tiny_t = @math.scalbn(1.0, -600)
+  let na_a = @moons2.S2Point::from_raw(-tiny_t, 0.0, -1.0)
+  let na_b = @moons2.S2Point::from_raw(tiny_t, 0.0, 1.0)
+  let r_na_1 = @moons2.robust_cross_prod(na_a, na_b)
+  let r_na_2 = @moons2.robust_cross_prod(na_b, na_a)
+  assert_true(r_na_1.norm2() > 0.0)
+  assert_eq(r_na_1.normalize(), y)
+  assert_eq(r_na_1, r_na_2.neg())
 
   // Proper edge crossing & intersection
   let a0 = @moons2.S2Point::from_raw(-1.0, 0.0, 1.0).normalize()
@@ -955,7 +1068,7 @@ test "S2Point, S2LatLng, 6-face frames, quadratic projection & metrics" {
 test "S2Cell bounds (cap, rect incl. poles & antimeridian) and exact distances" {
   let test_tokens = [
     "1", "3", "5", "7", "9", "b", "808fbb", "35f053", "500001", "b00001", "6fffff",
-    "700001", "000001",
+    "700001", "000001", "808fba02798e1a27", "0800000000000007",
   ]
   for idx = 0; idx < test_tokens.length(); idx = idx + 1 {
     let id = match @moons2.S2CellId::from_token(test_tokens[idx]) {
@@ -969,20 +1082,28 @@ test "S2Cell bounds (cap, rect incl. poles & antimeridian) and exact distances" 
     assert_true(cell.contains_point(center))
     assert_true(
       @moons2.S1ChordAngle::between_points(cap.center, center).length2 <=
-      cap.radius.length2 + 1.0e-14,
+      cap.radius.length2,
     )
     let center_ll = @moons2.S2LatLng::from_point(center)
     assert_true(rect.lat.contains_point(center_ll.lat.radians))
     assert_true(rect.lng.contains_point(center_ll.lng.radians))
     for k = 0; k < 4; k = k + 1 {
       let v = cell.get_vertex(k)
+      // Exact vertex containment in bounding cap with zero fudge (audit finding #17)
       assert_true(
         @moons2.S1ChordAngle::between_points(cap.center, v).length2 <=
-        cap.radius.length2 + 1.0e-14,
+        cap.radius.length2,
       )
       let vll = @moons2.S2LatLng::from_point(v)
       assert_true(rect.lat.contains_point(vll.lat.radians))
       assert_true(rect.lng.contains_point(vll.lng.radians))
+      // Edge midpoint also contained in cell, cap, and rect
+      let mid = v.add(cell.get_vertex((k + 1) & 3)).normalize()
+      assert_true(cell.contains_point(mid))
+      assert_true(
+        @moons2.S1ChordAngle::between_points(cap.center, mid).length2 <=
+        cap.radius.length2,
+      )
     }
     assert_eq(cell.get_distance_to_point(center), @moons2.S1ChordAngle::zero())
     assert_true(cell.get_boundary_distance_to_point(center).length2 > 0.0)
@@ -991,7 +1112,7 @@ test "S2Cell bounds (cap, rect incl. poles & antimeridian) and exact distances" 
       assert_close(
         cell.get_distance_to_cell(@moons2.S2Cell::from_id(nbrs[k])).length2,
         0.0,
-        1.0e-14,
+        1.0e-28,
       )
     }
   }
@@ -1091,4 +1212,167 @@ test "additional invariants: from_face_pos_level, approx_area, inward edges, ver
   assert_true(region.contains_cell(cell_l10))
   assert_true(region.may_intersect(cell_l10))
   assert_eq(region.get_cell_union_bound(), [cell_l10.id])
+}
+
+///|
+test "audit regressions: P0 blockers #1-#4 (get_u_norm, S1Interval sentinels, S2Cell::contains_point, antipodal cross)" {
+  // Finding #1: Google S2 GetUNorm points in -u direction (u*W - U) for all 6 faces
+  assert_eq(
+    @moons2.get_u_norm(0, 0.0),
+    @moons2.S2Point::from_raw(0.0, -1.0, 0.0),
+  )
+  for f = 0; f < 6; f = f + 1 {
+    let u_axis = @moons2.get_u_axis(f)
+    let w_axis = @moons2.get_norm(f)
+    let expected = w_axis.mul(0.25).sub(u_axis)
+    assert_eq(@moons2.get_u_norm(f, 0.25), expected)
+    // Verify S2Cell::get_edge_raw remains strictly inward-pointing for all 4 edges
+    let cell = @moons2.S2Cell::from_face(f)
+    let center = cell.get_center()
+    for k = 0; k < 4; k = k + 1 {
+      assert_true(cell.get_edge_raw(k).dot(center) > 0.0)
+    }
+  }
+
+  // Finding #2: S1Interval sentinels use exact endpoint equality, avoiding rounded subtraction
+  let p = @math.PI
+  let delta = @math.scalbn(1.0, -51)
+  let q = -p + delta
+  let i_int = @moons2.S1Interval::new(p, q)
+  assert_false(i_int.is_empty())
+  assert_false(i_int.is_full())
+  assert_true(i_int.is_inverted())
+  assert_true(i_int.contains_point(p))
+  assert_close(i_int.length(), delta, 1.0e-30)
+  let j_int = @moons2.S1Interval::new(q, p)
+  assert_false(j_int.is_full())
+  assert_false(j_int.is_empty())
+  assert_false(j_int.interior_contains_point(q))
+  // 2*pi - 2^-51 rounds to 2*pi in binary64 (half-ULP tie to even), whereas 2*pi - 2^-50 is strictly < 2*pi
+  assert_true(j_int.length() <= 2.0 * @math.PI)
+  let j_int_2 = @moons2.S1Interval::new(-p + @math.scalbn(1.0, -50), p)
+  assert_false(j_int_2.is_full())
+  assert_true(j_int_2.length() < 2.0 * @math.PI)
+
+  // Finding #3: S2Cell::from_point(p).contains_point(p) invariant on exact 1-ULP boundary witness
+  let witness_p = @moons2.S2Point::from_raw(1.0, -0.9999999975164732, 0.0)
+  let witness_cell = @moons2.S2Cell::from_point(witness_p)
+  assert_eq(witness_cell.id.to_token(), "0800000000000007")
+  assert_true(witness_cell.contains_point(witness_p))
+  // Also test normalized version
+  let witness_unit = witness_p.normalize()
+  assert_true(
+    @moons2.S2Cell::from_point(witness_unit).contains_point(witness_unit),
+  )
+}
+
+///|
+test "audit regressions: P1 majors #5-#14 and P2 #16" {
+  // Finding #5: point_to_edge_distance full accuracy near 90 deg
+  let t30 = @math.scalbn(1.0, -30)
+  let e_a = @moons2.S2Point::from_raw(1.0, 0.0, 0.0)
+  let e_b = @moons2.S2Point::from_raw(0.0, 1.0, 0.0)
+  let near_pole = @moons2.S2Point::from_raw(t30, t30, 1.0).normalize()
+  let d_near90 = @moons2.point_to_edge_distance(near_pole, e_a, e_b)
+  assert_close(d_near90.length2, 1.999999997365822, 1.0e-13)
+
+  // Finding #6: subnormal & huge vector normalization in S2Point::new and S2Point::normalize
+  let sub1 = @math.scalbn(1.0, -537)
+  let sub2 = @math.scalbn(1.0, -538)
+  match @moons2.S2Point::new(sub1, sub2, 0.0) {
+    Ok(u) => {
+      assert_true(u.is_unit())
+      assert_close(u.x, 0.8944271909999159, 1.0e-15)
+      assert_close(u.y, 0.4472135954999579, 1.0e-15)
+    }
+    Err(_) => fail("subnormal S2Point::new should succeed")
+  }
+  assert_eq(
+    @moons2.S2Point::from_raw(1.0e308, 0.0, 0.0).normalize(),
+    @moons2.S2Point::from_raw(1.0, 0.0, 0.0),
+  )
+  assert_eq(
+    @moons2.S2Point::from_raw(@math.scalbn(1.0, -600), 0.0, 0.0).normalize(),
+    @moons2.S2Point::from_raw(1.0, 0.0, 0.0),
+  )
+
+  // Finding #7: exact S1ChordAngle::get_s2_point_constructor_max_error
+  assert_close(
+    @moons2.S1ChordAngle::right().get_s2_point_constructor_max_error(),
+    1.9984014443252826e-15,
+    1.0e-28,
+  )
+  assert_close(
+    @moons2.S1ChordAngle::zero().get_s2_point_constructor_max_error(),
+    16.0 * @moons2.DBL_EPSILON * @moons2.DBL_EPSILON,
+    1.0e-40,
+  )
+
+  // Finding #8: R1Interval equality treats all empty intervals as equal
+  assert_eq(@moons2.R1Interval::new(2.0, 1.0), @moons2.R1Interval::empty())
+  let disjoint_inter = @moons2.R1Interval::new(0.0, 1.0).intersection(
+    @moons2.R1Interval::new(3.0, 4.0),
+  )
+  assert_eq(disjoint_inter, @moons2.R1Interval::empty())
+
+  // Finding #9 & #10: S2LatLng::normalized non-finite -> invalid, IEEE remainder nearest-even preserving -pi
+  let inf_ll = @moons2.S2LatLng::from_radians(@double.infinity, 0.0).normalized()
+  assert_false(inf_ll.is_valid())
+  assert_eq(inf_ll, @moons2.S2LatLng::invalid())
+  let nan_ll = @moons2.S2LatLng::from_radians(0.0, @double.not_a_number).normalized()
+  assert_false(nan_ll.is_valid())
+  let neg_pi_ll = @moons2.S2LatLng::from_radians(0.0, -@math.PI).normalized()
+  assert_eq(neg_pi_ll.lng.radians, -@math.PI)
+  assert_eq(
+    @moons2.S2CellId::from_lat_lng(neg_pi_ll).to_token(),
+    "7000000000000001",
+  )
+  // Nearest-even tie checks on odd multiples of PI
+  assert_eq(
+    @moons2.S2LatLng::from_radians(0.0, 3.0 * @math.PI).normalized().lng.radians,
+    -@math.PI,
+  )
+  assert_eq(
+    @moons2.S2LatLng::from_radians(0.0, -3.0 * @math.PI).normalized().lng.radians,
+    @math.PI,
+  )
+  assert_eq(
+    @moons2.S2LatLng::from_radians(0.0, 5.0 * @math.PI).normalized().lng.radians,
+    @math.PI,
+  )
+  assert_eq(
+    @moons2.S2LatLng::from_radians(0.0, -5.0 * @math.PI).normalized().lng.radians,
+    -@math.PI,
+  )
+
+  // Finding #11: S2LatLng::from_point signed zero canonicalization
+  let p_pos_zero = @moons2.S2Point::from_raw(-1.0, 0.0, 0.0)
+  let p_neg_zero = @moons2.S2Point::from_raw(-1.0, -0.0, 0.0)
+  assert_eq(p_pos_zero, p_neg_zero)
+  assert_eq(
+    @moons2.S2LatLng::from_point(p_pos_zero),
+    @moons2.S2LatLng::from_point(p_neg_zero),
+  )
+  assert_eq(@moons2.S2LatLng::from_point(p_neg_zero).lng.radians, @math.PI)
+  assert_eq(
+    @moons2.S2LatLng::from_point(@moons2.S2Point::from_raw(-0.0, -0.0, 1.0)).lng.radians,
+    0.0,
+  )
+
+  // Finding #13: S2Point::is_unit strict 5*DBL_EPSILON threshold
+  let not_unit = @moons2.S2Point::from_raw(
+    1.0 + @math.scalbn(1.0, -47),
+    0.0,
+    0.0,
+  )
+  assert_false(not_unit.is_unit())
+
+  // Finding #14: S2LatLng::get_distance exact upstream Haversine parity
+  let d_qtr = @moons2.S2LatLng::from_radians(0.0, 0.0).get_distance(
+    @moons2.S2LatLng::from_radians(0.0, @math.PI / 2.0),
+  )
+  assert_close(d_qtr.radians(), 1.5707963267948963, 1.0e-15)
+
+  // Finding #16: vertex_crossing reversed identical edge (a == d && b == c) returns true
+  assert_true(@moons2.vertex_crossing(e_a, e_b, e_b, e_a))
 }
