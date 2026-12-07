@@ -335,39 +335,30 @@ try {
   const pole2D = await page.evaluate(() => {
     const canvas = document.getElementById("globe-canvas");
     const rect = canvas.getBoundingClientRect();
-    const m = window.__MOONS2_STUDIO__.getGlobeMetrics();
-    const pt89 = window.__MOONS2_STUDIO__.latLngToScreen(89, 20);
-    const ctx = canvas.getContext("2d");
-    const sx = Math.round(rect.width * 0.5 * m.dpr);
-    const sy = Math.round(12 * m.dpr);
-    const topPx = Array.from(ctx.getImageData(sx, sy, 1, 1).data);
-    const probe = document.createElement("canvas");
-    probe.width = 1;
-    probe.height = 1;
-    const pctx = probe.getContext("2d");
-    pctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--globe-space").trim();
-    pctx.fillRect(0, 0, 1, 1);
-    const spacePx = Array.from(pctx.getImageData(0, 0, 1, 1).data);
+    const presetRect = document.querySelector(".preset-bar").getBoundingClientRect();
+    const presetBottomInCanvas = presetRect.bottom - rect.top;
+    const pt90 = window.__MOONS2_STUDIO__.latLngToScreen(90, 20);
+    const pt78 = window.__MOONS2_STUDIO__.latLngToScreen(78, 20);
     return {
       height: rect.height,
-      pt89,
-      topPx,
-      spacePx,
+      presetBottomInCanvas,
+      pt90,
+      pt78,
       hudZoom: document.getElementById("hud-zoom")?.textContent?.trim(),
     };
   });
-  assert.equal(pole2D.hudZoom, "1.75×", `North Pole 2D should fit to 1.75× (not trap at Fiji zoom), got ${pole2D.hudZoom}`);
-  assert.ok(
-    pole2D.pt89 && pole2D.pt89[1] >= 0 && pole2D.pt89[1] < pole2D.height * 0.15,
-    `North Pole 2D lat=89 should sit near top without blank void, got y=${pole2D.pt89?.[1]} / ${pole2D.height}`
+  assert.equal(
+    pole2D.hudZoom,
+    "1.00×",
+    `North Pole 2D should fit to 1.00× (not trap at Fiji zoom), got ${pole2D.hudZoom}`
   );
-  const poleTopDiff =
-    Math.abs(pole2D.topPx[0] - pole2D.spacePx[0]) +
-    Math.abs(pole2D.topPx[1] - pole2D.spacePx[1]) +
-    Math.abs(pole2D.topPx[2] - pole2D.spacePx[2]);
   assert.ok(
-    poleTopDiff > 3,
-    `North Pole 2D top edge exposed empty space void (top=${pole2D.topPx}, space=${pole2D.spacePx})`
+    pole2D.pt90 && pole2D.pt90[1] >= pole2D.presetBottomInCanvas + 16,
+    `North Pole 2D lat=90 (y=${pole2D.pt90?.[1]?.toFixed(1)}) must clear floating preset bar (bottom=${pole2D.presetBottomInCanvas.toFixed(1)})`
+  );
+  assert.ok(
+    pole2D.pt78 && pole2D.pt78[1] < pole2D.height * 0.5,
+    `North Pole 2D cap band should stay cleanly visible in upper canvas, got y=${pole2D.pt78?.[1]?.toFixed(1)}`
   );
 
   // 5b. #1: Real 300px drag + release rotational inertia drift on 3D globe
@@ -534,7 +525,7 @@ try {
     "Fiji GeoJSON missing seam-safe s2_id_order_path feature (#14)"
   );
 
-  // 9b. #4: Custom geometry URL reload restoration
+  // 9b. #4 & #43 P2-3: Custom geometry URL reload restoration (fitted zoom on 10 km cap + missing-rings polygon honesty)
   await navigate(driver, `${webSrv.url}?custom=1&mode=rect&swLat=10&swLng=100&neLat=20&neLng=115&lang=en`);
   await waitForFn(
     driver,
@@ -546,6 +537,44 @@ try {
   assert.equal(restoredCustom.region.swLat, 10);
   assert.equal(restoredCustom.region.neLng, 115);
   assert.ok(restoredCustom.cellCount > 0, "Restored custom rect must produce non-empty covering");
+
+  await navigate(driver, `${webSrv.url}?custom=1&mode=cap&lat=37.422&lng=-122.0841&radiusKm=10&lang=en`);
+  await waitForFn(
+    driver,
+    () => window.__MOONS2_STUDIO__ && window.__MOONS2_STUDIO__.getState().engineStatus === "wasm"
+  );
+  await sleep(580);
+  const customCapRadius = await page.evaluate(() => {
+    const c = window.__MOONS2_STUDIO__.latLngToScreen(37.422, -122.0841);
+    const e = window.__MOONS2_STUDIO__.latLngToScreen(37.422 + 10 / 111.32, -122.0841);
+    return c && e ? Math.hypot(e[0] - c[0], e[1] - c[1]) : 0;
+  });
+  assert.ok(
+    customCapRadius >= 40,
+    `Restored 10 km custom cap must auto-fit camera zoom (>= 40 px radius), got ${customCapRadius.toFixed(1)} px`
+  );
+
+  await navigate(driver, `${webSrv.url}?custom=1&mode=polygon&lang=en`);
+  await waitForFn(
+    driver,
+    () => window.__MOONS2_STUDIO__ && window.__MOONS2_STUDIO__.getState().engineStatus === "wasm"
+  );
+  const brokenPolyState = await page.evaluate(() => window.__MOONS2_STUDIO__.getState());
+  assert.equal(
+    brokenPolyState.isCustomGeometry,
+    false,
+    "Polygon URL without rings must fall back cleanly to preset instead of marking preset as custom"
+  );
+
+  // 9c. #43 P2-1: Direct load on zoomed-in presets (googleplex x3, beijing) must never throw IndexSizeError
+  for (const preset of ["googleplex", "googleplex", "googleplex", "beijing"]) {
+    await navigate(driver, `${webSrv.url}?preset=${preset}&lang=en`);
+    await waitForFn(
+      driver,
+      () => window.__MOONS2_STUDIO__ && window.__MOONS2_STUDIO__.getState().engineStatus === "wasm"
+    );
+    await sleep(120);
+  }
 
   assert.equal(consoleErrors.length, 0, `Console errors during live session: ${consoleErrors.join("; ")}`);
   assert.equal(pageErrors.length, 0, `Page errors during live session: ${pageErrors.join("; ")}`);
@@ -592,9 +621,13 @@ try {
   const pendingUi = await page.evaluate(() => ({
     badge: document.getElementById("engine-badge")?.textContent?.trim(),
     exportDisabled: document.getElementById("btn-export-geojson")?.disabled,
+    statCells: document.getElementById("stat-cells")?.textContent?.trim(),
+    statRatio: document.getElementById("stat-ratio")?.textContent?.trim(),
   }));
   assert.equal(pendingUi.badge, "Engine pending");
   assert.equal(pendingUi.exportDisabled, true, "Export GeoJSON must be disabled when engine is pending (B13)");
+  assert.equal(pendingUi.statCells, "—", "Pending summary cells should display em-dash placeholder");
+  assert.equal(pendingUi.statRatio, "—", "Pending summary ratio should display em-dash placeholder");
 
   serverMode = "corrupt_wasm";
   await navigate(driver, baseUrl);

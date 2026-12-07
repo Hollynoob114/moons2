@@ -92,9 +92,9 @@ const I18N = {
     "summary.queryTime": "Total query time",
     "summary.loading": "Loading",
     "summary.pending": "Pending",
-    "summary.unavailable": "−",
+    "summary.unavailable": "—",
     "summary.editing": "Editing",
-    "summary.error": "−",
+    "summary.error": "—",
     "verify.provenExterior": "Proven exterior",
     "verify.provenInterior": "Proven interior",
     "verify.sampledPass": "Sampled ({n})",
@@ -223,9 +223,9 @@ const I18N = {
     "summary.queryTime": "总查询耗时",
     "summary.loading": "加载中",
     "summary.pending": "待连接",
-    "summary.unavailable": "−",
+    "summary.unavailable": "—",
     "summary.editing": "编辑中",
-    "summary.error": "−",
+    "summary.error": "—",
     "verify.provenExterior": "外部严格校验",
     "verify.provenInterior": "内部严格校验",
     "verify.sampledPass": "抽样通过（{n}）",
@@ -301,7 +301,7 @@ const PRESETS = Object.freeze({
     mode: "cap",
     region: { type: "cap", lat: 90.0, lng: 0.0, radiusKm: 1350 },
     coverer: { maxCells: 24, minLevel: 2, maxLevel: 10, interior: false },
-    camera: { lat: 86.0, lng: 20.0, zoom: 1.04, zoom2d: 1.75 },
+    camera: { lat: 86.0, lng: 20.0, zoom: 1.04, zoom2d: 1.0 },
   },
   trans_pacific: {
     id: "trans_pacific",
@@ -755,14 +755,13 @@ class MoonS2Studio {
     this.region = cloneRegion(initial.region);
     let initialCamera = initial.camera;
 
-    // #4: Restore custom URL geometry & mode cleanly on page reload.
+    // #4: Restore custom URL geometry & mode cleanly on page reload with fitted zoom.
     const restored = this._restoreCustomFromUrl(params);
     if (restored) {
       this.isCustomGeometry = true;
       this.mode = restored.mode;
       this.region = restored.region;
-      const [cLat, cLng] = this._currentRegionCenter();
-      initialCamera = { lat: cLat, lng: cLng, zoom: 2.2, zoom2d: 2.2 };
+      initialCamera = this._computeCameraForRegion(this.region);
     }
 
     this.coverer = {
@@ -894,15 +893,73 @@ class MoonS2Studio {
             return { mode, region: { type: "polygon", rings: parsed } };
           }
         } catch {
-          // Fall through to default safe polygon
+          return null;
         }
       }
-      return {
-        mode,
-        region: cloneRegion(PRESETS.ring_harbor.region),
-      };
+      // Never silently substitute Ring Harbor while keeping isCustomGeometry=true.
+      return null;
     }
     return { mode: "inspect", region: cloneRegion(PRESETS[this.presetId].region) };
+  }
+
+  _computeCameraForRegion(region) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const DEG = Math.PI / 180;
+    const fitFromAngularRadius = (lat, lng, angularRad) => {
+      const safeRad = Math.max(0.0005, angularRad);
+      const zoom = clamp(0.24 / safeRad, 1.04, 240);
+      const isPolar = Math.abs(lat) + angularRad / DEG >= 75;
+      const zoom2d = isPolar ? 1.0 : clamp((0.08 * Math.PI) / safeRad, 1.0, 60);
+      return { lat: clamp(lat, -89.5, 89.5), lng: wrapLng(lng), zoom, zoom2d };
+    };
+    if (!region) return { lat: 86, lng: 20, zoom: 1.04, zoom2d: 1.0 };
+    if (region.type === "cap") {
+      return fitFromAngularRadius(region.lat, region.lng, Math.max(1, region.radiusKm) / 6371.01);
+    }
+    if (region.type === "rect") {
+      const midLat = (region.swLat + region.neLat) * 0.5;
+      let spanLng = region.neLng - region.swLng;
+      if (spanLng < 0) spanLng += 360;
+      const midLng = wrapLng(region.swLng + spanLng * 0.5);
+      const latHalf = Math.max(0.1, (region.neLat - region.swLat) * 0.5) * DEG;
+      const lngHalf = Math.max(0.1, spanLng * 0.5 * Math.cos(midLat * DEG)) * DEG;
+      return fitFromAngularRadius(midLat, midLng, Math.hypot(latHalf, lngHalf));
+    }
+    if (region.type === "route") {
+      const a = latLngToXyz(region.aLat, region.aLng);
+      const b = latLngToXyz(region.bLat, region.bLng);
+      const sx = a[0] + b[0];
+      const sy = a[1] + b[1];
+      const sz = a[2] + b[2];
+      const sl = Math.hypot(sx, sy, sz);
+      const mid = sl > 1e-6 ? xyzToLatLng([sx / sl, sy / sl, sz / sl]) : [region.aLat, region.aLng];
+      const dotAB = clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1);
+      const halfArc = Math.acos(dotAB) * 0.5 + Math.max(1, region.corridorKm) / 6371.01;
+      return fitFromAngularRadius(mid[0], mid[1], halfArc);
+    }
+    if (region.type === "polygon" && region.rings && region.rings[0] && region.rings[0].length) {
+      const outer = region.rings[0];
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      const pts = outer.map(([la, ln]) => latLngToXyz(la, ln));
+      for (const p of pts) {
+        sx += p[0];
+        sy += p[1];
+        sz += p[2];
+      }
+      const sl = Math.hypot(sx, sy, sz) || 1;
+      const cXyz = [sx / sl, sy / sl, sz / sl];
+      const [cLat, cLng] = xyzToLatLng(cXyz);
+      let maxAng = 0.01;
+      for (const p of pts) {
+        const d = clamp(p[0] * cXyz[0] + p[1] * cXyz[1] + p[2] * cXyz[2], -1, 1);
+        const ang = Math.acos(d);
+        if (ang > maxAng) maxAng = ang;
+      }
+      return fitFromAngularRadius(cLat, cLng, maxAng);
+    }
+    return { lat: 86, lng: 20, zoom: 1.04, zoom2d: 1.0 };
   }
 
   _initLang(params) {
@@ -1188,8 +1245,10 @@ class MoonS2Studio {
     });
 
     this.dom.btnResetView.addEventListener("click", () => {
-      const preset = PRESETS[this.presetId] || PRESETS.north_pole;
-      this.globe.resetView(preset.camera.lat, preset.camera.lng, preset.camera.zoom);
+      const cam = this.isCustomGeometry
+        ? this._computeCameraForRegion(this.region)
+        : (PRESETS[this.presetId] || PRESETS.north_pole).camera;
+      this.globe.resetView(cam.lat, cam.lng, cam.zoom);
     });
 
     this.dom.btnPauseCurve.addEventListener("click", () => {
@@ -1893,33 +1952,28 @@ class MoonS2Studio {
   }
 
   // B05 & B06: Honest non-coerced summary metrics and explicit verification states.
+  // Show a single em-dash placeholder in non-ok states instead of repeating state text across all 4 cells.
   _renderSummary() {
-    const setUnavailable = (labelKey) => {
-      const label = this.t(labelKey);
-      this.dom.statCells.textContent = label;
-      this.dom.statRatio.textContent = label;
-      this.dom.statArea.textContent = label;
-      this.dom.statVerified.textContent = label;
+    const setUnavailable = () => {
+      const dash = this.t("summary.unavailable");
+      this.dom.statCells.textContent = dash;
+      this.dom.statRatio.textContent = dash;
+      this.dom.statArea.textContent = dash;
+      this.dom.statVerified.textContent = dash;
       this.dom.statVerified.removeAttribute("data-verification-status");
-      this.dom.statQueryTime.textContent = this.t("summary.unavailable");
+      this.dom.statQueryTime.textContent = dash;
       this.dom.btnCopyTokens.disabled = true;
       this.dom.btnExportGeojson.disabled = true;
     };
 
-    if (this.queryState === "loading") {
-      setUnavailable("summary.loading");
-      return;
-    }
-    if (this.queryState === "pending") {
-      setUnavailable("summary.pending");
-      return;
-    }
-    if (this.queryState === "editing") {
-      setUnavailable("summary.editing");
-      return;
-    }
-    if (this.queryState === "error" || !this.lastResult) {
-      setUnavailable("summary.error");
+    if (
+      this.queryState === "loading" ||
+      this.queryState === "pending" ||
+      this.queryState === "editing" ||
+      this.queryState === "error" ||
+      !this.lastResult
+    ) {
+      setUnavailable();
       return;
     }
 
@@ -2105,8 +2159,22 @@ class MoonS2Studio {
           params.set("bLng", String(Number(this.region.bLng.toFixed(4))));
           params.set("corridorKm", String(this.region.corridorKm));
         } else if (this.region.type === "polygon") {
-          const serialized = JSON.stringify(this.region.rings);
-          if (serialized.length <= 1500) params.set("rings", serialized);
+          const roundRings = (digits) =>
+            JSON.stringify(
+              this.region.rings.map((ring) =>
+                ring.map(([la, ln]) => [Number(la.toFixed(digits)), Number(ln.toFixed(digits))])
+              )
+            );
+          let serialized = roundRings(4);
+          if (serialized.length > 3500) serialized = roundRings(3);
+          if (serialized.length <= 3500) {
+            params.set("rings", serialized);
+          } else {
+            // Do not emit an incomplete custom=1&mode=polygon URL that cannot round-trip.
+            params.delete("custom");
+            params.delete("mode");
+            params.set("preset", this.presetId);
+          }
         }
       }
       params.set("proj", this.projection);

@@ -1020,7 +1020,8 @@ export class GlobeRenderer {
     const forward = [cosLat * cosLng, cosLat * sinLng, sinLat];
     const right = [-sinLng, cosLng, 0];
     const up = cross(forward, right);
-    const radius = Math.min(this.width, this.height) * 0.42 * this.camera.zoom;
+    const safeZoom = Math.max(0.5, Number.isFinite(this.camera.zoom) ? this.camera.zoom : 1.0);
+    const radius = Math.max(1, Math.min(this.width, this.height) * 0.42 * safeZoom);
     return {
       forward,
       right,
@@ -1033,7 +1034,11 @@ export class GlobeRenderer {
 
   _get2DBaseBox() {
     const padX = Math.min(20, this.width * 0.04);
-    const padY = Math.min(44, this.height * 0.08);
+    // Reserve top/bottom clearance on desktop so 1.0x 2D polar presets never sit behind the floating preset bar.
+    const padY =
+      this.width >= 760
+        ? Math.max(56, Math.min(64, this.height * 0.09))
+        : Math.min(44, this.height * 0.08);
     const availW = Math.max(1, this.width - padX * 2);
     const availH = Math.max(1, this.height - padY * 2);
     const baseW = Math.min(availW, availH * 2);
@@ -1439,13 +1444,16 @@ export class GlobeRenderer {
 
   _stepPhysics(now, dt) {
     if (this.flyAnim) {
-      const t = Math.min(1, (now - this.flyAnim.start) / this.flyAnim.duration);
+      // Clamp t >= 0 (rAF timestamp can precede performance.now()) and interpolate zoom geometrically.
+      const t = Math.max(0, Math.min(1, (now - this.flyAnim.start) / this.flyAnim.duration));
       const ease = 1 - Math.pow(1 - t, 3);
       this.camera.lat = this.flyAnim.fromLat + (this.flyAnim.toLat - this.flyAnim.fromLat) * ease;
       this.camera.lng = wrapLng(
         this.flyAnim.fromLng + (this.flyAnim.toLng - this.flyAnim.fromLng) * ease
       );
-      this.camera.zoom = this.flyAnim.fromZoom + (this.flyAnim.toZoom - this.flyAnim.fromZoom) * ease;
+      const fromZ = Math.max(0.5, this.flyAnim.fromZoom);
+      const toZ = Math.max(0.5, this.flyAnim.toZoom);
+      this.camera.zoom = fromZ * Math.pow(toZ / fromZ, ease);
       if (this.callbacks.onZoomChange) this.callbacks.onZoomChange(this.camera.zoom);
       if (t >= 1) this.flyAnim = null;
     } else if (this.activePointerId === null && !this.reducedMotion && this.projection === "3d") {
@@ -1477,16 +1485,19 @@ export class GlobeRenderer {
     this._renderCount++;
     const ctx = this.ctx;
     ctx.save();
-    ctx.scale(this.dpr, this.dpr);
-    ctx.fillStyle = this.palette.space;
-    ctx.fillRect(0, 0, this.width, this.height);
+    try {
+      ctx.scale(this.dpr, this.dpr);
+      ctx.fillStyle = this.palette.space;
+      ctx.fillRect(0, 0, this.width, this.height);
 
-    if (this.projection === "3d") {
-      this._render3D(ctx);
-    } else {
-      this._render2D(ctx);
+      if (this.projection === "3d") {
+        this._render3D(ctx);
+      } else {
+        this._render2D(ctx);
+      }
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   // ---- 3D ORTHOGRAPHIC RENDERING ----
@@ -1730,8 +1741,9 @@ export class GlobeRenderer {
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // Coastlines: fill horizon-clipped interior, stroke ONLY genuine shoreline edges (B10, M12)
-    if (this.layers.coastlines) {
+    // Coastlines: fill horizon-clipped interior, stroke ONLY genuine shoreline edges (B10, M12).
+    // Hide ultra-coarse world coastlines above 40x zoom so local caps aren't cut by straight segments.
+    if (this.layers.coastlines && this.camera.zoom <= 40) {
       ctx.fillStyle = this.palette.land;
       ctx.strokeStyle = this.palette.coast;
       ctx.lineWidth = 1.05;
@@ -2129,8 +2141,9 @@ export class GlobeRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // Coastlines: fill closures separately from physical shoreline strokes (M12)
-    if (this.layers.coastlines) {
+    // Coastlines: fill closures separately from physical shoreline strokes (M12).
+    // Hide simplified world coastlines above 25x 2D zoom to avoid coarse straight segments.
+    if (this.layers.coastlines && this.pan2d.zoom <= 25) {
       ctx.fillStyle = this.palette.land;
       ctx.strokeStyle = this.palette.coast;
       ctx.lineWidth = 1.0;
