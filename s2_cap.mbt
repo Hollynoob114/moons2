@@ -196,7 +196,7 @@ pub fn S2Cap::approx_equals(
     self.radius.length2 >= MAX_CHORD_LENGTH2 - r2_err
   } else {
     self.center.angle(other.center) <= max_error &&
-    (self.radius.radians() - other.radius.radians()).abs() <= max_error
+    (self.radius.length2 - other.radius.length2).abs() <= max_error
   }
 }
 

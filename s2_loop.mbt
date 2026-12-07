@@ -148,6 +148,16 @@ pub fn S2Loop::from_points(
       }
     }
   }
+  // Check degenerate 180-degree foldbacks where adjacent edges overlap in reverse.
+  for i = 0; i < n; i = i + 1 {
+    let prev = pts[(i + n - 1) % n]
+    let curr = pts[i]
+    let next = pts[(i + 1) % n]
+    let ang = robust_cross_prod(curr, prev).angle(robust_cross_prod(next, curr))
+    if ang >= @math.PI - 1.0e-15 {
+      return Err(SelfIntersection((i + n - 1) % n, i))
+    }
+  }
   // Check non-adjacent edge self-intersections.
   for i = 0; i < n; i = i + 1 {
     let a0 = pts[i]

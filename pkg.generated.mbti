@@ -3,6 +3,7 @@ package "hollynoob114/moons2"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
 }
 
 // Values
@@ -20,6 +21,10 @@ pub const NUM_FACES : Int32 = 6
 
 pub fn angle_contains_vertex(S2Point, S2Point, S2Point) -> Bool
 
+pub fn api_cover_query(String) -> String
+
+pub fn api_inspect_point(Double, Double, Int32) -> String
+
 pub fn area(S2Point, S2Point, S2Point) -> Double
 
 pub fn avg_angle_span(Int32) -> Double
@@ -31,6 +36,22 @@ pub fn avg_diag(Int32) -> Double
 pub fn avg_edge(Int32) -> Double
 
 pub fn avg_width(Int32) -> Double
+
+pub fn cap_to_geojson(S2Cap, segments? : Int32) -> String
+
+pub fn cap_to_geojson_json(S2Cap, segments? : Int32) -> @json.Json
+
+pub fn cell_to_geojson_feature(S2Cell) -> String
+
+pub fn cell_to_geojson_feature_json(S2Cell) -> @json.Json
+
+pub fn cell_union_to_geojson(S2CellUnion) -> String
+
+pub fn cell_union_to_geojson_json(S2CellUnion) -> @json.Json
+
+pub fn cells_to_geojson(Array[S2CellId]) -> String
+
+pub fn cells_to_geojson_json(Array[S2CellId]) -> @json.Json
 
 pub fn classify_crossing(S2Point, S2Point, S2Point, S2Point) -> CrossingResult
 
@@ -64,6 +85,10 @@ pub fn get_v_norm(Int32, Double) -> S2Point
 
 pub fn ij_to_st_min(Int32) -> Double
 
+pub fn loop_to_geojson(S2Loop) -> String
+
+pub fn loop_to_geojson_json(S2Loop) -> @json.Json
+
 pub fn max_angle_span(Int32) -> Double
 
 pub fn max_area(Int32) -> Double
@@ -96,7 +121,21 @@ pub fn min_width(Int32) -> Double
 
 pub fn ordered_ccw(S2Point, S2Point, S2Point, S2Point) -> Bool
 
+pub fn parse_geojson_loop(String) -> Result[S2Loop, S2Error]
+
+pub fn parse_geojson_point(String) -> Result[S2Point, S2Error]
+
+pub fn parse_geojson_polygon(String) -> Result[S2Polygon, S2Error]
+
 pub fn point_to_edge_distance(S2Point, S2Point, S2Point) -> S1ChordAngle
+
+pub fn polygon_to_geojson(S2Polygon) -> String
+
+pub fn polygon_to_geojson_json(S2Polygon) -> @json.Json
+
+pub fn rect_to_geojson(S2LatLngRect) -> String
+
+pub fn rect_to_geojson_json(S2LatLngRect) -> @json.Json
 
 pub fn robust_cross_prod(S2Point, S2Point) -> S2Point
 
@@ -631,6 +670,25 @@ pub fn S2Polygon::is_empty(Self) -> Bool
 pub fn S2Polygon::may_intersect(Self, S2Cell) -> Bool
 pub fn S2Polygon::num_loops(Self) -> Int32
 pub impl S2Region for S2Polygon
+
+#derive(Eq, @debug.Debug)
+pub struct S2RegionCoverer {
+  options : CovererOptions
+}
+pub fn S2RegionCoverer::cover_cap(Self, S2Cap, interior? : Bool) -> Array[S2CellId]
+pub fn S2RegionCoverer::cover_loop(Self, S2Loop, interior? : Bool) -> Array[S2CellId]
+pub fn S2RegionCoverer::cover_polygon(Self, S2Polygon, interior? : Bool) -> Array[S2CellId]
+pub fn S2RegionCoverer::cover_polyline(Self, Array[S2Point], S1Angle, interior? : Bool) -> Array[S2CellId]
+pub fn S2RegionCoverer::cover_rect(Self, S2LatLngRect, interior? : Bool) -> Array[S2CellId]
+pub fn S2RegionCoverer::default() -> Self
+pub fn[R : S2Region] S2RegionCoverer::get_cell_union(Self, R) -> S2CellUnion
+pub fn[R : S2Region] S2RegionCoverer::get_covering(Self, R) -> Array[S2CellId]
+pub fn[R : S2Region] S2RegionCoverer::get_fast_covering(Self, R) -> Array[S2CellId]
+pub fn[R : S2Region] S2RegionCoverer::get_interior_cell_union(Self, R) -> S2CellUnion
+pub fn[R : S2Region] S2RegionCoverer::get_interior_covering(Self, R) -> Array[S2CellId]
+pub fn S2RegionCoverer::new(CovererOptions) -> Result[Self, S2Error]
+pub fn S2RegionCoverer::options(Self) -> CovererOptions
+pub fn S2RegionCoverer::true_max_level(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct UVRect {
