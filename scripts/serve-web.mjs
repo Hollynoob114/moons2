@@ -1,50 +1,42 @@
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  createWebServer,
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  DEFAULT_WEB_ROOT,
+} from "./static-server.mjs";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const webRoot = path.resolve(__dirname, "..", "web");
-const host = "127.0.0.1";
-const port = Number(process.env.PORT || 4174);
-
-const MIME = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".wasm": "application/wasm",
-  ".svg": "image/svg+xml",
-  ".json": "application/json; charset=utf-8",
-  ".geojson": "application/geo+json; charset=utf-8",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-};
-
-const server = http.createServer((req, res) => {
-  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-  const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const full = path.resolve(webRoot, rel);
-  if (full !== webRoot && !full.startsWith(webRoot + path.sep)) {
-    res.writeHead(403);
-    res.end("Forbidden");
-    return;
+function parsePort(raw) {
+  if (raw === undefined || raw === "") {
+    return DEFAULT_PORT;
   }
-  fs.readFile(full, (err, data) => {
-    if (err) {
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
-    const ext = path.extname(full).toLowerCase();
-    res.writeHead(200, {
-      "Content-Type": MIME[ext] || "application/octet-stream",
-      "Cache-Control": "no-store",
-    });
-    res.end(data);
-  });
+  if (!/^\d+$/.test(String(raw).trim())) {
+    throw new RangeError(`Invalid PORT environment variable: ${raw}`);
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0 || num > 65535) {
+    throw new RangeError(`PORT out of range [0, 65535]: ${raw}`);
+  }
+  return num;
+}
+
+const port = parsePort(process.env.PORT);
+const srv = createWebServer({
+  rootDir: DEFAULT_WEB_ROOT,
+  host: DEFAULT_HOST,
+  port,
 });
 
-server.listen(port, host, () => {
-  console.log(`MoonS2 Studio running at http://${host}:${port}/`);
-});
+const bound = await srv.listen(port);
+console.log(`MoonS2 Studio running at ${bound.url}`);
+
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  void bound.close().finally(() => {
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
