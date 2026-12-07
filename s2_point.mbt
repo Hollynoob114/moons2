@@ -29,8 +29,8 @@ pub fn S2Point::new(
     let sx = x / scale
     let sy = y / scale
     let sz = z / scale
-    let sn = (sx * sx + sy * sy + sz * sz).sqrt()
-    return Ok({ x: sx / sn, y: sy / sn, z: sz / sn, })
+    let inv = 1.0 / (sx * sx + sy * sy + sz * sz).sqrt()
+    return Ok({ x: sx * inv, y: sy * inv, z: sz * inv, })
   }
   if n2 == 0.0 {
     // Handle subnormal non-zero vectors whose squares underflow to 0.0.
@@ -41,11 +41,11 @@ pub fn S2Point::new(
     let sx = x / scale
     let sy = y / scale
     let sz = z / scale
-    let sn = (sx * sx + sy * sy + sz * sz).sqrt()
-    return Ok({ x: sx / sn, y: sy / sn, z: sz / sn, })
+    let inv = 1.0 / (sx * sx + sy * sy + sz * sz).sqrt()
+    return Ok({ x: sx * inv, y: sy * inv, z: sz * inv, })
   }
-  let n = n2.sqrt()
-  Ok({ x: x / n, y: y / n, z: z / n, })
+  let inv = 1.0 / n2.sqrt()
+  Ok({ x: x * inv, y: y * inv, z: z * inv, })
 }
 
 ///|
@@ -90,7 +90,8 @@ pub fn S2Point::normalize(self : S2Point) -> S2Point {
   if n == 0.0 {
     self
   } else {
-    { x: self.x / n, y: self.y / n, z: self.z / n, }
+    let inv = 1.0 / n
+    { x: self.x * inv, y: self.y * inv, z: self.z * inv, }
   }
 }
 

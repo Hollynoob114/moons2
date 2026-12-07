@@ -96,6 +96,8 @@ pub fn min_width(Int32) -> Double
 
 pub fn ordered_ccw(S2Point, S2Point, S2Point, S2Point) -> Bool
 
+pub fn point_to_edge_distance(S2Point, S2Point, S2Point) -> S1ChordAngle
+
 pub fn robust_cross_prod(S2Point, S2Point) -> S2Point
 
 pub fn si_ti_to_st(UInt32) -> Double
@@ -305,6 +307,32 @@ pub(all) struct S2Cell {
   orientation : Int32
   uv : UVRect
 }
+pub fn S2Cell::approx_area(Self) -> Double
+pub fn S2Cell::average_area(Self) -> Double
+pub fn S2Cell::children(Self) -> Array[Self]
+pub fn S2Cell::contains_cell(Self, Self) -> Bool
+pub fn S2Cell::contains_point(Self, S2Point) -> Bool
+pub fn S2Cell::exact_area(Self) -> Double
+pub fn S2Cell::from_face(Int32) -> Self
+pub fn S2Cell::from_id(S2CellId) -> Self
+pub fn S2Cell::from_id_checked(S2CellId) -> Result[Self, S2Error]
+pub fn S2Cell::from_lat_lng(S2LatLng) -> Self
+pub fn S2Cell::from_point(S2Point) -> Self
+pub fn S2Cell::get_bound_uv(Self) -> UVRect
+pub fn S2Cell::get_boundary_distance_to_point(Self, S2Point) -> S1ChordAngle
+pub fn S2Cell::get_cap_bound(Self) -> S2Cap
+pub fn S2Cell::get_center(Self) -> S2Point
+pub fn S2Cell::get_center_raw(Self) -> S2Point
+pub fn S2Cell::get_distance_to_cell(Self, Self) -> S1ChordAngle
+pub fn S2Cell::get_distance_to_edge(Self, S2Point, S2Point) -> S1ChordAngle
+pub fn S2Cell::get_distance_to_point(Self, S2Point) -> S1ChordAngle
+pub fn S2Cell::get_edge(Self, Int32) -> S2Point
+pub fn S2Cell::get_edge_raw(Self, Int32) -> S2Point
+pub fn S2Cell::get_rect_bound(Self) -> S2LatLngRect
+pub fn S2Cell::get_vertex(Self, Int32) -> S2Point
+pub fn S2Cell::get_vertex_raw(Self, Int32) -> S2Point
+pub fn S2Cell::may_intersect(Self, Self) -> Bool
+pub impl S2Region for S2Cell
 
 #derive(Compare, Eq, Hash, @debug.Debug)
 pub(all) struct S2CellId {
