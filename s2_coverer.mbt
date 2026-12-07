@@ -1,13 +1,25 @@
 ///|
 /// Google S2 best-first `S2RegionCoverer` matching `s2region_coverer.h` /
-/// `s2region_coverer.cc`, plus great-circle geodesic polyline corridor covering.
+/// `s2region_coverer.cc`, plus sound great-circle geodesic polyline corridor covering.
 ///
 /// Uses Google S2's exact heap priority:
 ///   `shift = 2 * level_mod`
 ///   `priority = -((((cell.level << shift) + num_children) << shift) + num_terminals)`
-/// with deterministic tie-breaking on ascending unsigned `S2CellId`, and exact
-/// refine rule:
-///   `interior || cell.level < min_level || num_children == 1 || result + queue + num_children <= max_cells`.
+/// with deterministic tie-breaking on ascending unsigned `S2CellId`, exact refine
+/// rule, canonical fast-covering ancestor merging, and independent work/output
+/// resource budgets returning `Err(ResourceLimit)`.
+
+///|
+/// Default maximum candidate-visit work budget for checked covering operations.
+pub const DEFAULT_COVERER_MAX_WORK : Int32 = 200000
+
+///|
+/// Default maximum output cell budget for checked covering operations.
+pub const DEFAULT_COVERER_MAX_OUTPUT_CELLS : Int32 = 100000
+
+///|
+/// Default maximum waypoints allowed in a polyline corridor.
+pub const MAX_POLYLINE_POINTS : Int32 = 4096
 
 ///|
 /// Validated best-first S2 region coverer configured by `CovererOptions`.
@@ -150,8 +162,25 @@ fn CandidateHeap::pop(self : CandidateHeap) -> QueueEntry {
 }
 
 // ============================================================================
-// Core Best-First Covering Engine
+// Core Best-First Covering Engine (With Independent Work & Output Budgets)
 // ============================================================================
+
+///|
+priv struct CovererBudget {
+  mut work : Int32
+  max_work : Int32
+  max_output_cells : Int32
+}
+
+///|
+fn CovererBudget::charge(self : CovererBudget) -> Result[Unit, S2Error] {
+  self.work = self.work + 1
+  if self.work > self.max_work {
+    Err(ResourceLimit)
+  } else {
+    Ok(())
+  }
+}
 
 ///|
 fn[R : S2Region] make_candidate(
@@ -160,9 +189,14 @@ fn[R : S2Region] make_candidate(
   min_level : Int32,
   true_max_level : Int32,
   interior : Bool,
-) -> CovererCandidate? {
+  budget : CovererBudget,
+) -> Result[CovererCandidate?, S2Error] {
+  match budget.charge() {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
   if !region.may_intersect(cell) {
-    return None
+    return Ok(None)
   }
   let mut is_terminal = false
   if cell.level >= min_level {
@@ -170,13 +204,13 @@ fn[R : S2Region] make_candidate(
       if region.contains_cell(cell) {
         is_terminal = true
       } else if cell.level >= true_max_level {
-        return None
+        return Ok(None)
       }
     } else if cell.level >= true_max_level || region.contains_cell(cell) {
       is_terminal = true
     }
   }
-  Some({ cell, is_terminal, children: [], })
+  Ok(Some({ cell, is_terminal, children: [], }))
 }
 
 ///|
@@ -188,22 +222,38 @@ fn[R : S2Region] expand_candidate_children(
   min_level : Int32,
   true_max_level : Int32,
   interior : Bool,
-) -> Int32 {
+  budget : CovererBudget,
+) -> Result[Int32, S2Error] {
   let rem = num_levels - 1
   let child_cells = cell.children()
   let mut num_terminals = 0
   for i = 0; i < child_cells.length(); i = i + 1 {
     let child_cell = child_cells[i]
     if rem > 0 {
+      match budget.charge() {
+        Err(e) => return Err(e)
+        Ok(_) => ()
+      }
       if region.may_intersect(child_cell) {
-        num_terminals = num_terminals +
+        let sub = match
           expand_candidate_children(
             region, candidate, child_cell, rem, min_level, true_max_level, interior,
-          )
+            budget,
+          ) {
+          Ok(k) => k
+          Err(e) => return Err(e)
+        }
+        num_terminals = num_terminals + sub
       }
     } else {
-      match
-        make_candidate(region, child_cell, min_level, true_max_level, interior) {
+      let opt = match
+        make_candidate(
+          region, child_cell, min_level, true_max_level, interior, budget,
+        ) {
+        Ok(c) => c
+        Err(e) => return Err(e)
+      }
+      match opt {
         Some(child_cand) => {
           candidate.children.push(child_cand)
           if child_cand.is_terminal {
@@ -214,7 +264,7 @@ fn[R : S2Region] expand_candidate_children(
       }
     }
   }
-  num_terminals
+  Ok(num_terminals)
 }
 
 ///|
@@ -228,58 +278,78 @@ fn[R : S2Region] add_candidate(
   interior : Bool,
   pq : CandidateHeap,
   result : Array[S2CellId],
-) -> Unit {
+  budget : CovererBudget,
+) -> Result[Unit, S2Error] {
   if candidate.is_terminal {
     if !interior || result.length() < max_cells {
+      if result.length() >= budget.max_output_cells {
+        return Err(ResourceLimit)
+      }
       result.push(candidate.cell.id)
     }
-    return
+    return Ok(())
   }
   let num_levels = if candidate.cell.level < min_level { 1 } else { level_mod }
-  let num_terminals = expand_candidate_children(
-    region,
-    candidate,
-    candidate.cell,
-    num_levels,
-    min_level,
-    true_max_level,
-    interior,
-  )
+  let num_terminals = match
+    expand_candidate_children(
+      region,
+      candidate,
+      candidate.cell,
+      num_levels,
+      min_level,
+      true_max_level,
+      interior,
+      budget,
+    ) {
+    Ok(k) => k
+    Err(e) => return Err(e)
+  }
   let num_children = candidate.children.length()
   if num_children == 0 {
-    return
+    return Ok(())
   }
   if !interior &&
     num_terminals == 1 << (2 * num_levels) &&
     candidate.cell.level >= min_level {
-    // All 4^num_levels children are terminal; emit the parent cell directly.
+    if result.length() >= budget.max_output_cells {
+      return Err(ResourceLimit)
+    }
     result.push(candidate.cell.id)
-    return
+    return Ok(())
+  }
+  if pq.length() >= budget.max_work {
+    return Err(ResourceLimit)
   }
   let shift = 2 * level_mod
   let priority = -((((candidate.cell.level << shift) + num_children) << shift) +
     num_terminals)
   pq.push({ priority, candidate, })
+  Ok(())
 }
 
 ///|
-fn[R : S2Region] S2RegionCoverer::get_covering_internal(
+fn[R : S2Region] S2RegionCoverer::get_covering_internal_checked(
   self : S2RegionCoverer,
   region : R,
   interior : Bool,
-) -> Array[S2CellId] {
+  max_work : Int32,
+  max_output_cells : Int32,
+) -> Result[Array[S2CellId], S2Error] {
+  if max_work < 1 || max_output_cells < 1 {
+    return Err(ResourceLimit)
+  }
   let min_level = self.options.min_level
   let level_mod = self.options.level_mod
   let max_cells = self.options.max_cells
   let true_max_level = self.true_max_level()
   let pq = CandidateHeap::new()
   let result : Array[S2CellId] = []
-  // Seed initial candidates (up to 4 vertex-neighbor cells if max_cells >= 4 and cap is small).
+  let budget : CovererBudget = { work: 0, max_work, max_output_cells, }
   let mut seeded = false
   if max_cells >= 4 {
     let cap = region.get_cap_bound()
     if cap.is_empty() {
-      return []
+      return Ok([])
     }
     if !cap.is_full() {
       let mut level = max_level_for_min_width(2.0 * cap.radius.radians())
@@ -298,19 +368,28 @@ fn[R : S2Region] S2RegionCoverer::get_covering_internal(
         let base = S2CellId::from_point(cap.center).vertex_neighbors(level)
         base.sort()
         for i = 0; i < base.length(); i = i + 1 {
-          match
+          let opt = match
             make_candidate(
               region,
               S2Cell::from_id(base[i]),
               min_level,
               true_max_level,
               interior,
+              budget,
             ) {
+            Ok(c) => c
+            Err(e) => return Err(e)
+          }
+          match opt {
             Some(cand) =>
-              add_candidate(
-                region, cand, min_level, true_max_level, level_mod, max_cells, interior,
-                pq, result,
-              )
+              match
+                add_candidate(
+                  region, cand, min_level, true_max_level, level_mod, max_cells,
+                  interior, pq, result, budget,
+                ) {
+                Ok(_) => ()
+                Err(e) => return Err(e)
+              }
             None => ()
           }
         }
@@ -320,24 +399,32 @@ fn[R : S2Region] S2RegionCoverer::get_covering_internal(
   }
   if !seeded {
     for face = 0; face < NUM_FACES; face = face + 1 {
-      match
+      let opt = match
         make_candidate(
           region,
           S2Cell::from_face(face),
           min_level,
           true_max_level,
           interior,
+          budget,
         ) {
+        Ok(c) => c
+        Err(e) => return Err(e)
+      }
+      match opt {
         Some(cand) =>
-          add_candidate(
-            region, cand, min_level, true_max_level, level_mod, max_cells, interior,
-            pq, result,
-          )
+          match
+            add_candidate(
+              region, cand, min_level, true_max_level, level_mod, max_cells, interior,
+              pq, result, budget,
+            ) {
+            Ok(_) => ()
+            Err(e) => return Err(e)
+          }
         None => ()
       }
     }
   }
-  // Best-first refinement loop.
   while !pq.is_empty() && (!interior || result.length() < max_cells) {
     let entry = pq.pop()
     let cand = entry.candidate
@@ -349,44 +436,91 @@ fn[R : S2Region] S2RegionCoverer::get_covering_internal(
     if should_refine {
       for i = 0; i < num_children; i = i + 1 {
         if !interior || result.length() < max_cells {
-          add_candidate(
-            region,
-            cand.children[i],
-            min_level,
-            true_max_level,
-            level_mod,
-            max_cells,
-            interior,
-            pq,
-            result,
-          )
+          match
+            add_candidate(
+              region,
+              cand.children[i],
+              min_level,
+              true_max_level,
+              level_mod,
+              max_cells,
+              interior,
+              pq,
+              result,
+              budget,
+            ) {
+            Ok(_) => ()
+            Err(e) => return Err(e)
+          }
         }
       }
     } else {
+      if result.length() >= budget.max_output_cells {
+        return Err(ResourceLimit)
+      }
       result.push(cand.cell.id)
     }
   }
   if result.length() == 0 {
-    return []
+    return Ok([])
   }
-  // Normalize to merge 4-sibling groups, then denormalize to strictly restore
-  // min_level and level_mod constraints without erasing them.
   let normalized = S2CellUnion::from_ids(result)
   if min_level > 0 || level_mod > 1 {
-    normalized.denormalize(min_level, level_mod)
+    normalized.denormalize_checked(
+      min_level,
+      level_mod,
+      max_cells=max_output_cells,
+    )
   } else {
-    normalized.cells
+    if normalized.cells.length() > max_output_cells {
+      return Err(ResourceLimit)
+    }
+    Ok(normalized.cells)
   }
 }
 
 ///|
+/// Checked exterior covering returning `Err(ResourceLimit)` if candidate visits
+/// exceed `max_work` or output cells exceed `max_output_cells`.
+///
+/// Matches Google S2 soft `max_cells` semantics: `min_level`, `level_mod`, and
+/// the number of intersected cube faces take precedence over `max_cells`.
+pub fn[R : S2Region] S2RegionCoverer::get_covering_checked(
+  self : S2RegionCoverer,
+  region : R,
+  max_work~ : Int32 = DEFAULT_COVERER_MAX_WORK,
+  max_output_cells~ : Int32 = DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+) -> Result[Array[S2CellId], S2Error] {
+  self.get_covering_internal_checked(region, false, max_work, max_output_cells)
+}
+
+///|
+/// Checked interior covering returning `Err(ResourceLimit)` if `max_work` or
+/// `max_output_cells` is exceeded. Every returned cell satisfies
+/// `region.contains_cell(cell) == true` and `len <= max_cells`.
+pub fn[R : S2Region] S2RegionCoverer::get_interior_covering_checked(
+  self : S2RegionCoverer,
+  region : R,
+  max_work~ : Int32 = DEFAULT_COVERER_MAX_WORK,
+  max_output_cells~ : Int32 = DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+) -> Result[Array[S2CellId], S2Error] {
+  self.get_covering_internal_checked(region, true, max_work, max_output_cells)
+}
+
+///|
 /// Computes a constrained exterior covering of `region` as sorted non-overlapping
-/// `S2CellId`s strictly honoring `min_level`, `max_level`, `level_mod`, and `max_cells`.
+/// `S2CellId`s. Enforces `min_level`, `max_level`, and `level_mod`; `max_cells`
+/// is a soft target (min-level and face count constraints take precedence,
+/// matching Google S2 `S2RegionCoverer`). For explicit resource-limit errors,
+/// use `get_covering_checked`.
 pub fn[R : S2Region] S2RegionCoverer::get_covering(
   self : S2RegionCoverer,
   region : R,
 ) -> Array[S2CellId] {
-  self.get_covering_internal(region, false)
+  match self.get_covering_checked(region) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
 }
 
 ///|
@@ -397,37 +531,157 @@ pub fn[R : S2Region] S2RegionCoverer::get_interior_covering(
   self : S2RegionCoverer,
   region : R,
 ) -> Array[S2CellId] {
-  self.get_covering_internal(region, true)
+  match self.get_interior_covering_checked(region) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
 }
 
 ///|
-/// Computes a fast coarse covering of `region` starting from `get_cell_union_bound()`
-/// and canonicalizing to respect `min_level`, `max_level`, and `level_mod`.
+/// Canonicalizes a covering per Google S2 `S2RegionCoverer::CanonicalizeCovering`:
+/// 1. Rounds every cell UP to a legal ancestor level (`<= true_max` and congruent
+///    to `min_level (mod level_mod)` whenever `level > min_level`).
+/// 2. Normalizes and restores `min_level` (budget-checked).
+/// 3. While `cells.length() > max_cells`, merges the adjacent pair having the
+///    deepest legal common ancestor `>= min_level`, replacing the entire covered
+///    range by that ancestor until budget is met or no legal merge exists.
+fn canonicalize_covering_checked(
+  raw : Array[S2CellId],
+  opts : CovererOptions,
+  max_output_cells : Int32,
+) -> Result[Array[S2CellId], S2Error] {
+  if raw.length() == 0 {
+    return Ok([])
+  }
+  let min_level = opts.min_level
+  let level_mod = opts.level_mod
+  let max_cells = opts.max_cells
+  let true_max = opts.max_level - (opts.max_level - min_level) % level_mod
+  // Step 1: round each cell UP to a legal ancestor level (never subdividing off-lattice!).
+  let rounded : Array[S2CellId] = []
+  for i = 0; i < raw.length(); i = i + 1 {
+    let id = raw[i]
+    if !id.is_valid() {
+      continue
+    }
+    let mut lvl = id.level()
+    if lvl > true_max {
+      lvl = true_max
+    }
+    if level_mod > 1 && lvl > min_level {
+      lvl = lvl - (lvl - min_level) % level_mod
+    }
+    if lvl < id.level() {
+      rounded.push(id.parent(lvl))
+    } else {
+      rounded.push(id)
+    }
+  }
+  // Step 2: normalize and restore min_level / level_mod constraints.
+  let normalized = S2CellUnion::from_ids(rounded)
+  let mut cells = if min_level > 0 || level_mod > 1 {
+    match
+      normalized.denormalize_checked(
+        min_level,
+        level_mod,
+        max_cells=max_output_cells,
+      ) {
+      Ok(arr) => arr
+      Err(e) => return Err(e)
+    }
+  } else {
+    if normalized.cells.length() > max_output_cells {
+      return Err(ResourceLimit)
+    }
+    normalized.cells
+  }
+  // Step 3: iteratively merge the best adjacent pair to its deepest legal common
+  // ancestor while over max_cells.
+  while cells.length() > max_cells {
+    let mut best_level = -1
+    let mut best_idx = -1
+    for i = 0; i + 1 < cells.length(); i = i + 1 {
+      match cells[i].common_ancestor_level(cells[i + 1]) {
+        None => ()
+        Some(raw_ca) => {
+          let mut ca = raw_ca
+          if level_mod > 1 && ca > min_level {
+            ca = ca - (ca - min_level) % level_mod
+          }
+          if ca >= min_level && ca > best_level {
+            best_level = ca
+            best_idx = i
+          }
+        }
+      }
+    }
+    if best_idx < 0 {
+      break
+    }
+    let ancestor = cells[best_idx].parent(best_level)
+    let next_cells : Array[S2CellId] = []
+    let mut inserted = false
+    for i = 0; i < cells.length(); i = i + 1 {
+      if ancestor.contains(cells[i]) {
+        if !inserted {
+          next_cells.push(ancestor)
+          inserted = true
+        }
+      } else {
+        next_cells.push(cells[i])
+      }
+    }
+    // Check if any newly formed 4-sibling group can legally merge without breaking constraints.
+    let re_norm = S2CellUnion::from_ids(next_cells)
+    let cand = if min_level > 0 || level_mod > 1 {
+      match
+        re_norm.denormalize_checked(
+          min_level,
+          level_mod,
+          max_cells=max_output_cells,
+        ) {
+        Ok(arr) => arr
+        Err(e) => return Err(e)
+      }
+    } else {
+      re_norm.cells
+    }
+    if cand.length() < cells.length() {
+      cells = cand
+    } else if next_cells.length() < cells.length() {
+      cells = next_cells
+    } else {
+      break
+    }
+  }
+  Ok(cells)
+}
+
+///|
+/// Checked fast covering starting from `get_cell_union_bound()`, rounding up to
+/// legal ancestors, and merging adjacent pairs toward `max_cells`.
+pub fn[R : S2Region] S2RegionCoverer::get_fast_covering_checked(
+  self : S2RegionCoverer,
+  region : R,
+  max_output_cells~ : Int32 = DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+) -> Result[Array[S2CellId], S2Error] {
+  canonicalize_covering_checked(
+    region.get_cell_union_bound(),
+    self.options,
+    max_output_cells,
+  )
+}
+
+///|
+/// Computes a fast coarse covering of `region` starting from `get_cell_union_bound()`,
+/// rounding up to legal ancestors, and merging adjacent pairs toward `max_cells`.
 pub fn[R : S2Region] S2RegionCoverer::get_fast_covering(
   self : S2RegionCoverer,
   region : R,
 ) -> Array[S2CellId] {
-  let bound = region.get_cell_union_bound()
-  if bound.length() == 0 {
-    return []
-  }
-  let true_max = self.true_max_level()
-  let adjusted : Array[S2CellId] = []
-  for i = 0; i < bound.length(); i = i + 1 {
-    let id = bound[i]
-    if id.level() > true_max {
-      adjusted.push(id.parent(true_max))
-    } else {
-      adjusted.push(id)
-    }
-  }
-  let normalized = S2CellUnion::from_ids(adjusted)
-  let min_level = self.options.min_level
-  let level_mod = self.options.level_mod
-  if min_level > 0 || level_mod > 1 {
-    normalized.denormalize(min_level, level_mod)
-  } else {
-    normalized.cells
+  match self.get_fast_covering_checked(region) {
+    Ok(ids) => ids
+    Err(_) => []
   }
 }
 
@@ -462,25 +716,75 @@ priv struct S2PolylineCorridor {
 }
 
 ///|
+fn[R : S2Region] S2RegionCoverer::get_covering_internal(
+  self : S2RegionCoverer,
+  region : R,
+  interior : Bool,
+) -> Array[S2CellId] {
+  match
+    self.get_covering_internal_checked(
+      region,
+      interior,
+      DEFAULT_COVERER_MAX_WORK,
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+    ) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
+}
+
+///|
 fn S2PolylineCorridor::new(
   points : Array[S2Point],
   radius : S1Angle,
 ) -> S2PolylineCorridor {
+  match S2PolylineCorridor::new_checked(points, radius) {
+    Ok(c) => c
+    Err(_) => { points: [], radius: S1ChordAngle::negative(), }
+  }
+}
+
+///|
+/// Checked constructor for `S2PolylineCorridor`: validates finite non-zero
+/// waypoints, non-negative finite width, waypoint count limit, collapses
+/// consecutive identical waypoints, and rejects antipodal adjacent segments.
+fn S2PolylineCorridor::new_checked(
+  points : Array[S2Point],
+  radius : S1Angle,
+) -> Result[S2PolylineCorridor, S2Error] {
+  if !radius.radians.is_finite() {
+    return Err(NonFiniteValue)
+  }
+  if radius.radians < 0.0 {
+    return Err(InvalidCoordinates)
+  }
+  if points.length() > MAX_POLYLINE_POINTS {
+    return Err(ResourceLimit)
+  }
   let pts : Array[S2Point] = []
   for i = 0; i < points.length(); i = i + 1 {
-    let p = points[i]
-    if p.is_finite() && p.norm2() > 0.0 {
-      pts.push(if p.is_unit() { p } else { p.normalize() })
+    let raw = points[i]
+    let p = match cap_validate_center(raw) {
+      Ok(u) => u
+      Err(e) => return Err(e)
     }
+    if pts.length() > 0 {
+      let prev = pts[pts.length() - 1]
+      if prev == p {
+        continue
+      }
+      if are_exact_antipodes(prev, p) {
+        return Err(AntipodalEdge(i - 1))
+      }
+    }
+    pts.push(p)
   }
-  let chord = if radius.radians < 0.0 {
-    S1ChordAngle::negative()
-  } else if radius.radians >= @math.PI {
+  let chord = if radius.radians >= @math.PI {
     S1ChordAngle::straight()
   } else {
     S1ChordAngle::from_s1_angle(radius)
   }
-  { points: pts, radius: chord, }
+  Ok({ points: pts, radius: chord, })
 }
 
 ///|
@@ -503,40 +807,49 @@ impl S2Region for S2PolylineCorridor with fn contains_point(self, p) {
 }
 
 ///|
+/// Sound conservative `contains_cell` for a non-convex spherical corridor (B1):
+/// - Zero-width corridor has empty 2D interior -> immediately `false`.
+/// - Endpoint-cap sufficient check: `cap(waypoint, radius).contains_cell(cell)`.
+/// - Triangle-inequality cell-cap check: if `outward(dist(cell_cap.center, seg) + cell_cap.radius) <= radius`,
+///   every point in `cell` is mathematically guaranteed to lie inside the corridor.
 impl S2Region for S2PolylineCorridor with fn contains_cell(self, cell) {
   let n = self.points.length()
-  if n == 0 || self.radius.is_negative() {
+  if n == 0 || self.radius.length2 <= 0.0 {
     return false
+  }
+  if self.radius.length2 >= MAX_CHORD_LENGTH2 {
+    return true
   }
   if n == 1 {
     return S2Cap::from_center_chord_angle(self.points[0], self.radius).contains_cell(
       cell,
     )
   }
-  if self.radius.length2 >= 2.0 {
-    for i = 0; i < n; i = i + 1 {
-      if S2Cap::from_center_chord_angle(self.points[i], self.radius).contains_cell(
-          cell,
-        ) {
-        return true
-      }
+  // Sufficient test 1: cell completely inside any waypoint cap.
+  for i = 0; i < n; i = i + 1 {
+    if S2Cap::from_center_chord_angle(self.points[i], self.radius).contains_cell(
+        cell,
+      ) {
+      return true
     }
+  }
+  // Sufficient test 2: certified cell bounding cap lies entirely within `radius` of a segment.
+  let cell_cap = cell.get_cap_bound()
+  let rho = cell_cap.radius.radians()
+  let rho_hi = rho + 8.0 * DBL_EPSILON * (1.0 + rho)
+  let r_rad = self.radius.radians()
+  let r_lo = Double::max(0.0, r_rad - 4.0 * DBL_EPSILON * (1.0 + r_rad))
+  if rho_hi > r_lo {
     return false
   }
-  // For radius < pi/2, each single-segment geodesic capsule is spherically convex,
-  // so a convex cell is contained if all 4 vertices lie inside the same segment capsule.
-  let v0 = cell.get_vertex(0)
-  let v1 = cell.get_vertex(1)
-  let v2 = cell.get_vertex(2)
-  let v3 = cell.get_vertex(3)
-  let r2 = self.radius.length2
   for i = 0; i < n - 1; i = i + 1 {
-    let a = self.points[i]
-    let b = self.points[i + 1]
-    if point_to_edge_distance(v0, a, b).length2 <= r2 &&
-      point_to_edge_distance(v1, a, b).length2 <= r2 &&
-      point_to_edge_distance(v2, a, b).length2 <= r2 &&
-      point_to_edge_distance(v3, a, b).length2 <= r2 {
+    let d = point_to_edge_distance(
+      cell_cap.center,
+      self.points[i],
+      self.points[i + 1],
+    ).radians()
+    let d_hi = d + 8.0 * DBL_EPSILON * (1.0 + d)
+    if d_hi + rho_hi <= r_lo {
       return true
     }
   }
@@ -599,7 +912,16 @@ pub fn S2RegionCoverer::cover_cap(
   cap : S2Cap,
   interior~ : Bool = false,
 ) -> Array[S2CellId] {
-  self.get_covering_internal(cap, interior)
+  match
+    self.get_covering_internal_checked(
+      cap,
+      interior,
+      DEFAULT_COVERER_MAX_WORK,
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+    ) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
 }
 
 ///|
@@ -609,7 +931,16 @@ pub fn S2RegionCoverer::cover_rect(
   rect : S2LatLngRect,
   interior~ : Bool = false,
 ) -> Array[S2CellId] {
-  self.get_covering_internal(rect, interior)
+  match
+    self.get_covering_internal_checked(
+      rect,
+      interior,
+      DEFAULT_COVERER_MAX_WORK,
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+    ) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
 }
 
 ///|
@@ -619,7 +950,16 @@ pub fn S2RegionCoverer::cover_loop(
   ring : S2Loop,
   interior~ : Bool = false,
 ) -> Array[S2CellId] {
-  self.get_covering_internal(ring, interior)
+  match
+    self.get_covering_internal_checked(
+      ring,
+      interior,
+      DEFAULT_COVERER_MAX_WORK,
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+    ) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
 }
 
 ///|
@@ -629,18 +969,84 @@ pub fn S2RegionCoverer::cover_polygon(
   polygon : S2Polygon,
   interior~ : Bool = false,
 ) -> Array[S2CellId] {
-  self.get_covering_internal(polygon, interior)
+  match
+    self.get_covering_internal_checked(
+      polygon,
+      interior,
+      DEFAULT_COVERER_MAX_WORK,
+      DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+    ) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
+}
+
+///|
+/// Checked covering helper for a great-circle polyline corridor buffered by
+/// angular `radius`. Validates waypoints/width, rejects antipodal segments,
+/// short-circuits empty-interior zero-width corridors to `Ok([])`, and enforces
+/// work and output budgets (`Err(ResourceLimit)`).
+pub fn S2RegionCoverer::cover_polyline_checked(
+  self : S2RegionCoverer,
+  points : Array[S2Point],
+  radius : S1Angle,
+  interior~ : Bool = false,
+  max_work~ : Int32 = DEFAULT_COVERER_MAX_WORK,
+  max_output_cells~ : Int32 = DEFAULT_COVERER_MAX_OUTPUT_CELLS,
+) -> Result[Array[S2CellId], S2Error] {
+  let corridor = match S2PolylineCorridor::new_checked(points, radius) {
+    Ok(c) => c
+    Err(e) => return Err(e)
+  }
+  if corridor.points.length() == 0 {
+    return Ok([])
+  }
+  // Short-circuit zero-width finite-polyline interior covering to empty (B17).
+  if interior && corridor.radius.length2 <= 0.0 {
+    return Ok([])
+  }
+  self.get_covering_internal_checked(
+    corridor, interior, max_work, max_output_cells,
+  )
 }
 
 ///|
 /// Convenience covering helper for a great-circle polyline corridor buffered by
-/// angular `radius` (e.g., trans-oceanic flight or shipping routes).
+/// angular `radius`. For strict waypoint/budget validation, use `cover_polyline_checked`.
 pub fn S2RegionCoverer::cover_polyline(
   self : S2RegionCoverer,
   points : Array[S2Point],
   radius : S1Angle,
   interior~ : Bool = false,
 ) -> Array[S2CellId] {
-  let corridor = S2PolylineCorridor::new(points, radius)
-  self.get_covering_internal(corridor, interior)
+  match self.cover_polyline_checked(points, radius, interior~) {
+    Ok(ids) => ids
+    Err(_) => []
+  }
+}
+
+///|
+/// Internal helper exposing heap pop order for whitebox/regression verification
+/// of exact Google S2 priority-queue ordering and ascending `S2CellId` tie-break.
+pub fn debug_sort_coverer_priorities(
+  entries : Array[(Int32, Int32, Int32, S2CellId)],
+  level_mod : Int32,
+) -> Array[S2CellId] {
+  let shift = 2 * level_mod
+  let heap = CandidateHeap::new()
+  for i = 0; i < entries.length(); i = i + 1 {
+    let (lvl, n_children, n_terms, id) = entries[i]
+    let prio = -((((lvl << shift) + n_children) << shift) + n_terms)
+    let cand : CovererCandidate = {
+      cell: S2Cell::from_id(id),
+      is_terminal: false,
+      children: [],
+    }
+    heap.push({ priority: prio, candidate: cand, })
+  }
+  let out : Array[S2CellId] = []
+  while !heap.is_empty() {
+    out.push(heap.pop().candidate.cell.id)
+  }
+  out
 }

@@ -8,20 +8,46 @@
 /// - `radius.length2 == 4` (`S1ChordAngle::straight()`): full sphere
 
 ///|
-fn cap_ensure_unit(p : S2Point) -> S2Point {
-  if !p.is_finite() {
-    { x: 1.0, y: 0.0, z: 0.0, }
-  } else if p.is_unit() {
-    p
-  } else if p.norm2() > 0.0 {
-    p.normalize()
+/// Overflow- and underflow-safe Euclidean norm `sqrt(a^2 + b^2)`.
+fn hypot2(a : Double, b : Double) -> Double {
+  let ax = a.abs()
+  let ay = b.abs()
+  let hi = Double::max(ax, ay)
+  let lo = Double::min(ax, ay)
+  if hi == 0.0 {
+    0.0
   } else {
-    { x: 1.0, y: 0.0, z: 0.0, }
+    let r = lo / hi
+    hi * (1.0 + r * r).sqrt()
+  }
+}
+
+///|
+/// Validates and normalizes a cap center using overflow/subnormal-safe scaling.
+fn cap_validate_center(p : S2Point) -> Result[S2Point, S2Error] {
+  if !p.is_finite() {
+    return Err(NonFiniteValue)
+  }
+  if p.x == 0.0 && p.y == 0.0 && p.z == 0.0 {
+    return Err(ZeroVector)
+  }
+  if p.is_unit() {
+    Ok(p)
+  } else {
+    S2Point::new(p.x, p.y, p.z)
+  }
+}
+
+///|
+fn cap_ensure_unit(p : S2Point) -> S2Point {
+  match cap_validate_center(p) {
+    Ok(u) => u
+    Err(_) => { x: 1.0, y: 0.0, z: 0.0, }
   }
 }
 
 // ============================================================================
-// Constructors
+// Constructors (Unchecked Convenience + Checked Result Variants)
 // ============================================================================
 
 ///|
@@ -37,9 +63,42 @@ pub fn S2Cap::full() -> S2Cap {
 }
 
 ///|
+/// Checked constructor for a single-point cap; rejects non-finite or zero centers.
+pub fn S2Cap::from_point_checked(center : S2Point) -> Result[S2Cap, S2Error] {
+  match cap_validate_center(center) {
+    Ok(c) => Ok({ center: c, radius: S1ChordAngle::zero(), })
+    Err(e) => Err(e)
+  }
+}
+
+///|
 /// Constructs a degenerate cap containing only the single unit point `center`.
+/// For untrusted inputs, prefer `S2Cap::from_point_checked`.
 pub fn S2Cap::from_point(center : S2Point) -> S2Cap {
   { center: cap_ensure_unit(center), radius: S1ChordAngle::zero(), }
+}
+
+///|
+/// Checked constructor from center and angular radius; rejects non-finite/zero
+/// centers and `NaN` angles. Negative angles yield empty; `>= pi` yields full.
+pub fn S2Cap::from_center_angle_checked(
+  center : S2Point,
+  angle : S1Angle,
+) -> Result[S2Cap, S2Error] {
+  if angle.radians.is_nan() {
+    return Err(NonFiniteValue)
+  }
+  let c = match cap_validate_center(center) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  if angle.radians < 0.0 {
+    Ok({ center: c, radius: S1ChordAngle::negative(), })
+  } else if angle.radians >= @math.PI {
+    Ok({ center: c, radius: S1ChordAngle::straight(), })
+  } else {
+    Ok({ center: c, radius: S1ChordAngle::from_s1_angle(angle), })
+  }
 }
 
 ///|
@@ -47,12 +106,35 @@ pub fn S2Cap::from_point(center : S2Point) -> S2Cap {
 /// Negative angles produce an empty cap; angles `>= pi` produce a full cap.
 pub fn S2Cap::from_center_angle(center : S2Point, angle : S1Angle) -> S2Cap {
   let c = cap_ensure_unit(center)
-  if angle.radians < 0.0 {
+  if angle.radians.is_nan() || angle.radians < 0.0 {
     { center: c, radius: S1ChordAngle::negative(), }
   } else if angle.radians >= @math.PI {
     { center: c, radius: S1ChordAngle::straight(), }
   } else {
     { center: c, radius: S1ChordAngle::from_s1_angle(angle), }
+  }
+}
+
+///|
+/// Checked constructor from center and chord-angle radius; rejects non-finite/zero
+/// centers and `NaN` chord lengths. Negative values yield empty; `>= 4` yields full.
+pub fn S2Cap::from_center_chord_angle_checked(
+  center : S2Point,
+  radius : S1ChordAngle,
+) -> Result[S2Cap, S2Error] {
+  if radius.length2.is_nan() {
+    return Err(NonFiniteValue)
+  }
+  let c = match cap_validate_center(center) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  if radius.is_negative() {
+    Ok({ center: c, radius: S1ChordAngle::negative(), })
+  } else if radius.length2 >= MAX_CHORD_LENGTH2 {
+    Ok({ center: c, radius: S1ChordAngle::straight(), })
+  } else {
+    Ok({ center: c, radius, })
   }
 }
 
@@ -64,7 +146,7 @@ pub fn S2Cap::from_center_chord_angle(
   radius : S1ChordAngle,
 ) -> S2Cap {
   let c = cap_ensure_unit(center)
-  if radius.is_negative() {
+  if radius.length2.is_nan() || radius.is_negative() {
     { center: c, radius: S1ChordAngle::negative(), }
   } else if radius.length2 >= MAX_CHORD_LENGTH2 {
     { center: c, radius: S1ChordAngle::straight(), }
@@ -74,15 +156,51 @@ pub fn S2Cap::from_center_chord_angle(
 }
 
 ///|
+/// Checked constructor from center and cap height (`r2 = 2 * height`).
+pub fn S2Cap::from_center_height_checked(
+  center : S2Point,
+  height : Double,
+) -> Result[S2Cap, S2Error] {
+  if height.is_nan() {
+    return Err(NonFiniteValue)
+  }
+  let c = match cap_validate_center(center) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  if height < 0.0 {
+    Ok({ center: c, radius: S1ChordAngle::negative(), })
+  } else if height >= 2.0 {
+    Ok({ center: c, radius: S1ChordAngle::straight(), })
+  } else {
+    Ok({ center: c, radius: S1ChordAngle::from_length2(2.0 * height), })
+  }
+}
+
+///|
 /// Constructs a cap with given unit `center` and cap `height` (`r2 = 2 * height`).
 /// Negative heights produce an empty cap; heights `>= 2.0` produce a full cap.
 pub fn S2Cap::from_center_height(center : S2Point, height : Double) -> S2Cap {
   let c = cap_ensure_unit(center)
-  if height < 0.0 {
+  if height.is_nan() || height < 0.0 {
     { center: c, radius: S1ChordAngle::negative(), }
+  } else if height >= 2.0 {
+    { center: c, radius: S1ChordAngle::straight(), }
   } else {
     { center: c, radius: S1ChordAngle::from_length2(2.0 * height), }
   }
+}
+
+///|
+/// Checked constructor from center and spherical area in steradians.
+pub fn S2Cap::from_center_area_checked(
+  center : S2Point,
+  area : Double,
+) -> Result[S2Cap, S2Error] {
+  if area.is_nan() {
+    return Err(NonFiniteValue)
+  }
+  S2Cap::from_center_height_checked(center, area / (2.0 * @math.PI))
 }
 
 ///|
@@ -93,13 +211,47 @@ pub fn S2Cap::from_center_area(center : S2Point, area : Double) -> S2Cap {
 }
 
 ///|
+/// Checked constructor from center and ground radius in meters (`EARTH_RADIUS_METERS`).
+/// Rejects non-finite meters or invalid center; saturates `meters >= pi * R` to full.
+pub fn S2Cap::from_center_meters_checked(
+  center : S2Point,
+  meters : Double,
+) -> Result[S2Cap, S2Error] {
+  if !meters.is_finite() {
+    return Err(NonFiniteValue)
+  }
+  let c = match cap_validate_center(center) {
+    Ok(u) => u
+    Err(e) => return Err(e)
+  }
+  if meters < 0.0 {
+    Ok({ center: c, radius: S1ChordAngle::negative(), })
+  } else if meters >= @math.PI * EARTH_RADIUS_METERS {
+    Ok({ center: c, radius: S1ChordAngle::straight(), })
+  } else {
+    Ok({
+      center: c,
+      radius: S1ChordAngle::from_s1_angle(
+        S1Angle::from_radians(meters / EARTH_RADIUS_METERS),
+      ),
+    })
+  }
+}
+
+///|
 /// Constructs a cap with given unit `center` and ground radius in meters using
 /// Google S2's mean Earth radius (`EARTH_RADIUS_METERS = 6371010.0`).
 pub fn S2Cap::from_center_meters(center : S2Point, meters : Double) -> S2Cap {
-  S2Cap::from_center_angle(
-    center,
-    S1Angle::from_radians(meters / EARTH_RADIUS_METERS),
-  )
+  if meters.is_nan() || meters < 0.0 {
+    { center: cap_ensure_unit(center), radius: S1ChordAngle::negative(), }
+  } else if meters >= @math.PI * EARTH_RADIUS_METERS {
+    { center: cap_ensure_unit(center), radius: S1ChordAngle::straight(), }
+  } else {
+    S2Cap::from_center_angle(
+      center,
+      S1Angle::from_radians(meters / EARTH_RADIUS_METERS),
+    )
+  }
 }
 
 // ============================================================================
@@ -179,24 +331,28 @@ pub fn S2Cap::complement(self : S2Cap) -> S2Cap {
 }
 
 ///|
-/// Returns `true` if `self` and `other` agree within `max_error` radians.
+/// Returns `true` if `self` and `other` agree within `max_error` radians in
+/// both center direction and angular radius (using angular distance to `0` or
+/// `pi` for empty/full endpoint comparisons).
 pub fn S2Cap::approx_equals(
   self : S2Cap,
   other : S2Cap,
   max_error~ : Double = 1.0e-14,
 ) -> Bool {
-  let r2_err = max_error
+  if max_error < 0.0 || max_error.is_nan() {
+    return false
+  }
   if self.is_empty() {
-    other.radius.length2 <= r2_err
+    other.is_empty() || other.radius.radians() <= max_error
   } else if other.is_empty() {
-    self.radius.length2 <= r2_err
+    self.radius.radians() <= max_error
   } else if self.is_full() {
-    other.radius.length2 >= MAX_CHORD_LENGTH2 - r2_err
+    other.is_full() || other.complement().radius.radians() <= max_error
   } else if other.is_full() {
-    self.radius.length2 >= MAX_CHORD_LENGTH2 - r2_err
+    self.complement().radius.radians() <= max_error
   } else {
     self.center.angle(other.center) <= max_error &&
-    (self.radius.length2 - other.radius.length2).abs() <= max_error
+    (self.radius.radians() - other.radius.radians()).abs() <= max_error
   }
 }
 
@@ -241,12 +397,20 @@ pub fn S2Cap::intersects_cap(self : S2Cap, other : S2Cap) -> Bool {
 }
 
 ///|
-/// Returns `true` if the interior of `self` intersects `other`.
+/// Returns `true` if the open interior of `self` intersects closed `other`.
+/// Handles angular radius sums strictly exceeding `pi` before chord addition
+/// so antipodal large caps (e.g. two 120-deg caps at `+X` and `-X`) are exact.
 pub fn S2Cap::interior_intersects_cap(self : S2Cap, other : S2Cap) -> Bool {
   if self.radius.length2 <= 0.0 || other.is_empty() {
     return false
   }
-  self.is_full() ||
+  if self.is_full() || other.is_full() {
+    return true
+  }
+  // angle(self) + angle(other) > pi  <==>  other.r2 > 4 - self.r2 (trig-free, exact).
+  if other.radius.length2 > MAX_CHORD_LENGTH2 - self.radius.length2 {
+    return true
+  }
   self.radius.add(other.radius).length2 >
   S1ChordAngle::between_points(self.center, other.center).length2
 }
@@ -268,16 +432,22 @@ pub fn S2Cap::add_point(self : S2Cap, p : S2Point) -> S2Cap {
 }
 
 ///|
-/// Returns a cap keeping `self.center` (if non-empty) and minimally enlarged to
-/// contain `other`.
+/// Returns a cap keeping `self.center` (if non-empty) and conservatively enlarged
+/// to contain `other`, applying Google S2's upward chord-sum error allowance.
 pub fn S2Cap::add_cap(self : S2Cap, other : S2Cap) -> S2Cap {
   if self.is_empty() {
     other
   } else if other.is_empty() {
     self
+  } else if self.is_full() || other.is_full() {
+    { center: self.center, radius: S1ChordAngle::straight(), }
   } else {
-    let needed = S1ChordAngle::between_points(self.center, other.center).add(
-      other.radius,
+    let d = S1ChordAngle::between_points(self.center, other.center)
+    let d_upper = d.plus_error(d.get_s2_point_constructor_max_error())
+    let raw_needed = d_upper.add(other.radius)
+    // Upward chord-addition rounding error bound: (2*eps + 2.02*eps) * length2.
+    let needed = raw_needed.plus_error(
+      (2.0 + 2.02) * DBL_EPSILON * raw_needed.length2,
     )
     if needed.length2 > self.radius.length2 {
       { center: self.center, radius: needed, }
@@ -288,8 +458,9 @@ pub fn S2Cap::add_cap(self : S2Cap, other : S2Cap) -> S2Cap {
 }
 
 ///|
-/// Returns a tight bounding cap containing both `self` and `other` (re-centering
-/// when doing so yields a smaller cap).
+/// Returns a tight conservative bounding cap containing both `self` and `other`,
+/// shifting the center along the robust geodesic tangent when doing so reduces
+/// the cap radius (safe even for near-antipodal centers).
 pub fn S2Cap::union(self : S2Cap, other : S2Cap) -> S2Cap {
   if self.is_empty() {
     return other
@@ -305,36 +476,38 @@ pub fn S2Cap::union(self : S2Cap, other : S2Cap) -> S2Cap {
   } else {
     (other, self)
   }
-  let dist = a.center.angle(b.center)
-  let ra = a.radius.radians()
-  let rb = b.radius.radians()
-  if ra >= dist + rb {
+  if a.contains_cap(b) {
     return a
   }
+  let dist = 2.0 *
+    @math.atan2(a.center.sub(b.center).norm(), a.center.add(b.center).norm())
+  let ra = a.radius.radians()
+  let rb = b.radius.radians()
   let new_radius = 0.5 * (dist + ra + rb)
   if new_radius >= @math.PI {
     return S2Cap::full()
   }
   let shift = 0.5 * (dist + rb - ra)
-  // Interpolate center along geodesic from a.center toward b.center by `shift`.
-  let new_center = if dist == 0.0 {
+  let new_center = if a.center == b.center || shift <= 0.0 {
     a.center
   } else {
-    let sin_d = @math.sin(dist)
-    if sin_d <= 1.0e-15 {
-      // Nearly antipodal; any orthogonal direction shifts toward b.
-      let t = a.center.ortho()
-      a.center.mul(@math.cos(shift)).add(t.mul(@math.sin(shift))).normalize()
+    let n = robust_cross_prod(a.center, b.center)
+    let tangent = n.cross(a.center).normalize()
+    if tangent.norm2() == 0.0 {
+      let fallback = a.center.ortho()
+      a.center
+      .mul(@math.cos(shift))
+      .add(fallback.mul(@math.sin(shift)))
+      .normalize()
     } else {
-      let w0 = @math.sin(dist - shift) / sin_d
-      let w1 = @math.sin(shift) / sin_d
-      a.center.mul(w0).add(b.center.mul(w1)).normalize()
+      a.center
+      .mul(@math.cos(shift))
+      .add(tangent.mul(@math.sin(shift)))
+      .normalize()
     }
   }
-  S2Cap::from_center_angle(
-    new_center,
-    S1Angle::from_radians(new_radius + 4.0 * DBL_EPSILON),
-  )
+  // Conservatively enlarge at the computed center to guarantee containment of both caps.
+  S2Cap::from_point(new_center).add_cap(a).add_cap(b)
 }
 
 ///|
@@ -378,8 +551,9 @@ pub fn S2Cap::get_cap_bound(self : S2Cap) -> S2Cap {
 }
 
 ///|
-/// Returns a tight conservative `S2LatLngRect` bounding this cap, handling
-/// polar caps and antimeridian wrap-around cleanly per Google S2 `s2cap.cc`.
+/// Returns a tight conservative `S2LatLngRect` bounding this cap, computing
+/// horizontal radius and pole distances directly from the 3D center vector to
+/// avoid precision loss near poles and tiny-radius over-promotion.
 pub fn S2Cap::get_rect_bound(self : S2Cap) -> S2LatLngRect {
   if self.is_empty() {
     return S2LatLngRect::empty()
@@ -388,42 +562,51 @@ pub fn S2Cap::get_rect_bound(self : S2Cap) -> S2LatLngRect {
     return S2LatLngRect::full()
   }
   let center_ll = S2LatLng::from_point(self.center)
+  let r_xy = hypot2(self.center.x, self.center.y)
+  let c_norm = hypot2(r_xy, self.center.z)
+  let sin_c = if c_norm > 0.0 { r_xy / c_norm } else { 0.0 }
+  let dist_to_np = @math.atan2(r_xy, self.center.z)
+  let dist_to_sp = @math.atan2(r_xy, -self.center.z)
   let cap_angle = self.radius.radians()
-  let mut all_longitudes = false
-  let mut lat_lo = center_ll.lat.radians - cap_angle
-  let mut lat_hi = center_ll.lat.radians + cap_angle
-  if lat_lo <= -m_pi_2 {
-    lat_lo = -m_pi_2
-    all_longitudes = true
+  let angle_err = 4.0 * DBL_EPSILON * (1.0 + cap_angle)
+  let hits_np = cap_angle + angle_err >= dist_to_np
+  let hits_sp = cap_angle + angle_err >= dist_to_sp
+  let all_longitudes = hits_np || hits_sp
+  let lat_lo = if hits_sp {
+    -m_pi_2
+  } else {
+    Double::max(-m_pi_2, center_ll.lat.radians - cap_angle - angle_err)
   }
-  if lat_hi >= m_pi_2 {
-    lat_hi = m_pi_2
-    all_longitudes = true
+  let lat_hi = if hits_np {
+    m_pi_2
+  } else {
+    Double::min(m_pi_2, center_ll.lat.radians + cap_angle + angle_err)
   }
   let lng = if all_longitudes {
     S1Interval::full()
   } else {
     let sin_a = self.radius.sin()
-    let sin_c = @math.cos(center_ll.lat.radians)
-    if sin_a <= sin_c && sin_c > 0.0 {
-      let angle_a = @math.asin(Double::min(1.0, sin_a / sin_c))
-      let lng_lo = remainder_two_pi(center_ll.lng.radians - angle_a)
-      let lng_hi = remainder_two_pi(center_ll.lng.radians + angle_a)
-      if lng_lo == lng_hi && angle_a > 0.0 {
+    let sin_a_hi = sin_a * (1.0 + 8.0 * DBL_EPSILON) +
+      4.0 * DBL_EPSILON * self.radius.length2.sqrt()
+    let sin_c_lo = sin_c * (1.0 - 8.0 * DBL_EPSILON)
+    if sin_c_lo > 0.0 && sin_a_hi < sin_c_lo {
+      let ratio = sin_a_hi / sin_c_lo
+      let angle_a = @math.asin(Double::min(1.0, ratio))
+      let c_lng = center_ll.lng.radians
+      let err_lng = 4.0 * DBL_EPSILON * (1.0 + angle_a + c_lng.abs())
+      let half_span = angle_a + err_lng
+      if half_span >= @math.PI {
         S1Interval::full()
       } else {
-        S1Interval::new(lng_lo, lng_hi).expanded(2.0 * DBL_EPSILON)
+        let lng_lo = remainder_two_pi(c_lng - half_span)
+        let lng_hi = remainder_two_pi(c_lng + half_span)
+        S1Interval::new(lng_lo, lng_hi)
       }
     } else {
       S1Interval::full()
     }
   }
-  let err = 2.0 * DBL_EPSILON
-  let lat : R1Interval = {
-    lo: Double::max(-m_pi_2, lat_lo - err),
-    hi: Double::min(m_pi_2, lat_hi + err),
-  }
-  { lat, lng, }
+  { lat: { lo: lat_lo, hi: lat_hi, }, lng, }
 }
 
 ///|

@@ -3,6 +3,67 @@
 /// Geometry (`s2latlng_rect.h` / `s2latlng_rect.cc`), with full support for
 /// antimeridian wrap-around (`lng.lo > lng.hi`) and polar regions.
 
+///|
+/// Cancellation-free evaluation of `sin(lat_hi) - sin(lat_lo)` for `lat_lo <= lat_hi`
+/// in `[-pi/2, +pi/2]`, avoiding catastrophic cancellation on narrow polar bands.
+fn stable_sin_diff(lat_lo : Double, lat_hi : Double) -> Double {
+  let half_diff = 0.5 * (lat_hi - lat_lo)
+  if half_diff <= 0.0 {
+    return 0.0
+  }
+  let mid = 0.5 * (lat_lo + lat_hi)
+  let cos_mid = if mid > 0.25 * @math.PI {
+    let colat_mid = 0.5 * (m_pi_2 - lat_lo + (m_pi_2 - lat_hi))
+    @math.sin(Double::max(0.0, colat_mid))
+  } else if mid < -0.25 * @math.PI {
+    let colat_mid = 0.5 * (m_pi_2 + lat_lo + (m_pi_2 + lat_hi))
+    @math.sin(Double::max(0.0, colat_mid))
+  } else {
+    @math.cos(mid)
+  }
+  2.0 * @math.sin(half_diff) * cos_mid
+}
+
+///|
+/// Cancellation-free integral `int_{lat_lo}^{lat_hi} cos^2(phi) dphi`.
+fn stable_cos2_integral(lat_lo : Double, lat_hi : Double) -> Double {
+  let dlat = lat_hi - lat_lo
+  if dlat <= 0.0 {
+    return 0.0
+  }
+  // Near North Pole: substitute colatitude u = pi/2 - phi, integrate sin^2(u).
+  if lat_lo >= m_pi_2 - 1.0e-3 {
+    let u1 = Double::max(0.0, m_pi_2 - lat_hi)
+    let u2 = Double::max(0.0, m_pi_2 - lat_lo)
+    let du = u2 - u1
+    let u1_2 = u1 * u1
+    let u2_2 = u2 * u2
+    let p2 = u2_2 + u2 * u1 + u1_2
+    let p4 = u2_2 * u2_2 +
+      u2_2 * u2 * u1 +
+      u2_2 * u1_2 +
+      u2 * u1_2 * u1 +
+      u1_2 * u1_2
+    return du * (p2 / 3.0 - p4 / 15.0)
+  }
+  // Near South Pole: substitute u = pi/2 + phi, integrate sin^2(u).
+  if lat_hi <= -m_pi_2 + 1.0e-3 {
+    let u1 = Double::max(0.0, m_pi_2 + lat_lo)
+    let u2 = Double::max(0.0, m_pi_2 + lat_hi)
+    let du = u2 - u1
+    let u1_2 = u1 * u1
+    let u2_2 = u2 * u2
+    let p2 = u2_2 + u2 * u1 + u1_2
+    let p4 = u2_2 * u2_2 +
+      u2_2 * u2 * u1 +
+      u2_2 * u1_2 +
+      u2 * u1_2 * u1 +
+      u1_2 * u1_2
+    return du * (p2 / 3.0 - p4 / 15.0)
+  }
+  0.5 * (dlat + @math.sin(dlat) * @math.cos(lat_hi + lat_lo))
+}
+
 // ============================================================================
 // Constructors
 // ============================================================================
@@ -45,6 +106,34 @@ pub fn S2LatLngRect::from_point_pair(
     lat: R1Interval::from_point_pair(p1.lat.radians, p2.lat.radians),
     lng: S1Interval::from_point_pair(p1.lng.radians, p2.lng.radians),
   }
+}
+
+///|
+/// Checked constructor from degree bounds `(lat_lo, lng_lo, lat_hi, lng_hi)`
+/// enforcing canonical domains `lat in [-90, 90]` and `lng in [-180, 180]`.
+pub fn S2LatLngRect::from_degrees_checked(
+  lat_lo : Double,
+  lng_lo : Double,
+  lat_hi : Double,
+  lng_hi : Double,
+) -> Result[S2LatLngRect, S2Error] {
+  if !lat_lo.is_finite() ||
+    !lng_lo.is_finite() ||
+    !lat_hi.is_finite() ||
+    !lng_hi.is_finite() {
+    return Err(NonFiniteValue)
+  }
+  if lat_lo < -90.0 ||
+    lat_lo > 90.0 ||
+    lat_hi < -90.0 ||
+    lat_hi > 90.0 ||
+    lng_lo < -180.0 ||
+    lng_lo > 180.0 ||
+    lng_hi < -180.0 ||
+    lng_hi > 180.0 {
+    return Err(InvalidCoordinates)
+  }
+  Ok(S2LatLngRect::from_degrees(lat_lo, lng_lo, lat_hi, lng_hi))
 }
 
 ///|
@@ -163,34 +252,33 @@ pub fn S2LatLngRect::size(self : S2LatLngRect) -> S2LatLng {
 }
 
 ///|
-/// Returns the exact spherical surface area in steradians:
-/// `lng.length() * |sin(lat.hi) - sin(lat.lo)|` (or `0.0` if empty).
+/// Returns the exact spherical surface area in steradians using a cancellation-free
+/// half-angle identity accurate even on narrow polar bands (or `0.0` if empty).
 pub fn S2LatLngRect::area(self : S2LatLngRect) -> Double {
   if self.is_empty() {
     0.0
   } else {
-    self.lng.length() * (@math.sin(self.lat.hi) - @math.sin(self.lat.lo)).abs()
+    self.lng.length() * stable_sin_diff(self.lat.lo, self.lat.hi)
   }
 }
 
 ///|
 /// Returns the true area-weighted 3D centroid of this spherical rectangle
-/// matching Google S2 `S2LatLngRect::GetCentroid` (zero vector if empty).
+/// matching Google S2 `S2LatLngRect::GetCentroid` (zero vector if empty),
+/// accurate even on narrow polar bands.
 pub fn S2LatLngRect::centroid(self : S2LatLngRect) -> S2Point {
   if self.is_empty() {
     return { x: 0.0, y: 0.0, z: 0.0, }
   }
   let lat_a = self.lat.lo
   let lat_b = self.lat.hi
-  let sin_a = @math.sin(lat_a)
-  let sin_b = @math.sin(lat_b)
+  let sin_diff = stable_sin_diff(lat_a, lat_b)
   let lng_len = self.lng.length()
-  let z = 0.5 * (sin_b - sin_a) * (sin_b + sin_a) * lng_len
+  let z = 0.5 * sin_diff * (@math.sin(lat_b) + @math.sin(lat_a)) * lng_len
   if self.lng.is_full() {
     return { x: 0.0, y: 0.0, z, }
   }
-  let xy_lat = 0.5 *
-    (lat_b - lat_a + 0.5 * (@math.sin(2.0 * lat_b) - @math.sin(2.0 * lat_a)))
+  let xy_lat = stable_cos2_integral(lat_a, lat_b)
   let r = 2.0 * @math.sin(0.5 * lng_len) * xy_lat
   let lng_c = self.lng.center()
   { x: r * @math.cos(lng_c), y: r * @math.sin(lng_c), z, }
@@ -274,7 +362,10 @@ pub fn S2LatLngRect::union(
 }
 
 ///|
-/// Returns the intersection of `self` and `other` (canonical empty if disjoint).
+/// Returns the tightest single `S2LatLngRect` bounding the intersection of `self`
+/// and `other` (canonical empty if disjoint). Note that two wide longitude
+/// intervals can intersect in two disconnected arcs; matching Google S2, this
+/// returns the smallest single rectangle containing that intersection.
 pub fn S2LatLngRect::intersection(
   self : S2LatLngRect,
   other : S2LatLngRect,
@@ -331,8 +422,9 @@ pub fn S2LatLngRect::expanded(
 }
 
 ///|
-/// Expands (or shrinks if negative) this rectangle to include all points within
-/// spherical angular `distance` of it, accounting for meridian convergence near poles.
+/// Expands (or shrinks if negative) this rectangle by spherical angular `distance`,
+/// preserving interior poles on full-longitude bands and using the limiting
+/// `pi/2` longitude erosion margin per Google S2 `s2latlng_rect.cc`.
 pub fn S2LatLngRect::expanded_by_distance(
   self : S2LatLngRect,
   distance : S1Angle,
@@ -362,20 +454,33 @@ pub fn S2LatLngRect::expanded_by_distance(
     { lat: { lo: lat_lo, hi: lat_hi, }, lng, }
   } else {
     let d = -distance.radians
+    if self.lng.is_full() {
+      // Poles are strictly interior when longitude is full; preserve polar endpoints.
+      let new_lo = if self.lat.lo <= -m_pi_2 {
+        -m_pi_2
+      } else {
+        self.lat.lo + d
+      }
+      let new_hi = if self.lat.hi >= m_pi_2 { m_pi_2 } else { self.lat.hi - d }
+      if new_lo > new_hi {
+        return S2LatLngRect::empty()
+      }
+      return { lat: { lo: new_lo, hi: new_hi, }, lng: S1Interval::full(), }
+    }
     let lat = self.lat.expanded(-d)
     if lat.is_empty() {
       return S2LatLngRect::empty()
     }
-    if self.lng.is_full() {
-      return { lat, lng: S1Interval::full(), }
-    }
     let max_abs_lat = Double::max(lat.lo.abs(), lat.hi.abs())
-    let sin_d = @math.sin(d)
+    let sin_d = @math.sin(Double::min(m_pi_2, d))
     let cos_lat = @math.cos(max_abs_lat)
-    if sin_d >= cos_lat || cos_lat <= 0.0 {
-      return S2LatLngRect::empty()
+    // Limiting erosion margin is pi/2 when sin(d) >= cos(max_abs_lat), allowing
+    // wide (> 180 deg) rectangles to survive erosion if their interval stays non-empty.
+    let d_lng = if d >= m_pi_2 || sin_d >= cos_lat || cos_lat <= 0.0 {
+      m_pi_2
+    } else {
+      @math.asin(Double::min(1.0, sin_d / cos_lat))
     }
-    let d_lng = @math.asin(Double::min(1.0, sin_d / cos_lat))
     let lng = self.lng.expanded(-d_lng)
     if lng.is_empty() {
       S2LatLngRect::empty()
@@ -390,20 +495,36 @@ pub fn S2LatLngRect::expanded_by_distance(
 // ============================================================================
 
 ///|
-/// Returns a tight bounding `S2Cap` for this rectangle matching Google S2
-/// `S2LatLngRect::GetCapBound`.
+/// Returns a tight conservative bounding `S2Cap` for this rectangle matching
+/// Google S2 `S2LatLngRect::GetCapBound`, with outward rounding applied to both
+/// the polar candidate and midpoint candidate.
 pub fn S2LatLngRect::get_cap_bound(self : S2LatLngRect) -> S2Cap {
   if self.is_empty() {
     return S2Cap::empty()
   }
-  let (pole_z, pole_angle) = if self.lat.lo + self.lat.hi > 0.0 {
-    (1.0, m_pi_2 - self.lat.lo)
-  } else {
-    (-1.0, m_pi_2 + self.lat.hi)
+  if self.is_full() {
+    return S2Cap::full()
   }
-  let pole_cap = S2Cap::from_center_angle(
-    { x: 0.0, y: 0.0, z: pole_z, },
-    S1Angle::from_radians(pole_angle),
+  let (pole_z, pole_angle, extreme_lat) = if self.lat.lo + self.lat.hi > 0.0 {
+    (1.0, m_pi_2 - self.lat.lo, self.lat.lo)
+  } else {
+    (-1.0, m_pi_2 + self.lat.hi, self.lat.hi)
+  }
+  let pole : S2Point = { x: 0.0, y: 0.0, z: pole_z, }
+  let extreme_pt = S2LatLng::from_radians(extreme_lat, 0.0).to_point()
+  let d_direct = S1ChordAngle::between_points(pole, extreme_pt)
+  let d_angle = S1ChordAngle::from_s1_angle(S1Angle::from_radians(pole_angle))
+  let base_pole_r = if d_direct.length2 >= d_angle.length2 {
+    d_direct
+  } else {
+    d_angle
+  }
+  let pole_err = base_pole_r.get_s2_point_constructor_max_error() +
+    4.0 * DBL_EPSILON * base_pole_r.length2 +
+    4.0 * DBL_EPSILON
+  let pole_cap = S2Cap::from_center_chord_angle(
+    pole,
+    base_pole_r.plus_error(pole_err),
   )
   // When longitude span is at most pi, the farthest point from the center is one
   // of the 4 rectangle corners.
@@ -422,11 +543,11 @@ pub fn S2LatLngRect::get_cap_bound(self : S2LatLngRect) -> S2Cap {
     mid_cap = mid_cap.add_point(
       S2LatLng::from_radians(self.lat.hi, self.lng.hi).to_point(),
     )
+    let mid_err = mid_cap.radius.get_s2_point_constructor_max_error() +
+      4.0 * DBL_EPSILON * mid_cap.radius.length2
     mid_cap = {
       center: mid_cap.center,
-      radius: mid_cap.radius.plus_error(
-        mid_cap.radius.get_s2_point_constructor_max_error(),
-      ),
+      radius: mid_cap.radius.plus_error(mid_err),
     }
     if mid_cap.height() < pole_cap.height() {
       return mid_cap

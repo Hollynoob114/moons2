@@ -2,10 +2,14 @@
 /// Canonical normalized union of S2 cells (`S2CellUnion`) matching Google S2
 /// Geometry (`s2cell_union.h` / `s2cell_union.cc`).
 ///
-/// A normalized `S2CellUnion` is sorted in ascending unsigned `UInt64` order,
-/// contains no overlapping/ancestor-descendant pairs, and recursively merges
-/// any complete set of 4 sibling children into their parent (never merging
-/// the 6 level-0 face cells).
+/// A valid `S2CellUnion` is sorted in ascending unsigned `UInt64` order and
+/// contains no overlapping/duplicate cells; a normalized union additionally
+/// merges any complete set of 4 sibling children into their parent (never
+/// merging the 6 level-0 face cells).
+
+///|
+/// Default cell budget for `S2CellUnion::denormalize_checked`.
+pub const DEFAULT_MAX_DENORMALIZE_CELLS : Int32 = 100000
 
 ///|
 /// Binary search returning the first index `i` in `[0, arr.length()]` such that
@@ -24,6 +28,23 @@ fn cell_id_lower_bound(arr : Array[S2CellId], target : S2CellId) -> Int32 {
   lo
 }
 
+///|
+/// Verifies that `ids` contains only valid `S2CellId`s in strictly ascending
+/// non-overlapping order (precondition for `O(log N)` binary search & area sums).
+fn is_valid_sorted_disjoint(ids : Array[S2CellId]) -> Bool {
+  for i = 0; i < ids.length(); i = i + 1 {
+    if !ids[i].is_valid() {
+      return false
+    }
+    if i > 0 {
+      if !(ids[i - 1] < ids[i]) || ids[i - 1].intersects(ids[i]) {
+        return false
+      }
+    }
+  }
+  true
+}
+
 // ============================================================================
 // Constructors & Normalization
 // ============================================================================
@@ -37,18 +58,48 @@ pub fn S2CellUnion::empty() -> S2CellUnion {
 ///|
 /// Copies `ids` and returns a canonically normalized `S2CellUnion`.
 pub fn S2CellUnion::from_ids(ids : Array[S2CellId]) -> S2CellUnion {
-  S2CellUnion::from_ids_raw(ids).normalize()
+  let copy : Array[S2CellId] = []
+  for i = 0; i < ids.length(); i = i + 1 {
+    copy.push(ids[i])
+  }
+  { cells: copy, }.normalize()
 }
 
 ///|
-/// Copies `ids` into an `S2CellUnion` without normalizing (for pre-normalized
-/// or verbatim cell sets).
+/// Checked verbatim constructor preserving unmerged sibling cells ONLY when
+/// every cell is valid and the array is strictly sorted and non-overlapping.
+/// Rejects invalid IDs (`InvalidCellId`) or unsorted/overlapping sets (`InvalidCoordinates`).
+pub fn S2CellUnion::from_ids_verbatim(
+  ids : Array[S2CellId],
+) -> Result[S2CellUnion, S2Error] {
+  let copy : Array[S2CellId] = []
+  for i = 0; i < ids.length(); i = i + 1 {
+    let id = ids[i]
+    if !id.is_valid() {
+      return Err(InvalidCellId(id.value))
+    }
+    if i > 0 && (!(ids[i - 1] < id) || ids[i - 1].intersects(id)) {
+      return Err(InvalidCoordinates)
+    }
+    copy.push(id)
+  }
+  Ok({ cells: copy, })
+}
+
+///|
+/// Copies `ids` verbatim when they already satisfy the valid, strictly sorted,
+/// non-overlapping union invariant (without merging 4 siblings); otherwise
+/// normalizes so `O(log N)` membership queries and area sums remain exact.
 pub fn S2CellUnion::from_ids_raw(ids : Array[S2CellId]) -> S2CellUnion {
   let copy : Array[S2CellId] = []
   for i = 0; i < ids.length(); i = i + 1 {
     copy.push(ids[i])
   }
-  { cells: copy, }
+  if is_valid_sorted_disjoint(copy) {
+    { cells: copy, }
+  } else {
+    { cells: copy, }.normalize()
+  }
 }
 
 ///|
@@ -136,8 +187,82 @@ pub fn S2CellUnion::normalize(self : S2CellUnion) -> S2CellUnion {
 }
 
 ///|
-/// Subdivides cells as needed so every output cell satisfies `level >= min_level`
-/// and `(level - min_level) % level_mod == 0` (clamped at `MAX_CELL_LEVEL`).
+/// Checked denormalizer enforcing `min_level in [0, 30]`, `level_mod in {1, 2, 3}`,
+/// valid cell IDs, and preflight saturating descendant-count budgeting against
+/// `max_cells` before allocating (`Err(ResourceLimit)` if exceeded).
+///
+/// Note: when `level_mod > 1` and a cell's level exceeds the largest congruent
+/// level `<= 30`, its target level legitimately caps at `MAX_CELL_LEVEL` (30)
+/// matching Google S2 `S2CellUnion::Denormalize`.
+pub fn S2CellUnion::denormalize_checked(
+  self : S2CellUnion,
+  min_level : Int32,
+  level_mod : Int32,
+  max_cells~ : Int32 = DEFAULT_MAX_DENORMALIZE_CELLS,
+) -> Result[Array[S2CellId], S2Error] {
+  if min_level < 0 || min_level > MAX_CELL_LEVEL {
+    return Err(InvalidLevel(min_level))
+  }
+  if level_mod < 1 || level_mod > 3 || max_cells < 0 {
+    return Err(InvalidCovererOptions)
+  }
+  let target_levels : Array[Int32] = []
+  let limit64 = max_cells.to_int64()
+  let mut total64 : Int64 = 0L
+  for i = 0; i < self.cells.length(); i = i + 1 {
+    let id = self.cells[i]
+    if !id.is_valid() {
+      return Err(InvalidCellId(id.value))
+    }
+    let level = id.level()
+    let mut new_level = if level > min_level { level } else { min_level }
+    if level_mod > 1 {
+      let rem = (new_level - min_level) % level_mod
+      if rem != 0 {
+        new_level = new_level + (level_mod - rem)
+      }
+      if new_level > MAX_CELL_LEVEL {
+        new_level = MAX_CELL_LEVEL
+      }
+    }
+    target_levels.push(new_level)
+    let delta = new_level - level
+    if delta <= 0 {
+      total64 = total64 + 1L
+    } else if delta > 15 {
+      // 4^16 exceeds 32-bit cell budgets immediately without shifting overflow.
+      return Err(ResourceLimit)
+    } else {
+      let sub = 1L << (2 * delta)
+      total64 = total64 + sub
+    }
+    if total64 > limit64 {
+      return Err(ResourceLimit)
+    }
+  }
+  let out : Array[S2CellId] = []
+  for i = 0; i < self.cells.length(); i = i + 1 {
+    let id = self.cells[i]
+    let level = id.level()
+    let new_level = target_levels[i]
+    if new_level <= level {
+      out.push(id)
+    } else {
+      let mut cur = id.child_begin_at_level(new_level)
+      let end = id.child_end_at_level(new_level)
+      while cur != end {
+        out.push(cur)
+        cur = cur.next()
+      }
+    }
+  }
+  Ok(out)
+}
+
+///|
+/// Subdivides cells so every output cell satisfies `level >= min_level` and
+/// `(level - min_level) % level_mod == 0` (clamped at `MAX_CELL_LEVEL`).
+/// For untrusted or large-span calls, prefer `denormalize_checked`.
 pub fn S2CellUnion::denormalize(
   self : S2CellUnion,
   min_level : Int32,
@@ -150,33 +275,11 @@ pub fn S2CellUnion::denormalize(
   } else {
     min_level
   }
-  let lm = if level_mod < 1 { 1 } else { level_mod }
-  let out : Array[S2CellId] = []
-  for i = 0; i < self.cells.length(); i = i + 1 {
-    let id = self.cells[i]
-    let level = id.level()
-    let mut new_level = if level > clamped_min { level } else { clamped_min }
-    if lm > 1 {
-      let rem = (new_level - clamped_min) % lm
-      if rem != 0 {
-        new_level = new_level + (lm - rem)
-      }
-      if new_level > MAX_CELL_LEVEL {
-        new_level = MAX_CELL_LEVEL
-      }
-    }
-    if new_level <= level {
-      out.push(id)
-    } else {
-      let mut cur = id.child_begin_at_level(new_level)
-      let end = id.child_end_at_level(new_level)
-      while cur != end {
-        out.push(cur)
-        cur = cur.next()
-      }
-    }
+  let lm = if level_mod < 1 { 1 } else if level_mod > 3 { 3 } else { level_mod }
+  match self.denormalize_checked(clamped_min, lm) {
+    Ok(arr) => arr
+    Err(_) => []
   }
-  out
 }
 
 // ============================================================================
@@ -377,7 +480,7 @@ pub fn S2CellUnion::difference(
     return S2CellUnion::empty()
   }
   if other.is_empty() {
-    return S2CellUnion::from_ids_raw(self.cells).normalize()
+    return S2CellUnion::from_ids(self.cells)
   }
   let out : Array[S2CellId] = []
   for i = 0; i < self.cells.length(); i = i + 1 {
@@ -474,9 +577,36 @@ pub fn S2CellUnion::may_intersect(self : S2CellUnion, cell : S2Cell) -> Bool {
 }
 
 ///|
-/// Returns a small covering of `S2CellId`s via `get_cap_bound().get_cell_union_bound()`.
+/// Returns a tight covering of at most 6 `S2CellId`s containing `self`.
+/// Small unions (`<= 6` cells) return their exact cell IDs; larger unions use
+/// `get_cap_bound().get_cell_union_bound()`, tightened to the unique touched
+/// cube faces whenever the cap bound falls back to all 6 faces.
 pub fn S2CellUnion::get_cell_union_bound(self : S2CellUnion) -> Array[S2CellId] {
-  self.get_cap_bound().get_cell_union_bound()
+  if self.cells.length() <= 6 {
+    let out : Array[S2CellId] = []
+    for i = 0; i < self.cells.length(); i = i + 1 {
+      out.push(self.cells[i])
+    }
+    return out
+  }
+  let cap_cells = self.get_cap_bound().get_cell_union_bound()
+  if cap_cells.length() < 6 {
+    return cap_cells
+  }
+  let face_seen = Array::make(6, false)
+  for i = 0; i < self.cells.length(); i = i + 1 {
+    let f = self.cells[i].face()
+    if f >= 0 && f < 6 {
+      face_seen[f] = true
+    }
+  }
+  let faces : Array[S2CellId] = []
+  for f = 0; f < 6; f = f + 1 {
+    if face_seen[f] {
+      faces.push(S2CellId::from_face(f))
+    }
+  }
+  faces
 }
 
 ///|
