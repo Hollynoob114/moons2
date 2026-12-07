@@ -6,7 +6,93 @@ import {
 }
 
 // Values
+pub const DBL_EPSILON : Double = 2.220446049250313e-16
+
+pub const EARTH_RADIUS_METERS : Double = 6371010.0
+
+pub const LIMIT_IJ : Int32 = 1073741824
+
+pub const MAX_CELL_LEVEL : Int32 = 30
+
+pub const MAX_SI_TI : UInt32 = 2147483648
+
+pub fn avg_angle_span(Int32) -> Double
+
+pub fn avg_area(Int32) -> Double
+
+pub fn avg_diag(Int32) -> Double
+
+pub fn avg_edge(Int32) -> Double
+
+pub fn avg_width(Int32) -> Double
+
+pub fn closest_level_for_edge(Double) -> Int32
+
+pub fn face_uv_to_xyz(Int32, Double, Double) -> S2Point
+
+pub fn face_xyz_to_uv(Int32, S2Point) -> (Double, Double)?
+
+pub fn face_xyz_to_uvw(Int32, S2Point) -> S2Point
+
+pub fn get_face(S2Point) -> Int32
+
+pub fn get_norm(Int32) -> S2Point
+
+pub fn get_u_axis(Int32) -> S2Point
+
+pub fn get_u_norm(Int32, Double) -> S2Point
+
+pub fn get_v_axis(Int32) -> S2Point
+
+pub fn get_v_norm(Int32, Double) -> S2Point
+
+pub fn ij_to_st_min(Int32) -> Double
+
+pub fn max_angle_span(Int32) -> Double
+
+pub fn max_area(Int32) -> Double
+
+pub fn max_diag(Int32) -> Double
+
+pub fn max_edge(Int32) -> Double
+
+pub fn max_level_for_area(Double) -> Int32
+
+pub fn max_level_for_edge(Double) -> Int32
+
+pub fn max_level_for_min_width(Double) -> Int32
+
+pub fn max_width(Int32) -> Double
+
+pub fn min_angle_span(Int32) -> Double
+
+pub fn min_area(Int32) -> Double
+
+pub fn min_diag(Int32) -> Double
+
+pub fn min_edge(Int32) -> Double
+
+pub fn min_level_for_area(Double) -> Int32
+
+pub fn min_level_for_edge(Double) -> Int32
+
+pub fn min_width(Int32) -> Double
+
+pub fn si_ti_to_st(UInt32) -> Double
+
+pub fn st_to_ij(Double) -> Int32
+
+pub fn st_to_si_ti(Double) -> UInt32
+
+pub fn st_to_uv(Double) -> Double
+
+pub fn uv_to_st(Double) -> Double
+
+pub fn valid_face_xyz_to_uv(Int32, S2Point) -> (Double, Double)
+
 pub fn version() -> String
+
+pub fn xyz_to_face_uv(S2Point) -> FaceUV
 
 // Errors
 
@@ -62,22 +148,116 @@ pub(all) struct R1Interval {
   lo : Double
   hi : Double
 }
+pub fn R1Interval::add_point(Self, Double) -> Self
+pub fn R1Interval::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn R1Interval::center(Self) -> Double
+pub fn R1Interval::clamp_point(Self, Double) -> Double
+pub fn R1Interval::contains(Self, Self) -> Bool
+pub fn R1Interval::contains_point(Self, Double) -> Bool
+pub fn R1Interval::empty() -> Self
+pub fn R1Interval::expanded(Self, Double) -> Self
+pub fn R1Interval::from_point(Double) -> Self
+pub fn R1Interval::from_point_pair(Double, Double) -> Self
+pub fn R1Interval::get_directed_hausdorff_distance(Self, Self) -> Double
+pub fn R1Interval::interior_contains(Self, Self) -> Bool
+pub fn R1Interval::interior_contains_point(Self, Double) -> Bool
+pub fn R1Interval::interior_intersects(Self, Self) -> Bool
+pub fn R1Interval::intersection(Self, Self) -> Self
+pub fn R1Interval::intersects(Self, Self) -> Bool
+pub fn R1Interval::is_empty(Self) -> Bool
+pub fn R1Interval::length(Self) -> Double
+pub fn R1Interval::new(Double, Double) -> Self
+pub fn R1Interval::union(Self, Self) -> Self
 
 #derive(Compare, Eq, @debug.Debug)
 pub(all) struct S1Angle {
   radians : Double
 }
+pub fn S1Angle::abs(Self) -> Self
+pub fn S1Angle::add(Self, Self) -> Self
+pub fn S1Angle::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn S1Angle::degrees(Self) -> Double
+pub fn S1Angle::div(Self, Double) -> Self
+pub fn S1Angle::from_degrees(Double) -> Self
+pub fn S1Angle::from_e5(Int32) -> Self
+pub fn S1Angle::from_e6(Int32) -> Self
+pub fn S1Angle::from_e7(Int32) -> Self
+pub fn S1Angle::from_radians(Double) -> Self
+pub fn S1Angle::infinity() -> Self
+pub fn S1Angle::mul(Self, Double) -> Self
+pub fn S1Angle::neg(Self) -> Self
+pub fn S1Angle::normalize(Self) -> Self
+pub fn S1Angle::radians(Self) -> Double
+pub fn S1Angle::sub(Self, Self) -> Self
+pub fn S1Angle::zero() -> Self
+pub impl Add for S1Angle
+pub impl Neg for S1Angle
+pub impl Sub for S1Angle
 
 #derive(Compare, Eq, @debug.Debug)
 pub(all) struct S1ChordAngle {
   length2 : Double
 }
+pub fn S1ChordAngle::add(Self, Self) -> Self
+pub fn S1ChordAngle::between_points(S2Point, S2Point) -> Self
+pub fn S1ChordAngle::cos(Self) -> Double
+pub fn S1ChordAngle::degrees(Self) -> Double
+pub fn S1ChordAngle::expanded(Self, Double) -> Self
+pub fn S1ChordAngle::from_length2(Double) -> Self
+pub fn S1ChordAngle::from_s1_angle(S1Angle) -> Self
+pub fn S1ChordAngle::get_s2_point_constructor_max_error(Self) -> Double
+pub fn S1ChordAngle::infinity() -> Self
+pub fn S1ChordAngle::is_infinity(Self) -> Bool
+pub fn S1ChordAngle::is_negative(Self) -> Bool
+pub fn S1ChordAngle::is_special(Self) -> Bool
+pub fn S1ChordAngle::is_valid(Self) -> Bool
+pub fn S1ChordAngle::is_zero(Self) -> Bool
+pub fn S1ChordAngle::negative() -> Self
+pub fn S1ChordAngle::plus_error(Self, Double) -> Self
+pub fn S1ChordAngle::radians(Self) -> Double
+pub fn S1ChordAngle::right() -> Self
+pub fn S1ChordAngle::sin(Self) -> Double
+pub fn S1ChordAngle::sin2(Self) -> Double
+pub fn S1ChordAngle::straight() -> Self
+pub fn S1ChordAngle::sub(Self, Self) -> Self
+pub fn S1ChordAngle::tan(Self) -> Double
+pub fn S1ChordAngle::to_angle(Self) -> S1Angle
+pub fn S1ChordAngle::zero() -> Self
+pub impl Add for S1ChordAngle
+pub impl Sub for S1ChordAngle
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S1Interval {
   lo : Double
   hi : Double
 }
+pub fn S1Interval::add_point(Self, Double) -> Self
+pub fn S1Interval::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn S1Interval::center(Self) -> Double
+pub fn S1Interval::clamp_point(Self, Double) -> Double
+pub fn S1Interval::complement(Self) -> Self
+pub fn S1Interval::complement_center(Self) -> Double
+pub fn S1Interval::contains(Self, Self) -> Bool
+pub fn S1Interval::contains_point(Self, Double) -> Bool
+pub fn S1Interval::empty() -> Self
+pub fn S1Interval::expanded(Self, Double) -> Self
+pub fn S1Interval::fast_contains(Self, Double) -> Bool
+pub fn S1Interval::from_point(Double) -> Self
+pub fn S1Interval::from_point_pair(Double, Double) -> Self
+pub fn S1Interval::full() -> Self
+pub fn S1Interval::get_directed_hausdorff_distance(Self, Self) -> Double
+pub fn S1Interval::interior_contains(Self, Self) -> Bool
+pub fn S1Interval::interior_contains_point(Self, Double) -> Bool
+pub fn S1Interval::interior_intersects(Self, Self) -> Bool
+pub fn S1Interval::intersection(Self, Self) -> Self
+pub fn S1Interval::intersects(Self, Self) -> Bool
+pub fn S1Interval::is_empty(Self) -> Bool
+pub fn S1Interval::is_full(Self) -> Bool
+pub fn S1Interval::is_inverted(Self) -> Bool
+pub fn S1Interval::is_valid(Self) -> Bool
+pub fn S1Interval::length(Self) -> Double
+pub fn S1Interval::new(Double, Double) -> Self
+pub fn S1Interval::union(Self, Self) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2Cap {
@@ -127,6 +307,20 @@ pub(all) struct S2LatLng {
   lat : S1Angle
   lng : S1Angle
 }
+pub fn S2LatLng::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn S2LatLng::from_angles(S1Angle, S1Angle) -> Self
+pub fn S2LatLng::from_degrees(Double, Double) -> Self
+pub fn S2LatLng::from_point(S2Point) -> Self
+pub fn S2LatLng::from_radians(Double, Double) -> Self
+pub fn S2LatLng::get_distance(Self, Self) -> S1Angle
+pub fn S2LatLng::invalid() -> Self
+pub fn S2LatLng::is_valid(Self) -> Bool
+pub fn S2LatLng::lat_degrees(Self) -> Double
+pub fn S2LatLng::lat_radians(Self) -> Double
+pub fn S2LatLng::lng_degrees(Self) -> Double
+pub fn S2LatLng::lng_radians(Self) -> Double
+pub fn S2LatLng::normalized(Self) -> Self
+pub fn S2LatLng::to_point(Self) -> S2Point
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2LatLngRect {
@@ -147,6 +341,31 @@ pub(all) struct S2Point {
   y : Double
   z : Double
 }
+pub fn S2Point::abs(Self) -> Self
+pub fn S2Point::add(Self, Self) -> Self
+pub fn S2Point::angle(Self, Self) -> Double
+pub fn S2Point::approx_equals(Self, Self, max_error? : Double) -> Bool
+pub fn S2Point::component(Self, Int32) -> Double
+pub fn S2Point::cross(Self, Self) -> Self
+pub fn S2Point::distance(Self, Self) -> S1Angle
+pub fn S2Point::dot(Self, Self) -> Double
+pub fn S2Point::from_raw(Double, Double, Double) -> Self
+pub fn S2Point::is_finite(Self) -> Bool
+pub fn S2Point::is_unit(Self) -> Bool
+pub fn S2Point::largest_abs_component(Self) -> Int32
+pub fn S2Point::lex_compare(Self, Self) -> Int32
+pub fn S2Point::mul(Self, Double) -> Self
+pub fn S2Point::neg(Self) -> Self
+pub fn S2Point::new(Double, Double, Double) -> Result[Self, S2Error]
+pub fn S2Point::norm(Self) -> Double
+pub fn S2Point::norm2(Self) -> Double
+pub fn S2Point::normalize(Self) -> Self
+pub fn S2Point::origin() -> Self
+pub fn S2Point::ortho(Self) -> Self
+pub fn S2Point::sub(Self, Self) -> Self
+pub impl Add for S2Point
+pub impl Neg for S2Point
+pub impl Sub for S2Point
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2Polygon {
