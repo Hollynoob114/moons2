@@ -436,6 +436,33 @@ pub fn S2CellId::vertex_neighbors(Self, Int32) -> Array[Self]
 pub(all) struct S2CellUnion {
   cells : Array[S2CellId]
 }
+pub fn S2CellUnion::approx_area(Self) -> Double
+pub fn S2CellUnion::average_area(Self) -> Double
+pub fn S2CellUnion::contains_cell(Self, S2Cell) -> Bool
+pub fn S2CellUnion::contains_id(Self, S2CellId) -> Bool
+pub fn S2CellUnion::contains_point(Self, S2Point) -> Bool
+pub fn S2CellUnion::contains_union(Self, Self) -> Bool
+pub fn S2CellUnion::denormalize(Self, Int32, Int32) -> Array[S2CellId]
+pub fn S2CellUnion::difference(Self, Self) -> Self
+pub fn S2CellUnion::empty() -> Self
+pub fn S2CellUnion::exact_area(Self) -> Double
+pub fn S2CellUnion::from_ids(Array[S2CellId]) -> Self
+pub fn S2CellUnion::from_ids_raw(Array[S2CellId]) -> Self
+pub fn S2CellUnion::from_tokens(Array[String]) -> Result[Self, S2Error]
+pub fn S2CellUnion::get_cap_bound(Self) -> S2Cap
+pub fn S2CellUnion::get_cell_union_bound(Self) -> Array[S2CellId]
+pub fn S2CellUnion::get_rect_bound(Self) -> S2LatLngRect
+pub fn S2CellUnion::intersection(Self, Self) -> Self
+pub fn S2CellUnion::intersection_with_id(Self, S2CellId) -> Self
+pub fn S2CellUnion::intersects_id(Self, S2CellId) -> Bool
+pub fn S2CellUnion::intersects_union(Self, Self) -> Bool
+pub fn S2CellUnion::is_empty(Self) -> Bool
+pub fn S2CellUnion::may_intersect(Self, S2Cell) -> Bool
+pub fn S2CellUnion::normalize(Self) -> Self
+pub fn S2CellUnion::num_cells(Self) -> Int32
+pub fn S2CellUnion::to_tokens(Self) -> Array[String]
+pub fn S2CellUnion::union(Self, Self) -> Self
+pub impl S2Region for S2CellUnion
 
 #derive(Eq, @debug.Debug)
 pub(all) enum S2Error {
@@ -527,6 +554,30 @@ pub(all) struct S2Loop {
   vertices : Array[S2Point]
   origin_inside : Bool
 }
+pub fn S2Loop::area(Self) -> Double
+pub fn S2Loop::centroid(Self) -> S2Point
+pub fn S2Loop::contains_cell(Self, S2Cell) -> Bool
+pub fn S2Loop::contains_loop(Self, Self) -> Bool
+pub fn S2Loop::contains_point(Self, S2Point) -> Bool
+pub fn S2Loop::empty() -> Self
+pub fn S2Loop::from_cell(S2Cell) -> Self
+pub fn S2Loop::from_lat_lng_degrees(Array[(Double, Double)]) -> Result[Self, S2Error]
+pub fn S2Loop::from_points(Array[S2Point]) -> Result[Self, S2Error]
+pub fn S2Loop::full() -> Self
+pub fn S2Loop::get_cap_bound(Self) -> S2Cap
+pub fn S2Loop::get_cell_union_bound(Self) -> Array[S2CellId]
+pub fn S2Loop::get_rect_bound(Self) -> S2LatLngRect
+pub fn S2Loop::intersects_loop(Self, Self) -> Bool
+pub fn S2Loop::invert(Self) -> Self
+pub fn S2Loop::is_empty(Self) -> Bool
+pub fn S2Loop::is_empty_or_full(Self) -> Bool
+pub fn S2Loop::is_full(Self) -> Bool
+pub fn S2Loop::is_normalized(Self) -> Bool
+pub fn S2Loop::may_intersect(Self, S2Cell) -> Bool
+pub fn S2Loop::normalize(Self) -> Self
+pub fn S2Loop::num_vertices(Self) -> Int32
+pub fn S2Loop::vertex(Self, Int32) -> S2Point
+pub impl S2Region for S2Loop
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2Point {
@@ -564,6 +615,22 @@ pub impl Sub for S2Point
 pub(all) struct S2Polygon {
   loops : Array[NestedLoop]
 }
+pub fn S2Polygon::area(Self) -> Double
+pub fn S2Polygon::centroid(Self) -> S2Point
+pub fn S2Polygon::contains_cell(Self, S2Cell) -> Bool
+pub fn S2Polygon::contains_point(Self, S2Point) -> Bool
+pub fn S2Polygon::empty() -> Self
+pub fn S2Polygon::from_loop(S2Loop) -> Self
+pub fn S2Polygon::from_loops(Array[S2Loop]) -> Result[Self, S2Error]
+pub fn S2Polygon::from_oriented_lat_lng_degrees(Array[Array[(Double, Double)]]) -> Result[Self, S2Error]
+pub fn S2Polygon::from_oriented_rings(Array[Array[S2Point]]) -> Result[Self, S2Error]
+pub fn S2Polygon::get_cap_bound(Self) -> S2Cap
+pub fn S2Polygon::get_cell_union_bound(Self) -> Array[S2CellId]
+pub fn S2Polygon::get_rect_bound(Self) -> S2LatLngRect
+pub fn S2Polygon::is_empty(Self) -> Bool
+pub fn S2Polygon::may_intersect(Self, S2Cell) -> Bool
+pub fn S2Polygon::num_loops(Self) -> Int32
+pub impl S2Region for S2Polygon
 
 #derive(Eq, @debug.Debug)
 pub(all) struct UVRect {
