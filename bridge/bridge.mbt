@@ -1,0 +1,20 @@
+///|
+/// Exported JS ESM & WASM-GC bridge for the MoonS2 interactive 3D Globe Studio.
+
+///|
+#export_name("version")
+pub fn version() -> String {
+  @moons2.version()
+}
+
+///|
+#export_name("inspect_point")
+pub fn inspect_point(lat : Double, lng : Double, level : Int32) -> String {
+  @moons2.api_inspect_point(lat, lng, level)
+}
+
+///|
+#export_name("cover_query")
+pub fn cover_query(req_json : String) -> String {
+  @moons2.api_cover_query(req_json)
+}

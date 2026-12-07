@@ -1,0 +1,17 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hollynoob114/moons2/bridge"
+
+// Values
+pub fn cover_query(String) -> String
+
+pub fn inspect_point(Double, Double, Int32) -> String
+
+pub fn version() -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

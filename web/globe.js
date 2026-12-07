@@ -398,6 +398,7 @@ export class GlobeRenderer {
     this.hoveredCellIdx = -1;
     this.selectedCellIdx = -1;
     this.probePoint = null;
+    this.probedCell = null;
 
     this.hilbertPaused = false;
     this.hilbertPhase = 0;
@@ -489,6 +490,21 @@ export class GlobeRenderer {
 
   setProbePoint(lat, lng) {
     this.probePoint = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  }
+
+  setProbedCell(cell) {
+    if (!cell || !cell.vertices || cell.vertices.length < 3) {
+      this.probedCell = null;
+      return;
+    }
+    const vertsXyz = cell.vertices.map(([lat, lng]) => latLngToXyz(lat, lng));
+    const subdividedXyz = subdivideGeodesic(vertsXyz, 3.5, true);
+    this.probedCell = {
+      ...cell,
+      _vertsXyz: vertsXyz,
+      _subdividedXyz: subdividedXyz,
+      _subdividedLatLng: subdividedXyz.map(xyzToLatLng),
+    };
   }
 
   flyTo(lat, lng, zoom = 1.6) {
@@ -1009,7 +1025,20 @@ export class GlobeRenderer {
       this._renderRegion3D(ctx, cam);
     }
 
-    // Inspected probe crosshair
+    // Inspected probe cell and crosshair
+    if (this.probedCell) {
+      ctx.beginPath();
+      if (this._traceClippedPolygon3D(ctx, this.probedCell._subdividedXyz, cam)) {
+        ctx.fillStyle = this.palette.cellActive;
+        ctx.globalAlpha = 0.32;
+        ctx.fill();
+        ctx.strokeStyle = this.palette.cellActive;
+        ctx.globalAlpha = 0.96;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
     if (this.probePoint) {
       const c = this._projectCam(latLngToXyz(this.probePoint.lat, this.probePoint.lng), cam);
       if (c[2] > 0) {
@@ -1367,7 +1396,27 @@ export class GlobeRenderer {
       this._renderRegion2D(ctx, box);
     }
 
-    // Probe crosshair
+    // Probe cell and crosshair
+    if (this.probedCell) {
+      const pieces = splitRingFor2D(this.probedCell._subdividedLatLng);
+      for (const poly of pieces) {
+        ctx.beginPath();
+        for (let k = 0; k < poly.length; k++) {
+          const [sx, sy] = this.project2D(poly[k][1], poly[k][0], box);
+          if (k === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = this.palette.cellActive;
+        ctx.globalAlpha = 0.32;
+        ctx.fill();
+        ctx.strokeStyle = this.palette.cellActive;
+        ctx.globalAlpha = 0.96;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
     if (this.probePoint) {
       const [px, py] = this.project2D(this.probePoint.lat, this.probePoint.lng, box);
       this._drawCrosshair(ctx, px, py);

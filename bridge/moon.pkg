@@ -1,0 +1,14 @@
+import {
+  "hollynoob114/moons2",
+}
+
+pkgtype(kind: "foreign_library")
+
+supported_targets = "-all+js+wasm-gc"
+
+options(
+  link: {
+    "js": { "format": "esm" },
+    "wasm-gc": { "use-js-builtin-string": true },
+  },
+)
