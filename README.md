@@ -4,7 +4,7 @@
   <strong>English</strong> | <a href="./README_ZH.md">简体中文</a>
 </p>
 
-**Pure-MoonBit clean-room implementation of Google S2 Spherical Geometry — 64-bit Hilbert cell indexing on `S²`, exact dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 164 KiB WebAssembly GC 3D Globe Studio.**
+**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 220 KiB WebAssembly GC 3D Globe Studio.**
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](./docs/studio-en.png)
 
@@ -12,20 +12,20 @@
 
 ## Why MoonS2?
 
-Planar GIS libraries break at the poles, tear across the `±180°` International Date Line, and distort area across latitudes. Google S2 projects the unit sphere `S²` onto six cube faces and indexes every point hierarchically along a single 64-bit space-filling Hilbert curve.
+Planar map projections distort area, angles, or boundary continuity near the poles and along the `±180°` antimeridian seam. Google S2 projects the unit sphere `S²` onto six cube faces and indexes spherical cells hierarchically along a single 64-bit Hilbert space-filling curve.
 
-**MoonS2** brings the full S2 geometry kernel to **MoonBit 1.0** with **zero external dependencies** (standard `moonbitlang/core` only), compiling warning-free across `wasm-gc`, `js`, `wasm`, and `native`:
+**MoonS2** implements this core spherical geometry stack in **MoonBit 1.0** with **zero external third-party dependencies** (`moonbitlang/core` only), compiling warning-free across `wasm-gc`, `js`, `wasm`, and `native`:
 
-1. **64-Bit Hilbert `S2CellId` Indexing (`UInt64`)**: 3-bit cube face (`0..5`) + up to 60-bit Hilbert curve position (`L0..L30`, down to sub-cm² leaf cells) + sentinel LSB, accelerated by 4-bit Hilbert lookup tables, canonical hex tokens (`to_token` / checked `from_token`), overflow-safe wrap iteration (`advance_wrap`), and cross-face `edge_neighbors` / `vertex_neighbors` / `all_neighbors` (7 neighbors at the 8 cube corners, 8 elsewhere).
-2. **Exact Quadratic Cube Projection & Cell Metrics**: `st_to_uv` (`(1/3)·(4s² - 1)` for `s ≥ 0.5`, `(1/3)·(1 - 4(1 - s)²)` for `s < 0.5`), inverse `uv_to_st`, right-handed orthonormal 6-face frames, exact/approximate/average area and edge metrics, and chord-distance queries (`S1ChordAngle`, trig-free `sin²` / `cos` / `add` / `sub`).
+1. **64-Bit Hilbert `S2CellId` Indexing (`UInt64`)**: 3-bit cube face (`0..5`) + up to 60-bit Hilbert curve position (`L0..L30`, down to sub-cm² leaf cells) + sentinel LSB, accelerated by 4-bit lookup tables, canonical hex tokens (`to_token` / checked `from_token`), overflow-safe wrap iteration (`advance_wrap`), and cross-face neighbor queries (`edge_neighbors`, `vertex_neighbors`, and deduplicated, sorted same-level `all_neighbors` — returning 4 distinct neighbors for level-0 faces, 7 distinct same-level neighbors for level 1..30 cells incident to the 8 cube corners, and 8 elsewhere).
+2. **Quadratic Cube Projection & Cell Metrics**: `st_to_uv` (`(1/3)·(4s² - 1)` for `s ≥ 0.5`, `(1/3)·(1 - 4(1 - s)²)` for `s < 0.5`), inverse `uv_to_st`, right-handed orthonormal 6-face frames, exact/approximate/average area and edge metrics, and trig-free squared chord distances (`S1ChordAngle`).
 3. **3-Stage Exact Spherical Predicates**: Fast floating-point triage (`3.6548 · DBL_EPSILON`), exact arbitrary-precision dyadic `BigInt` 3×3 determinant, and deterministic 13-term **Simulation of Simplicity (SoS)** tie-breaking — plus `robust_cross_prod`, `crossing_sign`, `get_intersection`, and hybrid L'Huilier + Girard spherical triangle area (`area` / `signed_area`).
 4. **Antimeridian-Safe & Pole-Aware Spatial Regions (`S2Region`)**:
-   - `S2Cap`: spherical disks including `r² ≥ 2` huge caps with antipodal exclusion
-   - `S2LatLngRect`: wraps cleanly across `±180°` (`lo > hi` on `S1Interval`)
-   - `S2Loop` & `S2Polygon`: checked construction rejecting duplicates, antipodal edges, and self-intersections; `S2Point::origin()` parity containment handling polar loops and nested shell/hole/island hierarchies
-   - `S2CellUnion`: canonical `normalize` (sort + discard contained + recursive 4-sibling parent merge `(a ^ b ^ c) == d`) and exact `union` / `intersection` / `difference`
-5. **Best-First `S2RegionCoverer` & RFC 7946 GeoJSON**: Exact Google S2 priority-queue coverer supporting `min_level`, `max_level`, `level_mod`, `max_cells`, `get_covering`, `get_interior_covering`, and geodesic `cover_polyline` corridor covering — plus antimeridian-splitting GeoJSON export/parsing and single-round-trip JSON APIs (`api_inspect_point`, `api_cover_query`).
-6. **Cartographic Observatory 3D Globe Studio (`web/`)**: Offline-first high-DPI HTML5 Canvas 3D Orthographic Globe + antimeridian-safe 2D Equirectangular Map powered live by `web/engine/moons2.wasm` (`WASM-GC`), featuring 3 switchable cartographic sheets (**Observatory Night**, **Atlantis Cyanotype**, **Atlas Parchment**), 6 curated S2 presets, animated Hilbert curve, 6-face cube boundary overlay, 64-bit `S2CellId` binary bit inspector, instant `EN / 中文` switch, and one-click RFC 7946 GeoJSON export.
+   - `S2Cap`: spherical caps parameterized by center and squared Euclidean chord length `r²` (`r² = 2` is a hemisphere), including `r² ≥ 2` huge caps with antipodal complement checks
+   - `S2LatLngRect`: wraps cleanly across the `±180°` antimeridian (`lo > hi` on `S1Interval`) with cancellation-free polar area and centroid formulas
+   - `S2Loop` & `S2Polygon`: checked construction rejecting duplicates, antipodal edges, shared/reversed edges, and self-intersections; `S2Point::origin()` parity containment for polar loops and nested shell/hole/island hierarchies
+   - `S2CellUnion`: canonical `normalize` (sorting, discarding contained descendants, and recursively merging any four distinct same-level children sharing a common parent) plus `union`, `intersection`, `difference`, and budgeted `denormalize_checked`
+5. **Best-First `S2RegionCoverer` & RFC 7946 GeoJSON**: Priority-queue spherical region coverer supporting `min_level`, `max_level`, `level_mod`, `max_cells`, `get_covering_checked`, `get_interior_covering_checked`, `get_fast_covering`, and geodesic `cover_polyline` corridor covering (honoring `min_level` precedence and explicit work/output budgets) — plus antimeridian-cutting, polar-aware RFC 7946 GeoJSON I/O and single-round-trip JSON APIs (`api_inspect_point`, `api_cover_query` with sound exterior/interior verification reporting).
+6. **Cartographic Observatory 3D Globe Studio (`web/`)**: Offline-first high-DPI HTML5 Canvas 3D Orthographic Globe + antimeridian-safe 2D Equirectangular Map powered live by `web/engine/moons2.wasm` (`WASM-GC` with honest `MoonBit JS` fallback), featuring 3 cartographic sheets (**Observatory Night**, **Atlantis Cyanotype**, **Atlas Parchment**), 6 curated S2 presets, cover-cell center paths in unsigned S2 ID order (solid on contiguous S2 ranges, dashed across gaps), all 12 cube-face edges, 64-bit `S2CellId` binary bit inspector, instant `EN / 中文` toggle, and validated RFC 7946 GeoJSON export.
 
 ---
 
@@ -35,35 +35,36 @@ Planar GIS libraries break at the poles, tear across the `±180°` International
 | :--- | :--- | :--- |
 | `types.mbt` | Core type contracts & `S2Region` trait | `S1Angle`, `S1ChordAngle`, `R1Interval`, `S1Interval`, `S2Point`, `S2LatLng`, `S2CellId`, `S2Cell`, `S2Cap`, `S2LatLngRect`, `S2Loop`, `S2Polygon`, `S2CellUnion`, `CovererOptions`, `S2Error` |
 | `s1.mbt` | 1D angular & circular interval math | Trig-free `S1ChordAngle`, exact `S1Interval` antimeridian wrapping (`[-π, +π]` full, `[+π, -π]` empty) |
-| `s2_point.mbt`, `s2_latlng.mbt` | Unit-sphere & geodetic coordinates | Subnormal/overflow-safe `normalize`, exact Haversine `get_distance`, IEEE `[-π, +π]` normalization |
-| `s2_proj.mbt` | Quadratic cube-sphere projection | `st_to_uv` / `uv_to_st`, 6-face frames (`face_uv_to_xyz`, `get_u_norm`, `get_v_norm`), official S2 level metrics |
-| `s2_cell_id.mbt`, `s2_cell.mbt` | 64-bit Hilbert index & cell geometry | 4-bit lookup tables, strict `from_token`, cross-face `all_neighbors` (7 at cube corners), exact face-basis distances |
+| `s2_point.mbt`, `s2_latlng.mbt` | Unit-sphere & geodetic coordinates | Subnormal/overflow-safe `normalize`, floating-point Haversine `get_distance`, IEEE `[-π, +π]` normalization |
+| `s2_proj.mbt` | Quadratic cube-sphere projection | `st_to_uv` / `uv_to_st`, 6-face frames (`face_uv_to_xyz`, `get_u_norm`, `get_v_norm`), quadratic S2 level metrics |
+| `s2_cell_id.mbt`, `s2_cell.mbt` | 64-bit Hilbert index & cell geometry | 4-bit lookup tables, strict `from_token`, deduplicated same-level `all_neighbors`, face-basis cell distances |
 | `s2_predicates.mbt` | Exact spherical predicates | 3-stage triage → dyadic `BigInt` 3×3 det → 13-term SoS, `robust_cross_prod`, `crossing_sign`, L'Huilier + Girard area |
-| `s2_cap.mbt`, `s2_rect.mbt` | Caps & antimeridian rectangles | `r² ≥ 2` antipodal cap exclusion, exact spherical rectangle area `Δλ · |sin φ₂ - sin φ₁|` |
-| `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity containment, self-intersection rejection, nested shell/hole/island forest |
-| `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | Recursive 4-sibling merge, best-first S2 priority heap, interior & corridor covering |
-| `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian-splitting GeoJSON I/O, `api_inspect_point`, `api_cover_query` with live `containment_verified` |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings using `use-js-builtin-string`, compiling to `web/engine/moons2.wasm` (`164.4 KiB`) |
-| `cmd/main/` | Runnable CLI showcase | Demonstrates tokens, 7-neighbor cube corners, Fiji `±180°` covering, Beijing cap, and GeoJSON export |
-| `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, GeoJSON export |
+| `s2_cap.mbt`, `s2_rect.mbt` | Caps & antimeridian rectangles | `r² ≥ 2` antipodal cap checks, stable spherical rect area `Δλ · abs(sin φ₂ - sin φ₁)` (`Δλ` in radians) |
+| `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity, error-padded UV cell checks, nested shell/hole/island forest |
+| `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
+| `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query` with sound verification evidence |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`220.1 KiB` WASM) |
+| `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
+| `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 
 ---
 
 ## WASM-GC Benchmarks
 
-Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** against `web/engine/moons2.wasm` (**164.4 KiB** / 168,313 bytes release WASM-GC binary, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, including full JSON + GeoJSON serialization across the `js-string` bridge):
+Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**220.1 KiB** / 225,432 bytes, `sha256:f8b1ca7467f4c81d`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
 
-| Workload | Median | P95 | Output & Verification | Cover Ratio |
-| :--- | :---: | :---: | :--- | :---: |
-| `inspect_point` (Googleplex L15 + neighbors) | `0.026 ms` | `0.029 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
-| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.156 ms` | `0.298 ms` | `13 cells` / `verified=true` | `1.68×` |
-| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.187 ms` | `0.385 ms` | `16 cells` / `verified=true` | `1.61×` |
-| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.175 ms` | `0.328 ms` | `16 cells` / `verified=true` | `1.39×` |
-| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.231 ms` | `0.502 ms` | `21 cells` / `verified=true` | `1.47×` |
-| Great-Circle Route Beijing to SF (`240 km` corridor) | `0.291 ms` | `0.554 ms` | `24 cells` / `verified=true` | `2.14×` |
-| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.698 ms` | `0.899 ms` | `18 cells` / `verified=true` | `1.73×` |
+| Workload | Median | P95 | Max | Output & Verification Evidence | Cover Ratio |
+| :--- | :---: | :---: | :---: | :--- | :---: |
+| `inspect_point` (Googleplex L15 + neighbors) | `0.017 ms` | `0.025 ms` | `0.045 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
+| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.312 ms` | `0.631 ms` | `0.965 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.335 ms` | `0.774 ms` | `0.827 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.206 ms` | `0.520 ms` | `0.575 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.923 ms` | `1.449 ms` | `1.769 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
+| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.679 ms` | `1.378 ms` | `1.475 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.418 ms` | `0.718 ms` | `0.919 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.066 ms` | `0.124 ms` | `0.410 ms` | `4 cells` / `sound_exterior=true` | n/a |
 
-All workloads finish well under `1 ms` (over 18× faster than a `16.7 ms` 60 Hz frame budget).
+Observed bridge medians span `0.017 ms` to `0.923 ms` (P95 `0.025 ms` to `1.449 ms`) across these 8 workloads.
 
 ---
 
@@ -71,56 +72,86 @@ All workloads finish well under `1 ms` (over 18× faster than a `16.7 ms` 60 Hz 
 
 ### MoonBit Library Usage
 
-```moonbit check
+Add `"hollynoob114/moons2"` (and `"moonbitlang/core/json"` if parsing GeoJSON output) to your package's `moon.pkg` imports:
+
+```mbt check
 ///|
 test "readme quickstart" {
-  // 1. Index a point into a 64-bit Hilbert S2CellId and inspect its neighbors
+  // 1. Encode a point into a 64-bit Hilbert S2CellId, decode round-trip, and check neighbors
   let googleplex = @moons2.S2LatLng::from_degrees(37.4220, -122.0841)
   let cell_l15 = @moons2.S2CellId::from_lat_lng(googleplex).parent(15)
-  assert_eq(cell_l15.to_token(), "808fba024")
+  let token = cell_l15.to_token()
+  assert_eq(token, "808fba024")
+  assert_eq(@moons2.S2CellId::from_token(token), Ok(cell_l15))
   assert_eq(cell_l15.all_neighbors(15).length(), 8)
+  let corner_l10 = @moons2.S2CellId::from_face_ij(0, 0, 0).parent(10)
+  assert_eq(corner_l10.all_neighbors(10).length(), 7)
 
-  // 2. Cover an antimeridian-crossing Fiji rectangle (176.2E to 177.8W)
+  // 2. Cover an antimeridian-crossing Fiji rectangle (176.2E to 177.8W) and parse GeoJSON
   let fiji = @moons2.S2LatLngRect::from_degrees(-20.5, 176.2, -15.2, -177.8)
   let coverer = match
     @moons2.S2RegionCoverer::new(
       @moons2.CovererOptions::default(min_level=4, max_level=12, max_cells=16),
     ) {
     Ok(c) => c
-    Err(_) => @moons2.S2RegionCoverer::default()
+    Err(_) => abort("invalid coverer options")
   }
   let covered_ids = coverer.cover_rect(fiji)
   let union = @moons2.S2CellUnion::from_ids(covered_ids)
-  assert_true(union.contains_point(fiji.center().to_point()))
   assert_true(
-    @moons2.cells_to_geojson(covered_ids).contains("FeatureCollection"),
+    union.contains_point(
+      @moons2.S2LatLng::from_degrees(-18.0, 178.0).to_point(),
+    ),
   )
+  assert_true(
+    union.contains_point(
+      @moons2.S2LatLng::from_degrees(-18.0, -179.0).to_point(),
+    ),
+  )
+  let parsed = @json.parse(@moons2.cells_to_geojson(covered_ids))
+  match parsed {
+    Object(map) => {
+      assert_eq(map.get("type"), Some(Json::string("FeatureCollection")))
+      match map.get("features") {
+        Some(Array(features)) =>
+          assert_eq(features.length(), covered_ids.length())
+        _ => abort("GeoJSON missing features array")
+      }
+    }
+    _ => abort("GeoJSON root must be an object")
+  }
 }
 ```
 
-### Build, Test & Run the 3D Globe Studio
+### Build, Test, Benchmark & Studio Commands
 
 ```bash
-# Type-check all targets with zero warnings
+# 1. Type-check and format-check all targets with zero warnings
 moon check --deny-warn --target all
 moon fmt --check
 
-# Run the full test suite across WASM-GC, JS, WASM, and Native
+# 2. Run the full test suite (core, regions, and README doctest)
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
 moon test --target native --release
 
-# Run the CLI showcase
+# 3. Run the CLI showcase
 moon run cmd/main --target wasm-gc
 
-# Build web/engine/moons2.wasm & web/engine/moons2.js and launch Studio
-./scripts/build-web.sh        # Windows: .\scripts\build-web.ps1
-node scripts/serve-web.mjs    # Open http://127.0.0.1:4174/
+# 4. Build and ABI-verify web/engine/moons2.wasm & web/engine/moons2.js
+sh scripts/build-web.sh        # Windows: .\scripts\build-web.ps1
 
-# Run WASM-GC benchmarks and browser end-to-end smoke test
+# 5. Run WASM-GC benchmarks (standalone)
 node scripts/bench.mjs
+
+# 6. Run the self-hosted browser end-to-end smoke test (owns its own ephemeral server)
+npm install --no-save playwright@1.65.2
+npx --no-install playwright install chromium
 node scripts/smoke-studio.mjs
+
+# 7. Launch interactive Studio in the foreground (open http://127.0.0.1:4174/)
+node scripts/serve-web.mjs
 ```
 
 ---
