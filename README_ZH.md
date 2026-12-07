@@ -4,7 +4,7 @@
   <a href="./README.md">English</a> | <strong>简体中文</strong>
 </p>
 
-**纯 MoonBit 净室实现的 Google S2 核心球面几何引擎 — 64 位 `S²` 希尔伯特单元索引、三阶段二进分数 + 简单性模拟（SoS）球面谓词、优先队列 `S2RegionCoverer`、RFC 7946 GeoJSON 读写，以及 238 KiB WebAssembly GC 实时 3D 地球仪工作台。**
+**纯 MoonBit 净室实现的 Google S2 核心球面几何引擎 — 64 位 `S²` 希尔伯特单元索引、三阶段二进分数 + 简单性模拟（SoS）球面谓词、优先队列 `S2RegionCoverer`、RFC 7946 GeoJSON 读写，以及 242 KiB WebAssembly GC 实时 3D 地球仪工作台。**
 
 ![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
 
@@ -43,7 +43,7 @@
 | `s2_loop.mbt`, `s2_polygon.mbt` | 球面环与带孔多边形 | `S2Point::origin()` 极点安全奇偶判定、带误差边距的 UV 单元判定、外壳/内孔/岛屿嵌套森林 |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | 单元并集与优先队列覆盖器 | 4 子节点父合并、最优优先 S2 堆调度、带预算的外部/内部/航线走廊覆盖 |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`（含严格校验结论） |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`237.6 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`241.7 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 
@@ -51,20 +51,20 @@
 
 ## WASM-GC 实测性能
 
-在 **Node v24.19.0 / AMD Ryzen 9 7940H** 与 **MoonBit `1.0.0-rc1+3c0520448`** 上通过 `node scripts/bench.mjs` 实测 `web/engine/moons2.wasm`（**237.6 KiB** / 243,342 字节，`sha256:fc5ffc55b5a29627`，经 30 次全局 V8 JIT 预热 + 12 次单用例预热 + 41 次采样，且在计时外逐条校验全部 41 次返回的合法性与确定性）。耗时统计跨 `js-string` 桥接的完整 WASM-GC 计算与 JSON/GeoJSON 序列化（不含浏览器 JS 解析与 Canvas 渲染）：
+在 **Node v24.19.0 / AMD Ryzen 9 7940H** 与 **MoonBit `1.0.0-rc1+3c0520448`**（提交 `0f97525`）上通过 `node scripts/bench.mjs` 实测 `web/engine/moons2.wasm`（**241.7 KiB** / 247,451 字节，`sha256:d4f90f08441088d4`，经 30 次全局 V8 JIT 预热 + 12 次单用例预热 + 41 次采样，且在计时外逐条校验全部 41 次返回的合法性与确定性）。耗时统计跨 `js-string` 桥接的完整 WASM-GC 计算与 JSON/GeoJSON 序列化（不含浏览器 JS 解析与 Canvas 渲染）：
 
 | 测试场景 | 中位数（Median） | P95 | 最大值（Max） | 输出与校验结论 | 覆盖倍率 |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point`（谷歌总部 L15 + 全邻域） | `0.011 ms` | `0.014 ms` | `0.031 ms` | `token=808fba024`（`F4` / `L15`） | n/a |
-| `S2Cap` 北京 80 km（`max_cells=16`） | `0.300 ms` | `0.579 ms` | `0.666 ms` | `13 单元` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` 谷歌总部 10 km（`max_cells=16`） | `0.311 ms` | `0.561 ms` | `0.734 ms` | `16 单元` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` 斐济 `±180°`（`max_cells=16`） | `0.230 ms` | `0.537 ms` | `0.743 ms` | `16 单元` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` 北极点 1350 km（`max_cells=24`） | `0.789 ms` | `1.459 ms` | `2.032 ms` | `21 单元` / `sound_exterior=true` | `1.47×` |
-| 大圆航线 北京至旧金山（`240 km` 距航线半宽，`max_cells=24`） | `0.670 ms` | `1.142 ms` | `1.638 ms` | `24 单元` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` 带孔海湾多边形（`max_cells=24`） | `0.428 ms` | `0.737 ms` | `1.017 ms` | `18 单元` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.056 ms` | `0.089 ms` | `0.335 ms` | `4 单元` / `sound_exterior=true` | n/a |
+| `inspect_point`（谷歌总部 L15 + 全邻域） | `0.010 ms` | `0.017 ms` | `0.219 ms` | `token=808fba024`（`F4` / `L15`） | n/a |
+| `S2Cap` 北京 80 km（`max_cells=16`） | `0.315 ms` | `0.644 ms` | `0.698 ms` | `13 单元` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` 谷歌总部 10 km（`max_cells=16`） | `0.322 ms` | `0.647 ms` | `0.751 ms` | `16 单元` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` 斐济 `±180°`（`max_cells=16`） | `0.223 ms` | `0.481 ms` | `0.656 ms` | `16 单元` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` 北极点 1350 km（`max_cells=24`） | `0.697 ms` | `1.409 ms` | `1.623 ms` | `21 单元` / `sound_exterior=true` | `1.47×` |
+| 大圆航线 北京至旧金山（`240 km` 距航线半宽，`max_cells=24`） | `0.663 ms` | `1.177 ms` | `1.522 ms` | `24 单元` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` 带孔海湾多边形（`max_cells=24`） | `0.437 ms` | `0.908 ms` | `1.151 ms` | `18 单元` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.059 ms` | `0.072 ms` | `0.411 ms` | `4 单元` / `sound_exterior=true` | n/a |
 
-上述 8 项桥接实测中位数位于 `0.011 ms` 至 `0.789 ms`（P95 位于 `0.014 ms` 至 `1.459 ms`）。
+上述 8 项桥接实测中位数位于 `0.010 ms` 至 `0.697 ms`（P95 位于 `0.017 ms` 至 `1.409 ms`）。
 
 ---
 
@@ -127,7 +127,7 @@ test "readme quickstart" {
 moon check --deny-warn --target all
 moon fmt --check
 
-# 2. 运行完整测试套件（含核心、区域及 README.mbt.md 文献测试）
+# 2. 运行全部 42 项测试套件（core_test.mbt、regions_test.mbt、coverer_wbtest.mbt 与 README.mbt.md 文献测试）
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release

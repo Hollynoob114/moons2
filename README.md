@@ -4,7 +4,7 @@
   <strong>English</strong> | <a href="./README_ZH.md">简体中文</a>
 </p>
 
-**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 238 KiB WebAssembly GC 3D Globe Studio.**
+**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 242 KiB WebAssembly GC 3D Globe Studio.**
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](./docs/studio-en.png)
 
@@ -43,7 +43,7 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 | `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity, error-padded UV cell checks, nested shell/hole/island forest |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query` with sound verification evidence |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`237.6 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`241.7 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 
@@ -51,20 +51,20 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 
 ## WASM-GC Benchmarks
 
-Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**237.6 KiB** / 243,342 bytes, `sha256:fc5ffc55b5a29627`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
+Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** (commit `0f97525`) against `web/engine/moons2.wasm` (**241.7 KiB** / 247,451 bytes, `sha256:d4f90f08441088d4`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
 
 | Workload | Median | P95 | Max | Output & Verification Evidence | Cover Ratio |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point` (Googleplex L15 + neighbors) | `0.011 ms` | `0.014 ms` | `0.031 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
-| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.300 ms` | `0.579 ms` | `0.666 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.311 ms` | `0.561 ms` | `0.734 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.230 ms` | `0.537 ms` | `0.743 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.789 ms` | `1.459 ms` | `2.032 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
-| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.670 ms` | `1.142 ms` | `1.638 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.428 ms` | `0.737 ms` | `1.017 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.056 ms` | `0.089 ms` | `0.335 ms` | `4 cells` / `sound_exterior=true` | n/a |
+| `inspect_point` (Googleplex L15 + neighbors) | `0.010 ms` | `0.017 ms` | `0.219 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
+| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.315 ms` | `0.644 ms` | `0.698 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.322 ms` | `0.647 ms` | `0.751 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.223 ms` | `0.481 ms` | `0.656 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.697 ms` | `1.409 ms` | `1.623 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
+| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.663 ms` | `1.177 ms` | `1.522 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.437 ms` | `0.908 ms` | `1.151 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.059 ms` | `0.072 ms` | `0.411 ms` | `4 cells` / `sound_exterior=true` | n/a |
 
-Observed bridge medians span `0.011 ms` to `0.789 ms` (P95 `0.014 ms` to `1.459 ms`) across these 8 workloads.
+Observed bridge medians span `0.010 ms` to `0.697 ms` (P95 `0.017 ms` to `1.409 ms`) across these 8 workloads.
 
 ---
 
@@ -130,7 +130,7 @@ test "readme quickstart" {
 moon check --deny-warn --target all
 moon fmt --check
 
-# 2. Run the full test suite (core, regions, and README doctest)
+# 2. Run the full 42-test suite (core_test.mbt, regions_test.mbt, coverer_wbtest.mbt, and README.mbt.md doctest)
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release

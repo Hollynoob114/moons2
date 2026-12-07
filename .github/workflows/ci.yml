@@ -132,6 +132,9 @@ jobs:
       - name: moon test --target native --release
         run: moon test --target native --release
 
+      - name: moon run cmd/main --target wasm-gc
+        run: moon run cmd/main --target wasm-gc
+
   browser-smoke:
     name: browser smoke (ubuntu-latest)
     runs-on: ubuntu-latest
