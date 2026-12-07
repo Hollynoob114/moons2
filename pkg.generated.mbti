@@ -79,8 +79,6 @@ pub fn closest_level_for_edge(Double) -> Int32
 
 pub fn crossing_sign(S2Point, S2Point, S2Point, S2Point) -> Int32
 
-pub fn debug_sort_coverer_priorities(Array[(Int32, Int32, Int32, S2CellId)], Int32) -> Array[S2CellId]
-
 pub fn edge_or_vertex_crossing(S2Point, S2Point, S2Point, S2Point) -> Bool
 
 pub fn expensive_sign(S2Point, S2Point, S2Point) -> Int32

@@ -995,29 +995,3 @@ pub fn S2RegionCoverer::cover_polyline(
     Err(_) => []
   }
 }
-
-///|
-/// Internal helper exposing heap pop order for whitebox/regression verification
-/// of exact Google S2 priority-queue ordering and ascending `S2CellId` tie-break.
-pub fn debug_sort_coverer_priorities(
-  entries : Array[(Int32, Int32, Int32, S2CellId)],
-  level_mod : Int32,
-) -> Array[S2CellId] {
-  let shift = 2 * level_mod
-  let heap = CandidateHeap::new()
-  for i = 0; i < entries.length(); i = i + 1 {
-    let (lvl, n_children, n_terms, id) = entries[i]
-    let prio = -((((lvl << shift) + n_children) << shift) + n_terms)
-    let cand : CovererCandidate = {
-      cell: S2Cell::from_id(id),
-      is_terminal: false,
-      children: [],
-    }
-    heap.push({ priority: prio, candidate: cand, })
-  }
-  let out : Array[S2CellId] = []
-  while !heap.is_empty() {
-    out.push(heap.pop().candidate.cell.id)
-  }
-  out
-}
