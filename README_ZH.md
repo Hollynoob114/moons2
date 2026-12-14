@@ -155,6 +155,8 @@ node scripts/serve-web.mjs
 
 ## 致谢与开源协议
 
-MoonS2 是完全原创、纯 MoonBit 净室实现的球面几何库，算法规范与立方体希尔伯特空间索引设计致敬 **Google S2 Geometry**（`https://github.com/google/s2geometry`，Apache License 2.0）。本项目未复制或通过 FFI 封装任何上游 C++ / Go / Java / Rust 代码。
+MoonS2 的 `.mbt` 源码为原创、纯 MoonBit 净室实现，算法规范与立方体希尔伯特空间索引设计致敬 **Google S2 Geometry**（`https://github.com/google/s2geometry`，Apache License 2.0）；MoonS2 自身源码未复制或通过 FFI 封装任何上游 C++ / Go / Java / Rust 代码。
 
-本项目基于 **Apache License 2.0** 开源，详见 [LICENSE](./LICENSE)。
+随仓库分发的预编译网页引擎产物（`web/engine/moons2.js` 与 `web/engine/moons2.wasm`）由 MoonBit 工具链编译生成，静态包含 `moonbitlang/core`（Apache License 2.0）标准库与运行时组件，其中包括源自 Go 的数值解析（`internal/strconv`）与大整数（`bigint`）组件（BSD-3-Clause），以及源自 fdlibm、V8、musl、FreeBSD msun 与 Ryū 的上游组件。完整的上游版权声明、许可条件与免责声明已随附于 [NOTICE](./NOTICE)、[web/engine/THIRD_PARTY_LICENSES.txt](./web/engine/THIRD_PARTY_LICENSES.txt) 及 `web/engine/moons2.js` 文件头部。
+
+本项目基于 **Apache License 2.0** 开源，详见 [LICENSE](./LICENSE) 与 [NOTICE](./NOTICE)。

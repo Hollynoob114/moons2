@@ -158,6 +158,8 @@ node scripts/serve-web.mjs
 
 ## Attribution & License
 
-MoonS2 is an original, clean-room pure-MoonBit implementation inspired by the published algorithms, cube-projection geometry, and spatial indexing design of **Google S2 Geometry** (`https://github.com/google/s2geometry`, Apache License 2.0). No upstream C++, Go, Java, or Rust source code was copied or wrapped via FFI.
+MoonS2's MoonBit source code is an original, clean-room pure-MoonBit implementation inspired by the published algorithms, cube-projection geometry, and spatial indexing design of **Google S2 Geometry** (`https://github.com/google/s2geometry`, Apache License 2.0). No upstream C++, Go, Java, or Rust source code was copied into MoonS2's own `.mbt` sources or wrapped via FFI.
 
-Licensed under the **Apache License 2.0** — see [LICENSE](./LICENSE).
+The prebuilt web-engine distribution artifacts (`web/engine/moons2.js` and `web/engine/moons2.wasm`) are compiled with the MoonBit toolchain and statically bundle runtime and standard-library components from `moonbitlang/core` (Apache License 2.0), including Go-derived numeric parsing (`internal/strconv`) and big-integer (`bigint`) components (BSD-3-Clause) as well as fdlibm, V8, musl, FreeBSD msun, and Ryū components. Complete upstream copyright notices, license conditions, and disclaimers are preserved in [NOTICE](./NOTICE), [web/engine/THIRD_PARTY_LICENSES.txt](./web/engine/THIRD_PARTY_LICENSES.txt), and the header of `web/engine/moons2.js`.
+
+Licensed under the **Apache License 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

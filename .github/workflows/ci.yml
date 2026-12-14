@@ -69,11 +69,14 @@ jobs:
       - name: moon fmt --check
         run: moon fmt --check
 
-      - name: Verify README parity, license, and relative docs/image links
+      - name: Verify README parity, license, upstream notices, and relative docs/image links
         shell: bash
         run: |
           set -euo pipefail
           test -f LICENSE
+          test -f NOTICE
+          test -f web/engine/THIRD_PARTY_LICENSES.txt
+          test -f scripts/engine-license-header.txt
           test -f README.mbt.md
           test -f README.md
           test -f README_ZH.md
@@ -117,7 +120,24 @@ jobs:
             console.error("Broken relative links/assets:\n" + missing.join("\n"));
             process.exit(1);
           }
-          console.log("Verified LICENSE, README parity, and all relative links/images.");
+
+          const requiredTokens = [
+            "Copyright 2009 The Go Authors.",
+            "Redistribution and use in source and binary forms",
+            "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS",
+            "Copyright (C) 1993 by Sun Microsystems, Inc.",
+            "Copyright (c) 1992-2026 The FreeBSD Project.",
+          ];
+          for (const file of ["NOTICE", "web/engine/THIRD_PARTY_LICENSES.txt", "web/engine/moons2.js"]) {
+            const text = fs.readFileSync(file, "utf8");
+            for (const token of requiredTokens) {
+              if (!text.includes(token)) {
+                console.error(`${file} is missing required upstream notice text: ${token}`);
+                process.exit(1);
+              }
+            }
+          }
+          console.log("Verified LICENSE, NOTICE, third-party notices, README parity, and all relative links/images.");
           EOF
 
       - name: moon test --target wasm-gc --release
