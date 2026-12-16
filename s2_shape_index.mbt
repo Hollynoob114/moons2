@@ -74,6 +74,14 @@ pub fn S2Shape::polyline(points : Array[S2Point]) -> Result[S2Shape, S2Error] {
     if !p.is_unit() {
       return Err(NonUnitVector)
     }
+    if i > 0 {
+      let prev = points[i - 1]
+      // Decimal geographic antipodes (e.g. 0 and 180 degrees) can differ
+      // by a few ulps after trigonometric conversion.
+      if are_exact_antipodes(prev, p) || prev.add(p).norm() <= 3.0 * DBL_EPSILON {
+        return Err(AntipodalEdge(i - 1))
+      }
+    }
     copy.push(p)
   }
   Ok(PolylineShape(copy))
@@ -182,18 +190,18 @@ fn shape_cell_cover(
   max_cells : Int32,
 ) -> Result[Array[S2CellId], S2Error] {
   match shape {
-    PointShape(p) => Ok([S2CellId::from_point(p).parent(cell_level)])
-    PolylineShape(points) =>
-      if points.length() == 0 {
-        Ok([])
-      } else {
-        let out : Array[S2CellId] = []
-        for face = 0; face < NUM_FACES; face = face + 1 {
-          out.push(S2CellId::from_face(face))
-        }
-        Ok(out)
+    PointShape(p) => {
+      if !p.is_finite() {
+        return Err(NonFiniteValue)
       }
-    PolygonShape(polygon) => {
+      if !p.is_unit() {
+        return Err(NonUnitVector)
+      }
+      Ok([S2CellId::from_point(p).parent(cell_level)])
+    }
+    PolylineShape(_) | PolygonShape(_) => {
+      // One shared cell budget across all segments, including disjoint
+      // portions on different faces. Each refinement clips individual arcs.
       let coverer = match
         S2RegionCoverer::new(
           CovererOptions::default(min_level=0, max_level=cell_level, max_cells~),
@@ -201,11 +209,7 @@ fn shape_cell_cover(
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      coverer.get_covering_checked(
-        polygon,
-        max_work=DEFAULT_COVERER_MAX_WORK,
-        max_output_cells=DEFAULT_COVERER_MAX_OUTPUT_CELLS,
-      )
+      coverer.get_covering_checked(shape)
     }
   }
 }
@@ -741,8 +745,7 @@ pub impl S2Region for S2Shape with fn contains_point(self, p) {
 ///|
 pub impl S2Region for S2Shape with fn contains_cell(self, cell) {
   match self {
-    PointShape(point) => cell.contains_point(point)
-    PolylineShape(_) => false
+    PointShape(_) | PolylineShape(_) => false
     PolygonShape(polygon) => polygon.contains_cell(cell)
   }
 }
@@ -751,7 +754,26 @@ pub impl S2Region for S2Shape with fn contains_cell(self, cell) {
 pub impl S2Region for S2Shape with fn may_intersect(self, cell) {
   match self {
     PointShape(point) => cell.contains_point(point)
-    PolylineShape(points) => points.length() > 0
+    PolylineShape(points) => {
+      if points.length() == 1 {
+        return cell.contains_point(points[0])
+      }
+      for i = 1; i < points.length(); i = i + 1 {
+        let a = points[i - 1]
+        let b = points[i]
+        if edge_intersects_padded_cell(a, b, cell) {
+          return true
+        }
+        // Very nearly antipodal endpoints can lose the clipped interval
+        // in a linear parameterization. Check the spherical distance too.
+        if a.dot(b) < -0.999999 &&
+          cell.get_distance_to_edge(a, b).length2 <=
+          64.0 * DBL_EPSILON * DBL_EPSILON {
+          return true
+        }
+      }
+      false
+    }
     PolygonShape(polygon) => polygon.may_intersect(cell)
   }
 }
@@ -760,12 +782,7 @@ pub impl S2Region for S2Shape with fn may_intersect(self, cell) {
 pub impl S2Region for S2Shape with fn get_cap_bound(self) {
   match self {
     PointShape(point) => S2Cap::from_point(point)
-    PolylineShape(points) =>
-      if points.length() == 0 {
-        S2Cap::empty()
-      } else {
-        S2Cap::full()
-      }
+    PolylineShape(_) => S2Region::get_rect_bound(self).get_cap_bound()
     PolygonShape(polygon) => polygon.get_cap_bound()
   }
 }
@@ -774,12 +791,18 @@ pub impl S2Region for S2Shape with fn get_cap_bound(self) {
 pub impl S2Region for S2Shape with fn get_rect_bound(self) {
   match self {
     PointShape(point) => S2LatLngRect::from_point(S2LatLng::from_point(point))
-    PolylineShape(points) =>
-      if points.length() == 0 {
-        S2LatLngRect::empty()
-      } else {
-        S2LatLngRect::full()
+    PolylineShape(points) => {
+      if points.is_empty() {
+        return S2LatLngRect::empty()
       }
+      let mut rect = S2LatLngRect::from_point(S2LatLng::from_point(points[0]))
+      for i = 1; i < points.length(); i = i + 1 {
+        if points[i - 1] != points[i] {
+          rect = rect.union(geodesic_edge_rect_bound(points[i - 1], points[i]))
+        }
+      }
+      rect.expanded_by_distance(S1Angle::from_radians(16.0 * DBL_EPSILON))
+    }
     PolygonShape(polygon) => polygon.get_rect_bound()
   }
 }
@@ -788,19 +811,7 @@ pub impl S2Region for S2Shape with fn get_rect_bound(self) {
 pub impl S2Region for S2Shape with fn get_cell_union_bound(self) {
   match self {
     PointShape(point) => [S2CellId::from_point(point)]
-    PolylineShape(points) =>
-      if points.length() == 0 {
-        []
-      } else {
-        [
-          S2CellId::from_face(0),
-          S2CellId::from_face(1),
-          S2CellId::from_face(2),
-          S2CellId::from_face(3),
-          S2CellId::from_face(4),
-          S2CellId::from_face(5),
-        ]
-      }
+    PolylineShape(_) => S2Region::get_cap_bound(self).get_cell_union_bound()
     PolygonShape(polygon) => polygon.get_cell_union_bound()
   }
 }

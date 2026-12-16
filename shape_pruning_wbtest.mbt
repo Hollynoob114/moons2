@@ -48,3 +48,80 @@ test "nested coverage is deduplicated at insertion and at lookup" {
   assert_eq(index.candidate_shape_ids(p), [0, 1, 2])
   assert_eq(index.candidate_shape_ids_for_point(grid_point(0)), [])
 }
+
+///|
+test "compact geodesic line covers prune distant lines even on the same face" {
+  let index = S2ShapeIndex::new(cell_level=10, max_cells_per_shape=16).unwrap()
+  for i = 0; i < 121; i = i + 1 {
+    let p = grid_point(i)
+    let q = p.add(p.ortho().mul(0.002)).normalize()
+    let line = S2Shape::polyline([p, q]).unwrap()
+    index.add(line).unwrap()
+    let mid = p.add(q).normalize()
+    assert_true(S2Region::get_cap_bound(line).contains_point(mid))
+    assert_true(S2Region::get_rect_bound(line).contains_point(mid))
+    assert_true(!S2Region::get_cap_bound(line).is_full())
+    assert_true(!S2Region::get_rect_bound(line).is_full())
+    assert_true(!S2Region::may_intersect(line, S2Cell::from_face(4)))
+    assert_true(S2Region::get_cell_union_bound(line).length() <= 4)
+    assert_true(index.shape_cells[i].length() <= 16)
+    assert_true(index.candidate_shape_ids_for_point(mid).contains(i))
+  }
+  assert_eq(index.candidate_shape_ids_for_point(grid_point(60)), [60])
+  let cap = S2Cap::from_center_angle(grid_point(60), S1Angle::from_degrees(0.3))
+  assert_eq(index.candidate_shape_ids(cap), [60])
+}
+
+///|
+test "polyline endpoints and interior samples survive cell seams and the dateline" {
+  for
+    path in [
+      [(0.0, 44.0), (0.0, 46.0), (2.0, 46.0)],
+      [(10.0, 179.5), (10.0, -179.5)],
+      [(85.0, 0.0), (85.0, 180.0)],
+      [(0.0, -42.0), (0.0, 42.0)],
+      [(20.0, 50.0), (20.0, 50.0)],
+      [(30.0, 45.0)],
+    ] {
+    let points = path.map(pair => {
+      S2LatLng::from_degrees(pair.0, pair.1).to_point()
+    })
+    let line = S2Shape::polyline(points).unwrap()
+    let idx = S2ShapeIndex::from_shapes([line], cell_level=14).unwrap()
+    assert_true(idx.shape_cells[0].length() > 0)
+    for p in points {
+      assert_eq(idx.candidate_shape_ids_for_point(p), [0])
+    }
+    for j = 1; j < points.length(); j = j + 1 {
+      for k = 1; k < 100; k = k + 1 {
+        let p = points[j - 1]
+          .mul((100 - k).to_double())
+          .add(points[j].mul(k.to_double()))
+          .normalize()
+        assert_eq(idx.candidate_shape_ids_for_point(p), [0])
+      }
+    }
+  }
+}
+
+///|
+test "antipodes rejected before indexing, nearly antipodal lines allowed" {
+  let x = grid_point(60)
+  for anti in [x.neg(), S2LatLng::from_degrees(0.0, 180.0).to_point()] {
+    assert_eq(
+      S2Shape::polyline([grid_point(1), x, anti]),
+      Err(AntipodalEdge(1)),
+    )
+  }
+  let near = S2Point::new(-1.0, 5.0e-15, 0.0).unwrap()
+  let idx = S2ShapeIndex::from_shapes([S2Shape::polyline([x, near]).unwrap()]).unwrap()
+  assert_eq(
+    idx.candidate_shape_ids_for_point(S2Point::from_raw(0.0, 1.0, 0.0)),
+    [0],
+  )
+  assert_eq(
+    idx.add(S2Shape::point(S2Point::from_raw(0.0, 0.0, 0.0))),
+    Err(NonUnitVector),
+  )
+  assert_eq(idx.shape_count(), 1)
+}
