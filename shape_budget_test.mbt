@@ -47,3 +47,23 @@ test "shape API rejects geographic antipodes and ignores no malformed coordinate
     assert_true(response.contains("shape[0]"))
   }
 }
+
+///|
+test "shape API accounts for chart edges subdivided during polygon parsing" {
+  // The raw input fits exactly (7996 line edges and 4 chart edges).
+  // At 40 and 50 degrees latitude the parallels need additional geodesics.
+  let coords = "[[[0,40],[60,40],[60,50],[0,50],[0,40]]]"
+  let query = "{\"type\":\"intersects_polygon\",\"coordinates\":" + coords + "}"
+  let result = @moons2.api_shape_query(budget_batch(2, 3999, query))
+  assert_true(result.contains("\"error_code\":\"ResourceLimit\""))
+  assert_true(
+    @moons2.api_shape_query(budget_batch(0, 0, query)).contains("\"ok\":true"),
+  )
+  let polygon = "{\"type\":\"polygon\",\"coordinates\":" + coords + "}"
+  let batch = "{\"shapes\":[" +
+    Array::make(128, polygon).join(",") +
+    "],\"queries\":[]}"
+  assert_true(
+    @moons2.api_shape_query(batch).contains("\"error_code\":\"ResourceLimit\""),
+  )
+}

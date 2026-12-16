@@ -1152,7 +1152,20 @@ const SHAPE_QUERY_MAX_VERTICES : Int32 = 8192
 const SHAPE_QUERY_MAX_EDGES : Int32 = 8000
 
 ///|
-fn shape_batch_fits(shapes : Array[Json], queries : Array[Json]) -> Bool {
+priv struct ShapePolygonBudget {
+  mut remaining : Int32
+  mut exceeded : Bool
+}
+
+///|
+/// Reserve points, line segments and query targets first. Each polygon
+/// vertex produced by RFC 7946 tessellation then consumes one edge too.
+fn shape_polygon_budget(
+  shapes : Array[Json],
+  queries : Array[Json],
+) -> ShapePolygonBudget? {
+  let mut polygon_vertices = 0
+  let mut polygon_edges = 0
   let mut vertices = 0
   let mut edges = 0
   for batch in [shapes, queries] {
@@ -1168,36 +1181,84 @@ fn shape_batch_fits(shapes : Array[Json], queries : Array[Json]) -> Bool {
           vertices = vertices + 1
         Some(String("polyline")) => {
           if coords.length() > MAX_POLYLINE_POINTS {
-            return false
+            return None
           }
           vertices = vertices + coords.length()
           edges = edges + Int32::max(0, coords.length() - 1)
         }
         Some(String("polygon")) | Some(String("intersects_polygon")) => {
           if coords.length() > MAX_POLYGON_LOOPS {
-            return false
+            return None
           }
           for ring in coords {
             if ring is Array(positions) {
-              vertices = vertices + positions.length()
-              edges = edges + Int32::max(0, positions.length() - 1)
+              polygon_vertices += positions.length()
+              polygon_edges += Int32::max(0, positions.length() - 1)
             }
           }
         }
         _ => ()
       }
-      if vertices > SHAPE_QUERY_MAX_VERTICES || edges > SHAPE_QUERY_MAX_EDGES {
-        return false
+      if vertices + polygon_vertices > SHAPE_QUERY_MAX_VERTICES ||
+        edges + polygon_edges > SHAPE_QUERY_MAX_EDGES {
+        return None
       }
     }
   }
-  true
+  Some({
+    remaining: Int32::min(
+      SHAPE_QUERY_MAX_VERTICES - vertices,
+      SHAPE_QUERY_MAX_EDGES - edges,
+    ),
+    exceeded: false,
+  })
+}
+
+///|
+fn parse_shape_polygon(
+  coordinates : Json,
+  budget : ShapePolygonBudget,
+) -> Result[S2Polygon, String] {
+  if coordinates is Array(rings) && rings.is_empty() {
+    return Ok(S2Polygon::empty())
+  }
+  let geometry : Map[String, Json] = Map([])
+  geometry["type"] = Json::string("Polygon")
+  geometry["coordinates"] = coordinates
+  match
+    parse_geojson_polygon_json_with_limit(
+      Json::object(geometry),
+      MAX_POLYGON_LOOPS,
+      budget.remaining,
+    ) {
+    Ok(polygon) => {
+      budget.remaining -= S2Shape::polygon(polygon).num_edges()
+      Ok(polygon)
+    }
+    Err(ResourceLimit) => {
+      budget.exceeded = true
+      Err("polygon exceeds vertex or edge budget")
+    }
+    Err(_) => Err("invalid polygon coordinates")
+  }
+}
+
+///|
+fn shape_request_error(budget : ShapePolygonBudget, message : String) -> String {
+  if budget.exceeded {
+    api_error_json(message, error_code="ResourceLimit")
+  } else {
+    api_error_json(message)
+  }
 }
 
 ///|
 /// Parses a GeoJSON-style shape from a request object. Coordinates are always
 /// `[lng, lat]`, matching RFC 7946 and the existing cover API.
-fn api_shape_from_json(j : Json) -> Result[S2Shape, String] {
+fn api_shape_from_json(
+  j : Json,
+  budget : ShapePolygonBudget,
+) -> Result[S2Shape, String] {
   let obj = match j {
     Object(v) => v
     _ => return Err("shape must be a JSON object")
@@ -1242,20 +1303,7 @@ fn api_shape_from_json(j : Json) -> Result[S2Shape, String] {
         Err(_) => Err("invalid polyline coordinates")
       }
     }
-    "polygon" => {
-      let geometry : Map[String, Json] = Map([])
-      geometry["type"] = Json::string("Polygon")
-      geometry["coordinates"] = coordinates
-      match
-        parse_geojson_polygon_json_with_limit(
-          Json::object(geometry),
-          MAX_POLYGON_LOOPS,
-          MAX_POLYGON_TOTAL_VERTICES,
-        ) {
-        Ok(v) => Ok(S2Shape::polygon(v))
-        Err(_) => Err("invalid polygon coordinates")
-      }
-    }
+    "polygon" => parse_shape_polygon(coordinates, budget).map(S2Shape::polygon)
     _ => Err("unsupported shape.type, expected point, polyline, or polygon")
   }
 }
@@ -1299,6 +1347,7 @@ fn api_shape_ids_json(ids : Array[Int32]) -> Json {
 fn api_shape_query_one(
   index : S2ShapeIndex,
   query : Json,
+  budget : ShapePolygonBudget,
 ) -> Result[Json, String] {
   let obj = match query {
     Object(v) => v
@@ -1326,18 +1375,11 @@ fn api_shape_query_one(
       Ok(Json::object(result))
     }
     "intersects_polygon" => {
-      let polygon_json = match obj.get("coordinates") {
-        Some(coordinates) => {
-          let geometry : Map[String, Json] = Map([])
-          geometry["type"] = Json::string("polygon")
-          geometry["coordinates"] = coordinates
-          Json::object(geometry)
-        }
-        None => return Err("query.coordinates is required")
+      guard obj.get("coordinates") is Some(coordinates) else {
+        return Err("query.coordinates is required")
       }
-      let polygon = match api_shape_from_json(polygon_json) {
-        Ok(PolygonShape(p)) => p
-        Ok(_) => return Err("intersects_polygon requires polygon coordinates")
+      let polygon = match parse_shape_polygon(coordinates, budget) {
+        Ok(p) => p
         Err(e) => return Err(e)
       }
       let ids = S2IntersectsQuery::new(index).polygon_shape_ids(polygon)
@@ -1434,7 +1476,7 @@ pub fn api_shape_query(json_request : String) -> String {
       error_code="ResourceLimit",
     )
   }
-  if !shape_batch_fits(shapes_json, queries_json) {
+  guard shape_polygon_budget(shapes_json, queries_json) is Some(budget) else {
     return api_error_json(
       "shape query exceeds vertex or edge budget",
       error_code="ResourceLimit",
@@ -1442,9 +1484,10 @@ pub fn api_shape_query(json_request : String) -> String {
   }
   let shapes : Array[S2Shape] = []
   for i = 0; i < shapes_json.length(); i = i + 1 {
-    match api_shape_from_json(shapes_json[i]) {
+    match api_shape_from_json(shapes_json[i], budget) {
       Ok(v) => shapes.push(v)
-      Err(e) => return api_error_json("shape[" + i.to_string() + "]: " + e)
+      Err(e) =>
+        return shape_request_error(budget, "shape[" + i.to_string() + "]: " + e)
     }
   }
   let index = match
@@ -1459,9 +1502,10 @@ pub fn api_shape_query(json_request : String) -> String {
   }
   let query_results : Array[Json] = []
   for i = 0; i < queries_json.length(); i = i + 1 {
-    match api_shape_query_one(index, queries_json[i]) {
+    match api_shape_query_one(index, queries_json[i], budget) {
       Ok(v) => query_results.push(v)
-      Err(e) => return api_error_json("query[" + i.to_string() + "]: " + e)
+      Err(e) =>
+        return shape_request_error(budget, "query[" + i.to_string() + "]: " + e)
     }
   }
   let response : Map[String, Json] = Map([])
