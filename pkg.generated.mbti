@@ -45,6 +45,8 @@ pub fn api_cover_query(String) -> String
 
 pub fn api_inspect_point(Double, Double, Int32) -> String
 
+pub fn api_shape_query(String) -> String
+
 pub fn area(S2Point, S2Point, S2Point) -> Double
 
 pub fn avg_angle_span(Int32) -> Double

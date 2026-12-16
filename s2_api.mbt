@@ -1137,3 +1137,271 @@ pub fn api_cover_query(json_request : String) -> String {
     _ => api_error_json("unsupported mode: " + mode)
   }
 }
+
+// ============================================================================
+// Batch shape-index JSON API (M1)
+// ============================================================================
+
+///|
+/// Parses a GeoJSON-style shape from a request object. Coordinates are always
+/// `[lng, lat]`, matching RFC 7946 and the existing cover API.
+fn api_shape_from_json(j : Json) -> Result[S2Shape, String] {
+  let obj = match j {
+    Object(v) => v
+    _ => return Err("shape must be a JSON object")
+  }
+  let kind = match obj.get("type") {
+    Some(String(v)) => v
+    _ => return Err("shape.type must be a string")
+  }
+  let coordinates = match obj.get("coordinates") {
+    Some(v) => v
+    None => return Err("shape.coordinates is required")
+  }
+  match kind {
+    "point" => {
+      let (lat, lng) = match parse_lat_lng_pair_strict(coordinates, true) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      Ok(S2Shape::point(S2LatLng::from_degrees(lat, lng).to_point()))
+    }
+    "polyline" => {
+      let values = match coordinates {
+        Array(v) => v
+        _ => return Err("polyline.coordinates must be an array")
+      }
+      if values.length() > MAX_POLYGON_TOTAL_VERTICES {
+        return Err("polyline exceeds vertex budget")
+      }
+      let points : Array[S2Point] = []
+      for i = 0; i < values.length(); i = i + 1 {
+        let (lat, lng) = match parse_lat_lng_pair_strict(values[i], true) {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        points.push(S2LatLng::from_degrees(lat, lng).to_point())
+      }
+      match S2Shape::polyline(points) {
+        Ok(v) => Ok(v)
+        Err(_) => Err("invalid polyline coordinates")
+      }
+    }
+    "polygon" => {
+      let geometry : Map[String, Json] = Map([])
+      geometry["type"] = Json::string("Polygon")
+      geometry["coordinates"] = coordinates
+      match
+        parse_geojson_polygon_json_with_limit(
+          Json::object(geometry),
+          MAX_POLYGON_LOOPS,
+          MAX_POLYGON_TOTAL_VERTICES,
+        ) {
+        Ok(v) => Ok(S2Shape::polygon(v))
+        Err(_) => Err("invalid polygon coordinates")
+      }
+    }
+    _ => Err("unsupported shape.type, expected point, polyline, or polygon")
+  }
+}
+
+///|
+fn api_shape_vertex_model(
+  obj : Map[String, Json],
+) -> Result[S2VertexModel, String] {
+  match obj.get("model") {
+    None => Ok(S2VertexModel::SemiOpen)
+    Some(String("open")) => Ok(S2VertexModel::Open)
+    Some(String("semi_open")) => Ok(S2VertexModel::SemiOpen)
+    Some(String("closed")) => Ok(S2VertexModel::Closed)
+    Some(_) => Err("model must be open, semi_open, or closed")
+  }
+}
+
+///|
+fn api_shape_query_point(obj : Map[String, Json]) -> Result[S2Point, String] {
+  let coordinates = match obj.get("coordinates") {
+    Some(v) => v
+    None => return Err("query.coordinates is required")
+  }
+  let (lat, lng) = match parse_lat_lng_pair_strict(coordinates, true) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  Ok(S2LatLng::from_degrees(lat, lng).to_point())
+}
+
+///|
+fn api_shape_ids_json(ids : Array[Int32]) -> Json {
+  let values : Array[Json] = []
+  for i = 0; i < ids.length(); i = i + 1 {
+    values.push(Json::number(ids[i].to_double()))
+  }
+  Json::array(values)
+}
+
+///|
+fn api_shape_query_one(
+  index : S2ShapeIndex,
+  query : Json,
+) -> Result[Json, String] {
+  let obj = match query {
+    Object(v) => v
+    _ => return Err("query must be a JSON object")
+  }
+  let kind = match obj.get("type") {
+    Some(String(v)) => v
+    _ => return Err("query.type must be a string")
+  }
+  match kind {
+    "contains_point" => {
+      let point = match api_shape_query_point(obj) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let model = match api_shape_vertex_model(obj) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let ids = S2ContainsPointQuery::new(index, model~).shape_ids(point)
+      let result : Map[String, Json] = Map([])
+      result["type"] = Json::string("contains_point")
+      result["shape_ids"] = api_shape_ids_json(ids)
+      result["contains"] = Json::boolean(ids.length() > 0)
+      Ok(Json::object(result))
+    }
+    "intersects_polygon" => {
+      let polygon_json = match obj.get("coordinates") {
+        Some(coordinates) => {
+          let geometry : Map[String, Json] = Map([])
+          geometry["type"] = Json::string("polygon")
+          geometry["coordinates"] = coordinates
+          Json::object(geometry)
+        }
+        None => return Err("query.coordinates is required")
+      }
+      let polygon = match api_shape_from_json(polygon_json) {
+        Ok(PolygonShape(p)) => p
+        Ok(_) => return Err("intersects_polygon requires polygon coordinates")
+        Err(e) => return Err(e)
+      }
+      let ids = S2IntersectsQuery::new(index).polygon_shape_ids(polygon)
+      let result : Map[String, Json] = Map([])
+      result["type"] = Json::string("intersects_polygon")
+      result["shape_ids"] = api_shape_ids_json(ids)
+      result["intersects"] = Json::boolean(ids.length() > 0)
+      Ok(Json::object(result))
+    }
+    "closest_edge" => {
+      let point = match api_shape_query_point(obj) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let max_results = match req_int_strict(obj, "max_results", 1, 1, 128) {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let max_distance = match req_opt_num_strict(obj, "max_distance_radians") {
+        Ok(Some(v)) => v
+        Ok(None) => @math.PI
+        Err(e) => return Err(e)
+      }
+      if max_distance < 0.0 || max_distance > @math.PI {
+        return Err("max_distance_radians must be in [0, pi]")
+      }
+      let results = match
+        S2ClosestEdgeQuery::new(index).find_closest(
+          point,
+          max_results~,
+          max_distance_radians=max_distance,
+        ) {
+        Ok(v) => v
+        Err(_) => return Err("closest_edge query failed")
+      }
+      let items : Array[Json] = []
+      for i = 0; i < results.length(); i = i + 1 {
+        let item = results[i]
+        let row : Map[String, Json] = Map([])
+        row["shape_id"] = Json::number(item.shape_id().to_double())
+        row["edge_id"] = Json::number(item.edge_id().to_double())
+        row["distance_radians"] = Json::number(item.distance_radians())
+        items.push(Json::object(row))
+      }
+      let result : Map[String, Json] = Map([])
+      result["type"] = Json::string("closest_edge")
+      result["results"] = Json::array(items)
+      Ok(Json::object(result))
+    }
+    _ => Err("unsupported query.type")
+  }
+}
+
+///|
+/// Batch shape-index API. Coordinates use RFC 7946 order `[lng, lat]`.
+pub fn api_shape_query(json_request : String) -> String {
+  if json_request.length() > MAX_GEOJSON_BYTES ||
+    json_exceeds_depth(json_request, MAX_GEOJSON_NESTING_DEPTH) {
+    return api_error_json(
+      "shape query exceeds resource budget",
+      error_code="ResourceLimit",
+    )
+  }
+  let root = @json.parse(json_request) catch {
+    _ => return api_error_json("invalid JSON request")
+  }
+  let obj = match root {
+    Object(v) => v
+    _ => return api_error_json("request must be a JSON object")
+  }
+  let cell_level = match
+    req_int_strict(obj, "cell_level", 12, 0, MAX_CELL_LEVEL) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let max_cells_per_shape = match
+    req_int_strict(obj, "max_cells_per_shape", 32, 1, 256) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let shapes_json = match obj.get("shapes") {
+    Some(Array(v)) => v
+    Some(_) => return api_error_json("shapes must be an array")
+    None => return api_error_json("missing required field: shapes")
+  }
+  let queries_json = match obj.get("queries") {
+    Some(Array(v)) => v
+    Some(_) => return api_error_json("queries must be an array")
+    None => return api_error_json("missing required field: queries")
+  }
+  if shapes_json.length() > 256 || queries_json.length() > 256 {
+    return api_error_json(
+      "shape or query count exceeds resource budget",
+      error_code="ResourceLimit",
+    )
+  }
+  let shapes : Array[S2Shape] = []
+  for i = 0; i < shapes_json.length(); i = i + 1 {
+    match api_shape_from_json(shapes_json[i]) {
+      Ok(v) => shapes.push(v)
+      Err(e) => return api_error_json("shape[" + i.to_string() + "]: " + e)
+    }
+  }
+  let index = match
+    S2ShapeIndex::from_shapes(shapes, cell_level~, max_cells_per_shape~) {
+    Ok(v) => v
+    Err(_) => return api_error_json("failed to build shape index")
+  }
+  let query_results : Array[Json] = []
+  for i = 0; i < queries_json.length(); i = i + 1 {
+    match api_shape_query_one(index, queries_json[i]) {
+      Ok(v) => query_results.push(v)
+      Err(e) => return api_error_json("query[" + i.to_string() + "]: " + e)
+    }
+  }
+  let response : Map[String, Json] = Map([])
+  response["ok"] = Json::boolean(true)
+  response["cell_level"] = Json::number(cell_level.to_double())
+  response["shape_count"] = Json::number(index.shape_count().to_double())
+  response["queries"] = Json::array(query_results)
+  Json::object(response).stringify()
+}
