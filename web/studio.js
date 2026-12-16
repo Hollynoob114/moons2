@@ -102,6 +102,7 @@ const I18N = {
     "verify.unchecked": "Unchecked",
     "action.export": "Export GeoJSON",
     "action.copy": "Copy tokens",
+    "action.indexDemo": "Run index demo",
     "action.reloadEngine": "Reconnect engine",
     "details.heading": "Coordinates, tokens, and engine",
     "badge.loading": "Loading",
@@ -128,6 +129,7 @@ const I18N = {
     "note.copied": "Cell tokens copied.",
     "note.tokenCopied": "Token copied.",
     "note.copyFailed": "Clipboard access unavailable.",
+    "note.indexDemo": "Index demo: {contains} containing shapes, nearest edge {distance} rad.",
     "note.pending": "Build ./engine/moons2.wasm to enable live S2 cell computation.",
     "note.engineError": "Engine error: {msg}",
     "note.queryError": "Query error: {msg}",
@@ -233,6 +235,7 @@ const I18N = {
     "verify.unchecked": "未校验",
     "action.export": "导出 GeoJSON",
     "action.copy": "复制 Token",
+    "action.indexDemo": "运行索引演示",
     "action.reloadEngine": "重新连接引擎",
     "details.heading": "坐标编辑、单元列表与引擎",
     "badge.loading": "加载中",
@@ -259,6 +262,7 @@ const I18N = {
     "note.copied": "已复制全部单元 Token。",
     "note.tokenCopied": "已复制单元 Token。",
     "note.copyFailed": "无法访问剪贴板。",
+    "note.indexDemo": "索引演示：命中 {contains} 个包含形状，最近边距 {distance} 弧度。",
     "note.pending": "请先构建 ./engine/moons2.wasm 以启用实时 S2 覆盖计算。",
     "note.engineError": "引擎异常：{msg}",
     "note.queryError": "查询异常：{msg}",
@@ -475,9 +479,10 @@ class MoonS2EngineAdapter {
       !exp ||
       typeof exp.version !== "function" ||
       typeof exp.inspect_point !== "function" ||
-      typeof exp.cover_query !== "function"
+      typeof exp.cover_query !== "function" ||
+      typeof exp.shape_query !== "function"
     ) {
-      throw new Error("bridge missing required exports (version, inspect_point, cover_query)");
+      throw new Error("bridge missing required exports (version, inspect_point, cover_query, shape_query)");
     }
     const ver = exp.version();
     if (typeof ver !== "string" || ver.trim().length === 0) {
@@ -511,6 +516,20 @@ class MoonS2EngineAdapter {
     const cov = JSON.parse(covRaw);
     if (!cov || cov.ok !== true || !Array.isArray(cov.cells)) {
       throw new Error("cover_query() self-test failed");
+    }
+    const shapeRaw = exp.shape_query(
+      JSON.stringify({
+        cell_level: 4,
+        shapes: [{ type: "point", coordinates: [0, 0] }],
+        queries: [{ type: "contains_point", coordinates: [0, 0], model: "closed" }],
+      })
+    );
+    if (typeof shapeRaw !== "string") {
+      throw new Error("shape_query() must return a JSON string");
+    }
+    const shape = JSON.parse(shapeRaw);
+    if (!shape || shape.ok !== true || shape.shape_count !== 1 || !Array.isArray(shape.queries)) {
+      throw new Error("shape_query() self-test failed");
     }
     return ver.trim();
   }
@@ -714,6 +733,25 @@ class MoonS2EngineAdapter {
       verification,
       geojson,
     };
+  }
+
+  shapeQuery(payload) {
+    if (!this.isReady()) return { ok: false, error: "engine not ready" };
+    const raw = this.api.shape_query(typeof payload === "string" ? payload : JSON.stringify(payload));
+    if (typeof raw !== "string") throw new Error("shape_query returned non-string");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") throw new Error("shape_query returned invalid JSON");
+    if (parsed.ok !== true) {
+      return {
+        ok: false,
+        error: typeof parsed.error === "string" ? parsed.error : "shape_query failed",
+        errorCode: typeof parsed.error_code === "string" ? parsed.error_code : null,
+      };
+    }
+    if (!Number.isInteger(parsed.shape_count) || parsed.shape_count < 0 || !Array.isArray(parsed.queries)) {
+      throw new Error("shape_query response schema invalid");
+    }
+    return parsed;
   }
 }
 
@@ -1064,6 +1102,7 @@ class MoonS2Studio {
       statQueryTime: document.getElementById("stat-query-time"),
       btnExportGeojson: document.getElementById("btn-export-geojson"),
       btnCopyTokens: document.getElementById("btn-copy-tokens"),
+      btnIndexDemo: document.getElementById("btn-index-demo"),
       btnReloadEngine: document.getElementById("btn-reload-engine"),
       statusNote: document.getElementById("status-note"),
       coordEditor: document.getElementById("coord-editor"),
@@ -1269,7 +1308,48 @@ class MoonS2Studio {
       if (!this.cells.length) return;
       this._copyText(this.cells.map((c) => c.token).join("\n"), "note.copied");
     });
+    this.dom.btnIndexDemo.addEventListener("click", () => this._runIndexDemo());
     this.dom.btnReloadEngine.addEventListener("click", () => this._initEngine());
+  }
+
+  _runIndexDemo() {
+    if (!this.engine.isReady()) {
+      this._setStatusNote("note.pending");
+      return;
+    }
+    const center = this._currentRegionCenter();
+    const shapes = [
+      { type: "point", coordinates: [center[1], center[0]] },
+      {
+        type: "polyline",
+        coordinates: [
+          [center[1] - 2, center[0] - 1],
+          [center[1] + 2, center[0] + 1],
+        ],
+      },
+    ];
+    const result = this.engine.shapeQuery({
+      cell_level: 8,
+      shapes,
+      queries: [
+        { type: "contains_point", coordinates: [center[1], center[0]], model: "closed" },
+        { type: "closest_edge", coordinates: [center[1], center[0]], max_results: 1 },
+      ],
+    });
+    if (!result.ok) {
+      this._setStatusNote("note.queryError", { msg: result.error || "shape query failed" });
+      return;
+    }
+    const contains = result.queries[0] && Array.isArray(result.queries[0].shape_ids)
+      ? result.queries[0].shape_ids.length
+      : 0;
+    const nearest = result.queries[1] && Array.isArray(result.queries[1].results)
+      ? result.queries[1].results[0]
+      : null;
+    const distance = nearest && Number.isFinite(nearest.distance_radians)
+      ? nearest.distance_radians.toFixed(6)
+      : "—";
+    this._setStatusNote("note.indexDemo", { contains, distance });
   }
 
   // M01: Enter visible loading state synchronously and clear stale results before awaiting.

@@ -18,3 +18,10 @@ pub fn inspect_point(lat : Double, lng : Double, level : Int32) -> String {
 pub fn cover_query(req_json : String) -> String {
   @moons2.api_cover_query(req_json)
 }
+
+///|
+/// Batch shape-index query endpoint used by CLI and Studio integrations.
+#export_name("shape_query")
+pub fn shape_query(req_json : String) -> String {
+  @moons2.api_shape_query(req_json)
+}

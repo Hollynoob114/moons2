@@ -156,4 +156,17 @@ fn main {
     " covered cell(s)):",
   )
   println("   " + geojson[:preview_len].to_owned() + suffix)
+
+  // 6. Batch shape-index query smoke sample. The CLI uses the same JSON
+  // contract exported by bridge/bridge.mbt, keeping IDs stable across targets.
+  let shape_query = "{\"cell_level\":8,\"shapes\":[" +
+    "{\"type\":\"point\",\"coordinates\":[116.4074,39.9042]}," +
+    "{\"type\":\"polyline\",\"coordinates\":[[116.0,39.0],[117.0,40.0]]}" +
+    "],\"queries\":[" +
+    "{\"type\":\"contains_point\",\"coordinates\":[116.4074,39.9042],\"model\":\"closed\"}," +
+    "{\"type\":\"closest_edge\",\"coordinates\":[116.4074,39.9042]}]}"
+  let shape_response = @moons2.api_shape_query(shape_query)
+  println("")
+  println("6. Batch S2ShapeIndex JSON Query:")
+  println("   " + shape_response)
 }
