@@ -1,9 +1,10 @@
 /**
  * Real-browser end-to-end smoke test for MoonS2 3D Globe Studio.
  * Reuses the shared symlink-safe static handler from scripts/static-server.mjs (B02, B03, M20).
- * Launches headless Chromium (Playwright in CI; optional env-configured Chrome fallback locally)
+ * Launches headless Chromium (Playwright Chromium, CHROME_PATH or installed Chrome / Edge)
  * and verifies:
  *  - Live WASM-GC boot (honest WASM-GC badge, live ABI self-test, 0 console/page errors)
+ *  - Shape index overlays, polygon hits and positive edge distances in both backends
  *  - All 6 curated S2 presets with strict per-fixture verification evidence & ratio checks (M22)
  *  - Fitted preset legibility in 3D (Googleplex 10 km & Beijing 80 km diameter >= 80 px) (#2)
  *  - Real 300px drag + release rotational inertia drift on 3D globe (#1)
@@ -28,20 +29,43 @@ import { pathToFileURL } from "node:url";
 import { startWebServer } from "./static-server.mjs";
 
 async function launchBrowserDriver() {
-  // 1. Primary path (GitHub Actions CI & standard Playwright setups)
+  const candidates = [
+    process.env.CHROME_PATH,
+    ...[process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA]
+      .filter(Boolean)
+      .flatMap((base) => [
+        path.join(base, "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+      ]),
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  ];
+  const chromeCandidates = [...new Set(candidates.filter((p) => p && fs.existsSync(p)))];
+  const failures = [];
   for (const pkg of ["playwright", "playwright-core"]) {
+    let chromium;
     try {
-      const mod = await import(pkg);
-      const browser = await mod.chromium.launch({ headless: true });
+      ({ chromium } = await import(pkg));
+    } catch (err) {
+      failures.push(pkg + ": " + err.message.split("\n")[0]);
+      continue;
+    }
+    // Prefer the pinned browser. A missing download must not prevent
+    // Playwright itself from driving an installed Chrome or Edge.
+    for (const executablePath of [undefined, ...chromeCandidates]) {
+      let browser;
       try {
+        browser = await chromium.launch({ headless: true, executablePath });
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        console.log("Browser: " + (executablePath || "Playwright Chromium") + " " + browser.version());
         return { kind: "playwright", browser, page };
       } catch (err) {
-        await browser.close();
-        throw err;
+        if (browser) await browser.close();
+        failures.push((executablePath || pkg) + ": " + err.message.split("\n")[0]);
       }
-    } catch {
-      // Try next driver.
     }
   }
 
@@ -68,18 +92,9 @@ async function launchBrowserDriver() {
   }
   if (!puppeteer) {
     throw new Error(
-      "Playwright is not installed. Run `npm install --no-save playwright && npx playwright install chromium` (or set HALLMARK_PUPPETEER + CHROME_PATH)."
+      "No usable browser driver. Install Playwright and Chromium or set CHROME_PATH.\n" + failures.join("\n")
     );
   }
-  const chromeCandidates = [
-    process.env.CHROME_PATH,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/google-chrome",
-  ].filter((p) => p && fs.existsSync(p));
   if (!chromeCandidates.length) {
     throw new Error("No Chromium/Chrome executable found. Set CHROME_PATH or install Playwright Chromium.");
   }
@@ -110,6 +125,40 @@ async function waitForFn(driver, fn, timeout = 10000) {
   } else {
     await driver.page.waitForFunction(fn, { timeout });
   }
+}
+
+async function checkIndexDemo(page, label) {
+  const before = await page.evaluate(() => {
+    const studio = window.__MOONS2_STUDIO__;
+    return [studio.getIndexDemo(), studio.getGlobeMetrics().indexDemoPathCount,
+      document.getElementById("btn-index-demo").getAttribute("aria-pressed")];
+  });
+  assert.deepEqual(before, [null, 0, "false"], label + " retained a stale demo");
+  await page.click("#btn-index-demo");
+  const { note, result, paths, pressed } = await page.evaluate(() => {
+    const studio = window.__MOONS2_STUDIO__;
+    return {
+      note: document.getElementById("status-note").textContent,
+      result: studio.getIndexDemo(),
+      paths: studio.getGlobeMetrics().indexDemoPathCount,
+      pressed: document.getElementById("btn-index-demo").getAttribute("aria-pressed"),
+    };
+  });
+  assert.match(note, /^Index demo/, label + " failed: " + note);
+  assert.equal(pressed, "true");
+  assert.equal(paths, 3);
+  assert.equal(result.ok, true);
+  assert.equal(result.shape_count, 4);
+  assert.deepEqual(result.queries.map(q => q.type), ["contains_point", "intersects_polygon", "closest_edge"]);
+  const [contains, intersection, closest] = result.queries;
+  assert.deepEqual(contains.shape_ids, [2, 3]);
+  assert.deepEqual(intersection.shape_ids, [0, 1, 2, 3]);
+  const nearest = closest.results[0];
+  assert.equal(nearest.shape_id, 1);
+  assert.equal(nearest.edge_id, 0);
+  assert.ok(Number.isFinite(nearest.distance_radians) && nearest.distance_radians > 0);
+  assert.ok(note.includes((nearest.distance_radians * 6371.01).toFixed(2) + " km"), note);
+  console.log(label, note);
 }
 
 async function sleep(ms) {
@@ -227,6 +276,7 @@ try {
   for (const fx of fixtures) {
     await page.click(`button[data-preset="${fx.id}"]`);
     const st = await page.evaluate(() => window.__MOONS2_STUDIO__.getState());
+    await checkIndexDemo(page, fx.id);
     assert.equal(st.presetId, fx.id, `Preset ${fx.id} did not activate`);
     assert.equal(st.mode, fx.mode, `Preset ${fx.id} mode mismatch`);
     assert.equal(st.queryState, "ok", `Preset ${fx.id} query failed`);
@@ -285,6 +335,9 @@ try {
 
   await page.click('button[data-preset="fiji"]');
   await sleep(80);
+  await checkIndexDemo(page, "fiji 2D");
+  await page.click("#btn-index-demo");
+  assert.equal(await page.evaluate(() => window.__MOONS2_STUDIO__.getIndexDemo()), null);
   const fiji2D = await page.evaluate(() => {
     const canvas = document.getElementById("globe-canvas");
     const rect = canvas.getBoundingClientRect();
@@ -592,6 +645,8 @@ try {
     "JS fallback must honestly label itself MoonBit JS"
   );
 
+  await checkIndexDemo(page, "JS fallback");
+
   // #16: Transient moons2.js import failure must recover when clicking Reconnect engine
   jsFlakyFailed = false;
   serverMode = "js_flaky_once";
@@ -624,6 +679,7 @@ try {
     statCells: document.getElementById("stat-cells")?.textContent?.trim(),
     statRatio: document.getElementById("stat-ratio")?.textContent?.trim(),
   }));
+  assert.equal(await page.evaluate(() => document.getElementById("btn-index-demo").disabled), true);
   assert.equal(pendingUi.badge, "Engine pending");
   assert.equal(pendingUi.exportDisabled, true, "Export GeoJSON must be disabled when engine is pending (B13)");
   assert.equal(pendingUi.statCells, "—", "Pending summary cells should display em-dash placeholder");
@@ -639,11 +695,13 @@ try {
     badge: document.getElementById("engine-badge")?.textContent?.trim(),
     exportDisabled: document.getElementById("btn-export-geojson")?.disabled,
   }));
+  assert.equal(await page.evaluate(() => document.getElementById("btn-index-demo").disabled), true);
   assert.equal(errUi.badge, "Engine error", "Corrupt WASM must report Engine error, not pending (B04)");
   assert.equal(errUi.exportDisabled, true, "Export GeoJSON must be disabled on engine error");
 
+  assert.equal(pageErrors.length, 0, `Page errors during backend checks: ${pageErrors.join("; ")}`);
   console.log(
-    `MoonS2 Studio smoke test PASSED (${driver.kind}, WASM-GC + JS fallback/reconnect + pending + corrupt error, 12 cube edges, 300px inertia drift, >=80px preset legibility, 2D wrapped Fiji & zero-void North Pole, 0-frame paused idle, real hover isolation, custom URL reload, s2_id_order_path GeoJSON, 0 live console errors).`
+    `MoonS2 Studio smoke test PASSED (${driver.kind}, WASM-GC + JS fallback/reconnect + pending + corrupt error, 6 index demos, 12 cube edges, 300px inertia drift, >=80px preset legibility, 2D wrapped Fiji & zero-void North Pole, 0-frame paused idle, real hover isolation, custom URL reload, s2_id_order_path GeoJSON, 0 live console errors).`
   );
 } finally {
   try {
