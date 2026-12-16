@@ -113,7 +113,7 @@ for (const requiredToken of [
 }
 
 async function verifyBackend(name, mod) {
-  for (const fn of ["version", "inspect_point", "cover_query"]) {
+  for (const fn of ["version", "inspect_point", "cover_query", "shape_query"]) {
     if (typeof mod[fn] !== "function") {
       throw new Error(`${name}: missing export ${fn}`);
     }
@@ -141,6 +141,15 @@ async function verifyBackend(name, mod) {
   const covered = JSON.parse(coverRaw);
   if (covered.ok !== true || !Number.isInteger(covered.cell_count) || covered.cell_count <= 0) {
     throw new Error(`${name}: unexpected cover_query payload (${coverRaw})`);
+  }
+  const shapeRaw = mod.shape_query(JSON.stringify({
+    cell_level: 4,
+    shapes: [{ type: "point", coordinates: [0, 0] }],
+    queries: [{ type: "contains_point", coordinates: [0, 0], model: "closed" }],
+  }));
+  const shaped = JSON.parse(shapeRaw);
+  if (shaped.ok !== true || shaped.shape_count !== 1 || !Array.isArray(shaped.queries)) {
+    throw new Error(`${name}: unexpected shape_query payload (${shapeRaw})`);
   }
   const nonAsciiErr = JSON.parse(mod.cover_query(JSON.stringify({ mode: "\u5317\u4eac\ud83e\udded" })));
   if (nonAsciiErr.ok !== false || typeof nonAsciiErr.error !== "string") {

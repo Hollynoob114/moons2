@@ -4,7 +4,7 @@
   <a href="./README.md">English</a> | <strong>简体中文</strong>
 </p>
 
-**纯 MoonBit 净室实现的 Google S2 核心球面几何引擎 — 64 位 `S²` 希尔伯特单元索引、三阶段二进分数 + 简单性模拟（SoS）球面谓词、优先队列 `S2RegionCoverer`、RFC 7946 GeoJSON 读写，以及 242 KiB WebAssembly GC 实时 3D 地球仪工作台。**
+**纯 MoonBit 净室实现的 Google S2 核心球面几何引擎 — 64 位 `S²` 希尔伯特单元索引、三阶段二进分数 + 简单性模拟（SoS）球面谓词、优先队列 `S2RegionCoverer`、RFC 7946 GeoJSON 读写，以及 255.7 KiB WebAssembly GC 实时 3D 地球仪工作台。**
 
 ![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
 
@@ -24,7 +24,7 @@
    - `S2LatLngRect`：原生支持跨越 `±180°` 反子午线的反向经度区间（`S1Interval` 上 `lo > hi`），并采用极区无相消的面积与质心公式
    - `S2Loop` 与 `S2Polygon`：严格校验构造，拒绝重复顶点、对跖边、共享/反向边与自相交环；基于 `S2Point::origin()` 奇偶性支持极区多边形与多层外壳/内孔/岛屿嵌套
    - `S2CellUnion`：规范化 `normalize`（排序、剔除被包含子孙单元，并递归将共享同一父节点的 4 个不同同级子单元合并为父单元），支持并/交/差集合运算及带预算的 `denormalize_checked`
-5. **最优优先 `S2RegionCoverer` 与 RFC 7946 GeoJSON**：优先队列球面覆盖器支持 `min_level`、`max_level`、`level_mod`、`max_cells`、`get_covering_checked`、`get_interior_covering_checked`、`get_fast_covering` 与大圆航线走廊覆盖 `cover_polyline`（遵循 `min_level` 优先与显式资源预算），并提供跨 `±180°` 切分与极区闭合的 RFC 7946 GeoJSON 读写及单次往返 JSON API（`api_inspect_point`、`api_cover_query`，返回严格的外部/内部校验结论）。
+5. **最优优先 `S2RegionCoverer` 与 RFC 7946 GeoJSON**：优先队列球面覆盖器支持 `min_level`、`max_level`、`level_mod`、`max_cells`、`get_covering_checked`、`get_interior_covering_checked`、`get_fast_covering` 与大圆航线走廊覆盖 `cover_polyline`（遵循 `min_level` 优先与显式资源预算），并提供跨 `±180°` 切分与极区闭合的 RFC 7946 GeoJSON 读写及单次往返 JSON API（`api_inspect_point`、`api_cover_query`，返回严格的外部/内部校验结论），并新增批量 `S2ShapeIndex` 查询 API（包含点、相交多边形、最近边）。
 6. **Cartographic Observatory 3D 地球仪工作台（`web/`）**：完全离线、零外部 CDN 的高 DPI 3D 正射地球仪与跨 `±180°` 无撕裂 2D 等距圆柱地图，由 `web/engine/moons2.wasm`（`WASM-GC`，降级时诚实标识为 `MoonBit JS`）实时驱动；支持 **观测夜 / 青蓝图 / 羊皮卷** 三套制图主题、6 大 S2 场景预设、按无符号 S2 编码顺序连接覆盖单元中心（连续区间实线、跨间隙虚线）、全部 12 条立方体六面边界、64 位 `S2CellId` 二进制位检视器、一键 `中文 / EN` 切换与经过校验的 RFC 7946 GeoJSON 导出。
 
 ---
@@ -42,8 +42,9 @@
 | `s2_cap.mbt`, `s2_rect.mbt` | 球冠与跨反子午线矩形 | `r² ≥ 2` 对跖校验、稳定球面矩形面积 `Δλ · abs(sin φ₂ - sin φ₁)`（`Δλ` 为弧度经度跨度） |
 | `s2_loop.mbt`, `s2_polygon.mbt` | 球面环与带孔多边形 | `S2Point::origin()` 极点安全奇偶判定、带误差边距的 UV 单元判定、外壳/内孔/岛屿嵌套森林 |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | 单元并集与优先队列覆盖器 | 4 子节点父合并、最优优先 S2 堆调度、带预算的外部/内部/航线走廊覆盖 |
-| `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`（含严格校验结论） |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`241.8 KiB` WASM） |
+| `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
+| `s2_shape_index.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`255.7 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 
@@ -51,20 +52,20 @@
 
 ## WASM-GC 实测性能
 
-在 **Node v24.19.0 / AMD Ryzen 9 7940H** 与 **MoonBit `1.0.0-rc1+3c0520448`** 上通过 `node scripts/bench.mjs` 实测 `web/engine/moons2.wasm`（**241.8 KiB** / 247,623 字节，`sha256:91a2ea6047e0b4aa`，经 30 次全局 V8 JIT 预热 + 12 次单用例预热 + 41 次采样，且在计时外逐条校验全部 41 次返回的合法性与确定性）。耗时统计跨 `js-string` 桥接的完整 WASM-GC 计算与 JSON/GeoJSON 序列化（不含浏览器 JS 解析与 Canvas 渲染）：
+在 **Node v24.19.0 / AMD Ryzen 9 7940H** 与 **MoonBit `1.0.0-rc1+3c0520448`** 上通过 `node scripts/bench.mjs` 实测 `web/engine/moons2.wasm`（**255.7 KiB** / 261,838 字节，`sha256:e74a13d98a96a4b7`，经 30 次全局 V8 JIT 预热 + 12 次单用例预热 + 41 次采样，且在计时外逐条校验全部 41 次返回的合法性与确定性）。耗时统计跨 `js-string` 桥接的完整 WASM-GC 计算与 JSON/GeoJSON 序列化（不含浏览器 JS 解析与 Canvas 渲染）：
 
 | 测试场景 | 中位数（Median） | P95 | 最大值（Max） | 输出与校验结论 | 覆盖倍率 |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point`（谷歌总部 L15 + 全邻域） | `0.011 ms` | `0.016 ms` | `0.235 ms` | `token=808fba024`（`F4` / `L15`） | n/a |
-| `S2Cap` 北京 80 km（`max_cells=16`） | `0.286 ms` | `0.537 ms` | `0.820 ms` | `13 单元` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` 谷歌总部 10 km（`max_cells=16`） | `0.314 ms` | `0.614 ms` | `0.763 ms` | `16 单元` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` 斐济 `±180°`（`max_cells=16`） | `0.209 ms` | `0.472 ms` | `0.531 ms` | `16 单元` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` 北极点 1350 km（`max_cells=24`） | `0.748 ms` | `1.209 ms` | `1.296 ms` | `21 单元` / `sound_exterior=true` | `1.47×` |
-| 大圆航线 北京至旧金山（`240 km` 距航线半宽，`max_cells=24`） | `0.658 ms` | `1.123 ms` | `1.288 ms` | `24 单元` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` 带孔海湾多边形（`max_cells=24`） | `0.400 ms` | `0.851 ms` | `1.164 ms` | `18 单元` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.059 ms` | `0.120 ms` | `0.512 ms` | `4 单元` / `sound_exterior=true` | n/a |
+| `inspect_point`（谷歌总部 L15 + 全邻域） | `0.010 ms` | `0.017 ms` | `0.216 ms` | `token=808fba024`（`F4` / `L15`） | n/a |
+| `S2Cap` 北京 80 km（`max_cells=16`） | `0.269 ms` | `0.676 ms` | `0.855 ms` | `13 单元` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` 谷歌总部 10 km（`max_cells=16`） | `0.293 ms` | `0.536 ms` | `0.752 ms` | `16 单元` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` 斐济 `±180°`（`max_cells=16`） | `0.202 ms` | `0.403 ms` | `0.552 ms` | `16 单元` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` 北极点 1350 km（`max_cells=24`） | `0.748 ms` | `1.178 ms` | `1.299 ms` | `21 单元` / `sound_exterior=true` | `1.47×` |
+| 大圆航线 北京至旧金山（`240 km` 距航线半宽，`max_cells=24`） | `0.597 ms` | `1.017 ms` | `1.294 ms` | `24 单元` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` 带孔海湾多边形（`max_cells=24`） | `0.380 ms` | `0.697 ms` | `0.793 ms` | `18 单元` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.054 ms` | `0.086 ms` | `0.406 ms` | `4 单元` / `sound_exterior=true` | n/a |
 
-上述 8 项桥接实测中位数位于 `0.011 ms` 至 `0.748 ms`（P95 位于 `0.016 ms` 至 `1.209 ms`）。
+上述 8 项桥接实测中位数位于 `0.010 ms` 至 `0.748 ms`（P95 位于 `0.017 ms` 至 `1.178 ms`）。
 
 ---
 
@@ -127,7 +128,7 @@ test "readme quickstart" {
 moon check --deny-warn --target all
 moon fmt --check
 
-# 2. 运行全部 43 项测试套件（core_test.mbt、regions_test.mbt、coverer_wbtest.mbt 与 README.mbt.md 文献测试）
+# 2. 运行全部 48 项测试套件（core_test.mbt、regions_test.mbt、coverer_wbtest.mbt 与 README.mbt.md 文献测试）
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release

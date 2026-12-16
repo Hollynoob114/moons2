@@ -4,7 +4,7 @@
   <strong>English</strong> | <a href="./README_ZH.md">简体中文</a>
 </p>
 
-**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 242 KiB WebAssembly GC 3D Globe Studio.**
+**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 255.7 KiB WebAssembly GC 3D Globe Studio.**
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](./docs/studio-en.png)
 
@@ -24,7 +24,7 @@ Planar map projections distort area, angles, or boundary continuity near the pol
    - `S2LatLngRect`: wraps cleanly across the `±180°` antimeridian (`lo > hi` on `S1Interval`) with cancellation-free polar area and centroid formulas
    - `S2Loop` & `S2Polygon`: checked construction rejecting duplicates, antipodal edges, shared/reversed edges, and self-intersections; `S2Point::origin()` parity containment for polar loops and nested shell/hole/island hierarchies
    - `S2CellUnion`: canonical `normalize` (sorting, discarding contained descendants, and recursively merging any four distinct same-level children sharing a common parent) plus `union`, `intersection`, `difference`, and budgeted `denormalize_checked`
-5. **Best-First `S2RegionCoverer` & RFC 7946 GeoJSON**: Priority-queue spherical region coverer supporting `min_level`, `max_level`, `level_mod`, `max_cells`, `get_covering_checked`, `get_interior_covering_checked`, `get_fast_covering`, and geodesic `cover_polyline` corridor covering (honoring `min_level` precedence and explicit work/output budgets) — plus antimeridian-cutting, polar-aware RFC 7946 GeoJSON I/O and single-round-trip JSON APIs (`api_inspect_point`, `api_cover_query` with sound exterior/interior verification reporting).
+5. **Best-First `S2RegionCoverer` & RFC 7946 GeoJSON**: Priority-queue spherical region coverer supporting `min_level`, `max_level`, `level_mod`, `max_cells`, `get_covering_checked`, `get_interior_covering_checked`, `get_fast_covering`, and geodesic `cover_polyline` corridor covering (honoring `min_level` precedence and explicit work/output budgets) — plus antimeridian-cutting, polar-aware RFC 7946 GeoJSON I/O and single-round-trip JSON APIs (`api_inspect_point`, `api_cover_query` with sound exterior/interior verification reporting) and batch `S2ShapeIndex` queries (`api_shape_query` for containment, polygon intersection, and closest edge).
 6. **Cartographic Observatory 3D Globe Studio (`web/`)**: Offline-first high-DPI HTML5 Canvas 3D Orthographic Globe + antimeridian-safe 2D Equirectangular Map powered live by `web/engine/moons2.wasm` (`WASM-GC` with honest `MoonBit JS` fallback), featuring 3 cartographic sheets (**Observatory Night**, **Atlantis Cyanotype**, **Atlas Parchment**), 6 curated S2 presets, cover-cell center paths in unsigned S2 ID order (solid on contiguous S2 ranges, dashed across gaps), all 12 cube-face edges, 64-bit `S2CellId` binary bit inspector, instant `EN / 中文` toggle, and validated RFC 7946 GeoJSON export.
 
 ---
@@ -42,8 +42,9 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 | `s2_cap.mbt`, `s2_rect.mbt` | Caps & antimeridian rectangles | `r² ≥ 2` antipodal cap checks, stable spherical rect area `Δλ · abs(sin φ₂ - sin φ₁)` (`Δλ` in radians) |
 | `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity, error-padded UV cell checks, nested shell/hole/island forest |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
-| `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query` with sound verification evidence |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`241.8 KiB` WASM) |
+| `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
+| `s2_shape_index.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`255.7 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 
@@ -51,20 +52,20 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 
 ## WASM-GC Benchmarks
 
-Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**241.8 KiB** / 247,623 bytes, `sha256:91a2ea6047e0b4aa`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
+Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**255.7 KiB** / 261,838 bytes, `sha256:e74a13d98a96a4b7`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
 
 | Workload | Median | P95 | Max | Output & Verification Evidence | Cover Ratio |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point` (Googleplex L15 + neighbors) | `0.011 ms` | `0.016 ms` | `0.235 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
-| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.286 ms` | `0.537 ms` | `0.820 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.314 ms` | `0.614 ms` | `0.763 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.209 ms` | `0.472 ms` | `0.531 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.748 ms` | `1.209 ms` | `1.296 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
-| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.658 ms` | `1.123 ms` | `1.288 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.400 ms` | `0.851 ms` | `1.164 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.059 ms` | `0.120 ms` | `0.512 ms` | `4 cells` / `sound_exterior=true` | n/a |
+| `inspect_point` (Googleplex L15 + neighbors) | `0.010 ms` | `0.017 ms` | `0.216 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
+| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.269 ms` | `0.676 ms` | `0.855 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.293 ms` | `0.536 ms` | `0.752 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.202 ms` | `0.403 ms` | `0.552 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.748 ms` | `1.178 ms` | `1.299 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
+| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.597 ms` | `1.017 ms` | `1.294 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.380 ms` | `0.697 ms` | `0.793 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.054 ms` | `0.086 ms` | `0.406 ms` | `4 cells` / `sound_exterior=true` | n/a |
 
-Observed bridge medians span `0.011 ms` to `0.748 ms` (P95 `0.016 ms` to `1.209 ms`) across these 8 workloads.
+Observed bridge medians span `0.010 ms` to `0.748 ms` (P95 `0.017 ms` to `1.178 ms`) across these 8 workloads.
 
 ---
 
@@ -130,7 +131,7 @@ test "readme quickstart" {
 moon check --deny-warn --target all
 moon fmt --check
 
-# 2. Run the full 43-test suite (core_test.mbt, regions_test.mbt, coverer_wbtest.mbt, and README.mbt.md doctest)
+# 2. Run the full 48-test suite (core_test.mbt, regions_test.mbt, coverer_wbtest.mbt, and README.mbt.md doctest)
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
