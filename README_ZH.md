@@ -4,7 +4,7 @@
   <a href="./README.md">English</a> | <strong>简体中文</strong>
 </p>
 
-**纯 MoonBit 净室实现的 Google S2 核心球面几何引擎 — 64 位 `S²` 希尔伯特单元索引、三阶段二进分数 + 简单性模拟（SoS）球面谓词、优先队列 `S2RegionCoverer`、RFC 7946 GeoJSON 读写，以及 255.7 KiB WebAssembly GC 实时 3D 地球仪工作台。**
+**纯 MoonBit 净室实现的 Google S2 核心球面几何引擎 — 64 位 `S²` 希尔伯特单元索引、三阶段二进分数 + 简单性模拟（SoS）球面谓词、优先队列 `S2RegionCoverer`、RFC 7946 GeoJSON 读写，以及 269.9 KiB WebAssembly GC 实时 3D 地球仪工作台。**
 
 ![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
 
@@ -44,7 +44,7 @@
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | 单元并集与优先队列覆盖器 | 4 子节点父合并、最优优先 S2 堆调度、带预算的外部/内部/航线走廊覆盖 |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
 | `s2_shape_index.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`255.7 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`269.9 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 
@@ -52,20 +52,20 @@
 
 ## WASM-GC 实测性能
 
-在 **Node v24.19.0 / AMD Ryzen 9 7940H** 与 **MoonBit `1.0.0-rc1+3c0520448`** 上通过 `node scripts/bench.mjs` 实测 `web/engine/moons2.wasm`（**255.7 KiB** / 261,838 字节，`sha256:e74a13d98a96a4b7`，经 30 次全局 V8 JIT 预热 + 12 次单用例预热 + 41 次采样，且在计时外逐条校验全部 41 次返回的合法性与确定性）。耗时统计跨 `js-string` 桥接的完整 WASM-GC 计算与 JSON/GeoJSON 序列化（不含浏览器 JS 解析与 Canvas 渲染）：
+在 **Node v24.19.0 / AMD Ryzen 9 7940H** 与 **MoonBit `1.0.0-rc1+3c0520448`** 上通过 `node scripts/bench.mjs` 实测 `web/engine/moons2.wasm`（**269.9 KiB** / 276,423 字节，`sha256:f05cc7342e4ae55c`，经 30 次全局 V8 JIT 预热 + 12 次单用例预热 + 41 次采样，且在计时外逐条校验全部 41 次返回的合法性与确定性）。耗时统计跨 `js-string` 桥接的完整 WASM-GC 计算与 JSON/GeoJSON 序列化（不含浏览器 JS 解析与 Canvas 渲染）：
 
 | 测试场景 | 中位数（Median） | P95 | 最大值（Max） | 输出与校验结论 | 覆盖倍率 |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point`（谷歌总部 L15 + 全邻域） | `0.010 ms` | `0.017 ms` | `0.216 ms` | `token=808fba024`（`F4` / `L15`） | n/a |
-| `S2Cap` 北京 80 km（`max_cells=16`） | `0.269 ms` | `0.676 ms` | `0.855 ms` | `13 单元` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` 谷歌总部 10 km（`max_cells=16`） | `0.293 ms` | `0.536 ms` | `0.752 ms` | `16 单元` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` 斐济 `±180°`（`max_cells=16`） | `0.202 ms` | `0.403 ms` | `0.552 ms` | `16 单元` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` 北极点 1350 km（`max_cells=24`） | `0.748 ms` | `1.178 ms` | `1.299 ms` | `21 单元` / `sound_exterior=true` | `1.47×` |
-| 大圆航线 北京至旧金山（`240 km` 距航线半宽，`max_cells=24`） | `0.597 ms` | `1.017 ms` | `1.294 ms` | `24 单元` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` 带孔海湾多边形（`max_cells=24`） | `0.380 ms` | `0.697 ms` | `0.793 ms` | `18 单元` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.054 ms` | `0.086 ms` | `0.406 ms` | `4 单元` / `sound_exterior=true` | n/a |
+| `inspect_point`（谷歌总部 L15 + 全邻域） | `0.010 ms` | `0.020 ms` | `0.206 ms` | `token=808fba024`（`F4` / `L15`） | n/a |
+| `S2Cap` 北京 80 km（`max_cells=16`） | `0.268 ms` | `0.466 ms` | `0.551 ms` | `13 单元` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` 谷歌总部 10 km（`max_cells=16`） | `0.278 ms` | `0.465 ms` | `0.541 ms` | `16 单元` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` 斐济 `±180°`（`max_cells=16`） | `0.199 ms` | `0.414 ms` | `0.469 ms` | `16 单元` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` 北极点 1350 km（`max_cells=24`） | `0.617 ms` | `0.953 ms` | `1.446 ms` | `21 单元` / `sound_exterior=true` | `1.47×` |
+| 大圆航线 北京至旧金山（`240 km` 距航线半宽，`max_cells=24`） | `0.574 ms` | `0.953 ms` | `1.306 ms` | `24 单元` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` 带孔海湾多边形（`max_cells=24`） | `0.377 ms` | `0.681 ms` | `0.770 ms` | `18 单元` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.053 ms` | `0.066 ms` | `0.303 ms` | `4 单元` / `sound_exterior=true` | n/a |
 
-上述 8 项桥接实测中位数位于 `0.010 ms` 至 `0.748 ms`（P95 位于 `0.017 ms` 至 `1.178 ms`）。
+上述 8 项桥接实测中位数位于 `0.010 ms` 至 `0.617 ms`（P95 位于 `0.020 ms` 至 `0.953 ms`）。
 
 ---
 
@@ -121,6 +121,18 @@ test "readme quickstart" {
 }
 ```
 
+### 批量空间查询
+
+MoonBit 可用 `S2ShapeIndex::from_shapes` 建一次索引供多次查询复用。JSON 接口 `api_shape_query`（网页导出名 `shape_query`）每次请求建一次索引，接收 `shapes` 和 `queries` 两个数组。形状 ID 按输入顺序从 0 开始。坐标用度数，按 `[经度, 纬度]` 排列，多边形的环须在末尾重复起点。
+
+- `contains_point` 只查当前位置及其祖先单元的直接覆盖记录。默认 `semi_open` 将相邻多边形的共边分配给一侧。`open` 排除多边形边界。`closed` 包含多边形边界、点形状和折线顶点。折线两顶点之间的点不计入。MoonBit 查询向量有非有限分量或长度不为 1 时，返回空列表。
+- `intersects_polygon` 还会查每个查询单元的后代，再精确判断孔洞和岛屿。完全落在孔内、仅共顶点或仅共边的两个多边形都不算相交。
+- `closest_edge` 从可能距离最小的非空单元开始查，找到 `max_results` 条边后，随结果更新缩小搜索范围。距离相同时依次按形状 ID、边 ID 排序。折线按测地线段覆盖，相邻顶点不能互为对跖点。
+
+单次 JSON 请求最多含 256 个形状和 256 条查询，两个数组合计最多 8,192 个坐标、8,000 条边。输入坐标计入闭环重复点，多边形细分成球面边后也受总量限制。每条折线最多 4,096 个坐标。超限返回 `ResourceLimit`。
+
+在六个预设中任选一个，点击**运行索引演示**。十字落在两个多边形内，虚线区域与全部四个形状相交。高亮折线是最近边，面板显示距离（公里）。再次点击可清除演示图层。
+
 ### 编译、测试、基准与启动工作台
 
 ```bash
@@ -128,7 +140,9 @@ test "readme quickstart" {
 moon check --deny-warn --target all
 moon fmt --check
 
-# 2. 运行全部 48 项测试套件（core_test.mbt、regions_test.mbt、coverer_wbtest.mbt 与 README.mbt.md 文献测试）
+# 2. 运行全部 65 项测试，含 README.mbt.md 文档示例
+# core_test.mbt、regions_test.mbt、coverer_wbtest.mbt、s2_shape_index_test.mbt、
+# s2_shape_api_test.mbt、shape_pruning_wbtest.mbt、shape_intersection_test.mbt、shape_budget_test.mbt
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
@@ -146,6 +160,7 @@ node scripts/bench.mjs
 # 6. 运行自托管浏览器端到端冒烟测试（脚本自动启停临时本地服务）
 npm install --no-save playwright@1.65.2
 npx --no-install playwright install chromium
+# Playwright 自带的 Chromium 启动失败时，脚本依次尝试 CHROME_PATH、本机 Chrome 或 Edge。
 node scripts/smoke-studio.mjs
 
 # 7. 在前台启动交互式观测台（随后浏览器打开 http://127.0.0.1:4174/）

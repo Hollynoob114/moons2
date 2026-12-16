@@ -4,7 +4,7 @@
   <strong>English</strong> | <a href="./README_ZH.md">简体中文</a>
 </p>
 
-**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 255.7 KiB WebAssembly GC 3D Globe Studio.**
+**Pure-MoonBit clean-room implementation of core Google S2 spherical geometry — 64-bit Hilbert cell indexing on `S²`, three-stage dyadic + Simulation-of-Simplicity spherical predicates, priority-queue `S2RegionCoverer`, RFC 7946 GeoJSON I/O, and a live 269.9 KiB WebAssembly GC 3D Globe Studio.**
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](./docs/studio-en.png)
 
@@ -44,7 +44,7 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
 | `s2_shape_index.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`255.7 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`269.9 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 
@@ -52,20 +52,20 @@ Planar map projections distort area, angles, or boundary continuity near the pol
 
 ## WASM-GC Benchmarks
 
-Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**255.7 KiB** / 261,838 bytes, `sha256:e74a13d98a96a4b7`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
+Measured via `node scripts/bench.mjs` on **Node v24.19.0 / AMD Ryzen 9 7940H** with **MoonBit `1.0.0-rc1+3c0520448`** against `web/engine/moons2.wasm` (**269.9 KiB** / 276,423 bytes, `sha256:f05cc7342e4ae55c`, 30 global V8 JIT warmups + 12 per-case warmups + 41 timed samples, every recorded response validated for schema and determinism outside its timed interval). Timings measure the full WASM-GC engine call plus JSON/GeoJSON serialization across the `js-string` bridge (excluding browser JS parsing and Canvas rendering):
 
 | Workload | Median | P95 | Max | Output & Verification Evidence | Cover Ratio |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| `inspect_point` (Googleplex L15 + neighbors) | `0.010 ms` | `0.017 ms` | `0.216 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
-| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.269 ms` | `0.676 ms` | `0.855 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
-| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.293 ms` | `0.536 ms` | `0.752 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
-| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.202 ms` | `0.403 ms` | `0.552 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
-| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.748 ms` | `1.178 ms` | `1.299 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
-| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.597 ms` | `1.017 ms` | `1.294 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
-| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.380 ms` | `0.697 ms` | `0.793 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
-| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.054 ms` | `0.086 ms` | `0.406 ms` | `4 cells` / `sound_exterior=true` | n/a |
+| `inspect_point` (Googleplex L15 + neighbors) | `0.010 ms` | `0.020 ms` | `0.206 ms` | `token=808fba024` (`F4`, `L15`) | n/a |
+| `S2Cap` Beijing 80 km (`max_cells=16`) | `0.268 ms` | `0.466 ms` | `0.551 ms` | `13 cells` / `sound_exterior=true` | `1.68×` |
+| `S2Cap` Googleplex 10 km (`max_cells=16`) | `0.278 ms` | `0.465 ms` | `0.541 ms` | `16 cells` / `sound_exterior=true` | `1.61×` |
+| `S2LatLngRect` Fiji `±180°` (`max_cells=16`) | `0.199 ms` | `0.414 ms` | `0.469 ms` | `16 cells` / `sound_exterior=true` | `1.39×` |
+| `S2Cap` Arctic North Pole 1350 km (`max_cells=24`) | `0.617 ms` | `0.953 ms` | `1.446 ms` | `21 cells` / `sound_exterior=true` | `1.47×` |
+| Route Beijing to SF (`240 km` half-width, `max_cells=24`) | `0.574 ms` | `0.953 ms` | `1.306 ms` | `24 cells` / `sound_exterior=true` | `2.14×` |
+| `S2Polygon` Ring Harbor with hole (`max_cells=24`) | `0.377 ms` | `0.681 ms` | `0.770 ms` | `18 cells` / `sound_exterior=true` | `1.73×` |
+| `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.053 ms` | `0.066 ms` | `0.303 ms` | `4 cells` / `sound_exterior=true` | n/a |
 
-Observed bridge medians span `0.010 ms` to `0.748 ms` (P95 `0.017 ms` to `1.178 ms`) across these 8 workloads.
+Observed bridge medians span `0.010 ms` to `0.617 ms` (P95 `0.020 ms` to `0.953 ms`) across these 8 workloads.
 
 ---
 
@@ -124,6 +124,18 @@ test "readme quickstart" {
 }
 ```
 
+### Batch shape queries
+
+Build an `S2ShapeIndex` once with `from_shapes`, or call `api_shape_query` (`shape_query` on the web bridge) with `shapes` and `queries` arrays. Each request builds one index. Shape IDs follow input order starting at 0. Use `[longitude, latitude]` in degrees and close polygon rings by repeating the first position.
+
+- `contains_point` checks direct covers on the point’s ancestor chain. The default `semi_open` model assigns a shared polygon boundary to one side. `open` excludes polygon boundaries. `closed` includes them, point shapes and polyline vertices. Points strictly between polyline vertices do not count. Non-finite or non-unit MoonBit query vectors return no IDs.
+- `intersects_polygon` also checks descendants of each query cell. Exact tests account for holes and islands. A polygon entirely inside a hole misses, as do polygons that only touch at a vertex or along an edge.
+- `closest_edge` visits occupied cells in order of minimum possible distance and tightens the cutoff after finding `max_results` edges. Ties sort by shape ID, then edge ID. Polyline segments follow geodesics. Consecutive antipodes are invalid.
+
+A JSON batch allows 256 shapes and 256 queries, with at most 8,192 positions and 8,000 edges across both arrays. Input counts include closing positions. The limits also apply after polygon edges are subdivided. Each polyline may contain up to 4,096 positions. Over-budget requests return `ResourceLimit`.
+
+Try **Run index demo** on any of the six presets. The crosshair is inside two polygons. The dashed polygon intersects all four shapes, and the highlighted line is the nearest edge. The readout shows its distance in kilometers. Click again to clear the overlay.
+
 ### Build, Test, Benchmark & Studio Commands
 
 ```bash
@@ -131,7 +143,9 @@ test "readme quickstart" {
 moon check --deny-warn --target all
 moon fmt --check
 
-# 2. Run the full 48-test suite (core_test.mbt, regions_test.mbt, coverer_wbtest.mbt, and README.mbt.md doctest)
+# 2. Run all 65 tests, including the README.mbt.md doctest
+# core_test.mbt, regions_test.mbt, coverer_wbtest.mbt, s2_shape_index_test.mbt,
+# s2_shape_api_test.mbt, shape_pruning_wbtest.mbt, shape_intersection_test.mbt, shape_budget_test.mbt
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
@@ -149,6 +163,7 @@ node scripts/bench.mjs
 # 6. Run the self-hosted browser end-to-end smoke test (owns its own ephemeral server)
 npm install --no-save playwright@1.65.2
 npx --no-install playwright install chromium
+# If Playwright Chromium fails to launch, the script tries CHROME_PATH, then installed Chrome or Edge.
 node scripts/smoke-studio.mjs
 
 # 7. Launch interactive Studio in the foreground (open http://127.0.0.1:4174/)
