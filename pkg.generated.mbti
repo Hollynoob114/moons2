@@ -780,7 +780,8 @@ pub impl S2Region for S2Shape
 pub struct S2ShapeIndex {
   shapes : Array[S2Shape]
   shape_cells : Array[Array[S2CellId]]
-  buckets : Map[S2CellId, Array[Int32]]
+  covering_buckets : Map[S2CellId, Array[Int32]]
+  descendant_buckets : Map[S2CellId, Array[Int32]]
   cell_level : Int32
   max_cells_per_shape : Int32
 }

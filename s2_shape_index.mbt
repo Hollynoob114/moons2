@@ -1,10 +1,8 @@
 ///|
 /// Batch spatial index and query primitives for points, polylines, and polygons.
 ///
-/// The index stores a deterministic cell-keyed inverted index. Each shape is
-/// registered at its covering cells and all of their ancestors, so a query can
-/// collect candidates without scanning the complete shape array. Exact shape
-/// predicates are run after candidate collection.
+/// Direct covers and strict descendants are stored separately. Only a region
+/// covering a whole subtree needs its descendant list.
 
 ///|
 #derive(Eq, Debug)
@@ -51,7 +49,8 @@ pub fn S2ClosestEdgeResult::distance_radians(
 pub struct S2ShapeIndex {
   shapes : Array[S2Shape]
   shape_cells : Array[Array[S2CellId]]
-  buckets : Map[S2CellId, Array[Int32]]
+  covering_buckets : Map[S2CellId, Array[Int32]]
+  descendant_buckets : Map[S2CellId, Array[Int32]]
   cell_level : Int32
   max_cells_per_shape : Int32
 }
@@ -204,10 +203,27 @@ pub fn S2ShapeIndex::new(
   Ok({
     shapes: [],
     shape_cells: [],
-    buckets: Map([]),
+    covering_buckets: Map([]),
+    descendant_buckets: Map([]),
     cell_level,
     max_cells_per_shape,
   })
+}
+
+///|
+/// Insertions are sequential, so the only possible duplicate is the last ID.
+/// Returning false also lets a second branch stop at a shared ancestor.
+fn register_shape_id(
+  buckets : Map[S2CellId, Array[Int32]],
+  cell : S2CellId,
+  id : Int32,
+) -> Bool {
+  let ids = buckets.get_or_init(cell, () => [])
+  if ids.last() == Some(id) {
+    return false
+  }
+  ids.push(id)
+  true
 }
 
 ///|
@@ -223,23 +239,16 @@ pub fn S2ShapeIndex::add(
   let shape_id = self.shapes.length()
   self.shapes.push(shape)
   self.shape_cells.push(cells)
-  let registered = self.shape_cells[shape_id]
-  for i = 0; i < registered.length(); i = i + 1 {
-    let cell = registered[i]
-    let mut ancestor_level = cell.level()
-    while ancestor_level >= 0 {
-      let key = cell.parent(ancestor_level)
-      let old : Array[Int32] = match self.buckets.get(key) {
-        Some(ids) => ids
-        None => []
-      }
-      let updated = old
-      updated.push(shape_id)
-      self.buckets[key] = updated
-      if ancestor_level == 0 {
+  for cell in cells {
+    ignore(register_shape_id(self.covering_buckets, cell, shape_id))
+    for level = cell.level() - 1; level >= 0; level = level - 1 {
+      if !register_shape_id(
+          self.descendant_buckets,
+          cell.parent(level),
+          shape_id,
+        ) {
         break
       }
-      ancestor_level = ancestor_level - 1
     }
   }
   Ok(())
@@ -284,36 +293,30 @@ pub fn S2ShapeIndex::shape(self : S2ShapeIndex, shape_id : Int32) -> S2Shape? {
 }
 
 ///|
-fn mark_bucket_ancestors(
-  index : S2ShapeIndex,
-  cell : S2CellId,
-  seen : Array[Bool],
-) -> Unit {
-  let mut level = cell.level()
-  while level >= 0 {
-    let key = cell.parent(level)
-    match index.buckets.get(key) {
-      Some(ids) =>
-        for i = 0; i < ids.length(); i = i + 1 {
-          seen[ids[i]] = true
-        }
-      None => ()
+fn collect_bucket(ids : Array[Int32]?, seen : Map[Int32, Unit]) -> Unit {
+  if ids is Some(bucket) {
+    for id in bucket {
+      seen[id] = ()
     }
-    if level == 0 {
-      break
-    }
-    level = level - 1
   }
 }
 
 ///|
-fn seen_to_ids(seen : Array[Bool]) -> Array[Int32] {
-  let out : Array[Int32] = []
-  for i = 0; i < seen.length(); i = i + 1 {
-    if seen[i] {
-      out.push(i)
-    }
+fn collect_covering_ancestors(
+  index : S2ShapeIndex,
+  cell : S2CellId,
+  seen : Map[Int32, Unit],
+) -> Unit {
+  for level = cell.level(); level >= 0; level = level - 1 {
+    collect_bucket(index.covering_buckets.get(cell.parent(level)), seen)
   }
+}
+
+///|
+/// Work and allocation depend on the hits, even for a very large index.
+fn seen_to_ids(seen : Map[Int32, Unit]) -> Array[Int32] {
+  let out = seen.keys().to_array()
+  out.sort()
   out
 }
 
@@ -322,8 +325,11 @@ pub fn S2ShapeIndex::candidate_shape_ids_for_point(
   self : S2ShapeIndex,
   point : S2Point,
 ) -> Array[Int32] {
-  let seen = Array::make(self.shapes.length(), false)
-  mark_bucket_ancestors(
+  if !point.is_finite() || !point.is_unit() {
+    return []
+  }
+  let seen : Map[Int32, Unit] = Map([])
+  collect_covering_ancestors(
     self,
     S2CellId::from_point(point).parent(self.cell_level),
     seen,
@@ -336,7 +342,7 @@ pub fn[R : S2Region] S2ShapeIndex::candidate_shape_ids(
   self : S2ShapeIndex,
   region : R,
 ) -> Array[Int32] {
-  let seen = Array::make(self.shapes.length(), false)
+  let seen : Map[Int32, Unit] = Map([])
   let covering = match
     S2RegionCoverer::new(
       CovererOptions::default(
@@ -358,7 +364,9 @@ pub fn[R : S2Region] S2ShapeIndex::candidate_shape_ids(
     Err(_) => region.get_cell_union_bound()
   }
   for i = 0; i < covering.length(); i = i + 1 {
-    mark_bucket_ancestors(self, covering[i], seen)
+    let cell = covering[i]
+    collect_covering_ancestors(self, cell, seen)
+    collect_bucket(self.descendant_buckets.get(cell), seen)
   }
   seen_to_ids(seen)
 }
