@@ -795,7 +795,7 @@ pub fn S2ShapeIndex::shape(Self, Int32) -> S2Shape?
 pub fn S2ShapeIndex::shape_count(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
-pub enum S2VertexModel {
+pub(all) enum S2VertexModel {
   Open
   SemiOpen
   Closed

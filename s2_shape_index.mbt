@@ -14,7 +14,7 @@ pub enum S2Shape {
 
 ///|
 #derive(Eq, Debug)
-pub enum S2VertexModel {
+pub(all) enum S2VertexModel {
   Open
   SemiOpen
   Closed
@@ -126,15 +126,35 @@ pub fn S2Shape::edge(self : S2Shape, edge_id : Int32) -> (S2Point, S2Point) {
 }
 
 ///|
-fn shape_boundary_contains_point(shape : S2Shape, p : S2Point) -> Bool {
-  let n = shape.num_edges()
-  for i = 0; i < n; i = i + 1 {
-    let (a, b) = shape.edge(i)
-    if point_to_edge_distance(p, a, b).length2 <= 16.0 * DBL_EPSILON {
-      return true
-    }
+/// Unlike sign(), a coplanar triple must stay zero for boundary tests.
+fn index_orientation(a : S2Point, b : S2Point, c : S2Point) -> Int32 {
+  let fast = triage_sign(a, b, c)
+  if fast != 0 {
+    fast
+  } else {
+    dyadic_sign(dyadic_3x3_det(a, b, c))
   }
-  false
+}
+
+///|
+/// For a coplanar triple both sub-arcs must follow the same minor arc.
+fn inside_arc(p : S2Point, a : S2Point, b : S2Point) -> Bool {
+  if p == a || p == b || a == b || index_orientation(a, b, p) != 0 {
+    return false
+  }
+  let n = dyadic_cross(a, b)
+  let ap = dyadic_cross(a, p)
+  let pb = dyadic_cross(p, b)
+  // All three normals are parallel, so any nonzero component suffices.
+  let (s, t, u) = if !n.0.mant.is_zero() {
+    (n.0, ap.0, pb.0)
+  } else if !n.1.mant.is_zero() {
+    (n.1, ap.1, pb.1)
+  } else {
+    (n.2, ap.2, pb.2)
+  }
+  let dir = dyadic_sign(s)
+  dir != 0 && dyadic_sign(t) == dir && dyadic_sign(u) == dir
 }
 
 ///|
@@ -145,12 +165,10 @@ fn shape_contains_point(
 ) -> Bool {
   match shape {
     PointShape(point) => model == Closed && point == p
-    PolylineShape(_) => false
+    PolylineShape(points) => model == Closed && points.contains(p)
     PolygonShape(polygon) =>
-      if model == Open && shape_boundary_contains_point(shape, p) {
-        false
-      } else if model == Closed && shape_boundary_contains_point(shape, p) {
-        true
+      if model != SemiOpen && boundary_wedges(polygon, p).length() > 0 {
+        model == Closed
       } else {
         polygon.contains_point(p)
       }
@@ -420,55 +438,186 @@ pub fn S2IntersectsQuery::new(index : S2ShapeIndex) -> S2IntersectsQuery {
 }
 
 ///|
+/// Strict interior crossings only. Symbolic perturbation of collinear
+/// endpoints could promote a tangency to a proper crossing.
+fn crosses_ring(a : S2Point, b : S2Point, ring : S2Loop) -> Bool {
+  if ring.is_empty_or_full() || a == b {
+    return false
+  }
+  let mut side = index_orientation(a, b, ring.vertex(0))
+  for j = 0; j < ring.num_vertices(); j = j + 1 {
+    let c = ring.vertex(j)
+    let d = ring.vertex(j + 1)
+    let next = index_orientation(a, b, d)
+    if side != 0 &&
+      next == -side &&
+      index_orientation(c, d, a) == -side &&
+      index_orientation(c, d, b) == side {
+      return true
+    }
+    side = next
+  }
+  false
+}
+
+///|
+/// Around p the filled sector goes counterclockwise from the outgoing
+/// ray to the incoming ray. Odd-depth loops have the opposite orientation.
+fn boundary_wedges(poly : S2Polygon, p : S2Point) -> Array[(S2Point, S2Point)] {
+  let rays : Array[(S2Point, S2Point)] = []
+  for loop_info in poly.loops {
+    let ring = loop_info.ring
+    for i = 0; i < ring.num_vertices(); i = i + 1 {
+      let a = ring.vertex(i)
+      let b = ring.vertex(i + 1)
+      let prev = if p == a {
+        ring.vertex(i - 1)
+      } else if inside_arc(p, a, b) {
+        a
+      } else {
+        continue
+      }
+      rays.push(if (loop_info.depth & 1) == 0 { (prev, b) } else { (b, prev) })
+      break
+    }
+  }
+  if rays.length() <= 1 {
+    return rays
+  }
+  // When several loops touch, each outgoing ray starts a filled sector
+  // ending at the next incoming ray, possibly from a different loop.
+  let sectors : Array[(S2Point, S2Point)] = []
+  for (end, start) in rays {
+    let mut last = end
+    for (candidate, _) in rays {
+      if ordered_ccw(start, candidate, last, p) {
+        last = candidate
+      }
+    }
+    sectors.push((last, start))
+  }
+  sectors
+}
+
+///|
+fn same_ray(p : S2Point, a : S2Point, b : S2Point) -> Bool {
+  a == b ||
+  (
+    index_orientation(p, a, b) == 0 &&
+    robust_cross_prod(p, a).dot(robust_cross_prod(p, b)) > 0.0
+  )
+}
+
+///|
+fn ray_enters_polygon(poly : S2Polygon, p : S2Point, toward : S2Point) -> Bool {
+  let sectors = boundary_wedges(poly, p)
+  if sectors.is_empty() {
+    return poly.contains_point(p)
+  }
+  if p == toward {
+    return false
+  }
+  for (prev, next) in sectors {
+    if !same_ray(p, next, toward) &&
+      !same_ray(p, prev, toward) &&
+      ordered_ccw(next, toward, prev, p) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn polygon_vertex_overlaps(a : S2Polygon, b : S2Polygon, p : S2Point) -> Bool {
+  let sectors = boundary_wedges(b, p)
+  if sectors.is_empty() {
+    return b.contains_point(p)
+  }
+  for (prev, next) in boundary_wedges(a, p) {
+    // Use one representative per ray, even if one polygon subdivides an edge.
+    fn align(v : S2Point) -> S2Point {
+      if same_ray(p, prev, v) {
+        prev
+      } else if same_ray(p, next, v) {
+        next
+      } else {
+        v
+      }
+    }
+    for (u, v) in sectors {
+      if wedge_intersects(prev, p, next, align(u), align(v)) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+fn polygons_intersect(a : S2Polygon, b : S2Polygon) -> Bool {
+  if a.is_empty() || b.is_empty() {
+    return false
+  }
+  if a.is_full() || b.is_full() {
+    return true
+  }
+  for x in a.loops {
+    let r = x.ring
+    for i = 0; i < r.num_vertices(); i = i + 1 {
+      let p = r.vertex(i)
+      if polygon_vertex_overlaps(a, b, p) {
+        return true
+      }
+      for y in b.loops {
+        if crosses_ring(p, r.vertex(i + 1), y.ring) {
+          return true
+        }
+      }
+    }
+  }
+  // No crossing. B may still be nested in a shell or island of A.
+  for y in b.loops {
+    for p in y.ring.vertices {
+      if polygon_vertex_overlaps(b, a, p) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
 fn shape_intersects_polygon(shape : S2Shape, query : S2Polygon) -> Bool {
+  if query.is_empty() {
+    return false
+  }
   match shape {
     PointShape(p) => query.contains_point(p)
+    PolygonShape(polygon) => polygons_intersect(polygon, query)
     PolylineShape(points) => {
-      for i = 0; i < points.length(); i = i + 1 {
-        if query.contains_point(points[i]) {
+      if points.length() == 1 {
+        return query.contains_point(points[0])
+      }
+      for i = 1; i < points.length(); i = i + 1 {
+        let a = points[i - 1]
+        let b = points[i]
+        if ray_enters_polygon(query, a, b) || ray_enters_polygon(query, b, a) {
           return true
         }
-      }
-      for i = 0; i + 1 < points.length(); i = i + 1 {
-        let (a, b) = (points[i], points[i + 1])
-        for j = 0; j < query.loops.length(); j = j + 1 {
-          let ring = query.loops[j].ring
-          for k = 0; k < ring.num_vertices(); k = k + 1 {
-            let c = ring.vertex(k)
-            let d = ring.vertex(k + 1)
-            if crossing_sign(a, b, c, d) > 0 {
+        for info in query.loops {
+          if crosses_ring(a, b, info.ring) {
+            return true
+          }
+          // The segment can enter through a polygon vertex without a
+          // proper crossing or a polyline waypoint at the contact.
+          for p in info.ring.vertices {
+            if inside_arc(p, a, b) &&
+              (
+                ray_enters_polygon(query, p, a) ||
+                ray_enters_polygon(query, p, b)
+              ) {
               return true
             }
-          }
-        }
-      }
-      false
-    }
-    PolygonShape(polygon) => {
-      for i = 0; i < polygon.loops.length(); i = i + 1 {
-        let a = polygon.loops[i].ring
-        if a.is_empty_or_full() {
-          if a.is_full() {
-            return !query.is_empty()
-          }
-          continue
-        }
-        if query.contains_point(a.vertex(0)) {
-          return true
-        }
-        for j = 0; j < query.loops.length(); j = j + 1 {
-          let b = query.loops[j].ring
-          if b.is_empty_or_full() {
-            if b.is_full() {
-              return !polygon.is_empty()
-            }
-            continue
-          }
-          if a.intersects_loop(b) {
-            return true
-          }
-          if polygon.contains_point(b.vertex(0)) {
-            return true
           }
         }
       }
