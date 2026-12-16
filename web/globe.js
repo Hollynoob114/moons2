@@ -604,6 +604,7 @@ export class GlobeRenderer {
     this.hoveredCellIdx = -1;
     this.selectedCellIdx = -1;
     this.probePoint = null;
+    this.indexDemo = null;
     this.probedCell = null;
 
     this.hilbertPaused = false;
@@ -861,6 +862,35 @@ export class GlobeRenderer {
 
   setSelectedCellIndex(idx) {
     this.selectedCellIdx = idx >= 0 && idx < this.cells.length ? idx : -1;
+    this._requestRender();
+  }
+
+  // Keep demo paths separate from the coverer, picking and GeoJSON layers.
+  setIndexDemo(request, nearestId) {
+    this.indexDemo = null;
+    if (request) {
+      const paths = [];
+      const point = request.shapes[0].coordinates;
+      const target = request.queries[0].coordinates;
+      const windowCoordinates = request.queries[1].coordinates;
+      for (const [id, shape] of request.shapes.entries()) {
+        if (shape.type === "point") continue;
+        const closed = shape.type === "polygon";
+        let xyz;
+        if (closed) {
+          // Demo boxes have constant-latitude sides, including at the poles.
+          const [[west, south], , [east, north]] = shape.coordinates[0];
+          xyz = this._sampleRectXyz(south, west, north, east);
+        } else {
+          xyz = subdivideGeodesic(shape.coordinates.map(([lng, lat]) => latLngToXyz(lat, lng)), 0.5);
+        }
+        paths.push({
+          xyz, closed, nearest: id === nearestId, dashed: shape.coordinates === windowCoordinates,
+          stroke2D: splitEdgesFor2D(xyz.map(xyzToLatLng), closed),
+        });
+      }
+      this.indexDemo = { paths, point, target };
+    }
     this._requestRender();
   }
 
@@ -1165,6 +1195,7 @@ export class GlobeRenderer {
       cameraLat: this.camera.lat,
       cameraLng: this.camera.lng,
       renderCount: this._renderCount,
+      indexDemoPathCount: this.indexDemo?.paths.length ?? 0,
       orderSegmentCount: this._orderPathCache ? this._orderPathCache.segments.length : 0,
       contiguousSegments: this._orderPathCache
         ? this._orderPathCache.segments.filter((s) => s.contiguous).length
@@ -1798,6 +1829,8 @@ export class GlobeRenderer {
       this._renderRegion3D(ctx, cam);
     }
 
+    if (this.indexDemo) this._renderIndexDemo(ctx, cam, null);
+
     // Inspected probe cell and crosshair
     if (this.probedCell) {
       ctx.beginPath();
@@ -2205,6 +2238,8 @@ export class GlobeRenderer {
       this._renderRegion2D(ctx, box);
     }
 
+    if (this.indexDemo) this._renderIndexDemo(ctx, null, box);
+
     // Probe cell and crosshair
     if (this.probedCell) {
       ctx.fillStyle = this.palette.cellActive;
@@ -2315,6 +2350,38 @@ export class GlobeRenderer {
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  _renderIndexDemo(ctx, cam, box) {
+    const project = ([lng, lat]) => {
+      if (box) return this.project2D(lat, lng, box);
+      const [x, y, z] = this._projectCam(latLngToXyz(lat, lng), cam);
+      return z < 0 ? null : [cam.cx + x * cam.radius, cam.cy - y * cam.radius];
+    };
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.lineJoin = "round";
+    for (const path of this.indexDemo.paths) {
+      ctx.strokeStyle = path.nearest ? this.palette.probe : this.palette.ink;
+      ctx.lineWidth = path.nearest ? 3.5 : 2;
+      ctx.setLineDash(path.dashed ? [6, 4] : []);
+      if (box) this._strokeSegs2D(ctx, path.stroke2D, box);
+      else this._strokeOpen3D(ctx, path.xyz, cam, path.closed);
+    }
+    ctx.setLineDash([]);
+    const dot = project(this.indexDemo.point);
+    if (dot) {
+      ctx.beginPath();
+      ctx.arc(dot[0], dot[1], 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = this.palette.probe;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = this.palette.ink;
+      ctx.stroke();
+    }
+    const target = project(this.indexDemo.target);
+    if (target) this._drawCrosshair(ctx, ...target);
+    ctx.restore();
   }
 
   _drawCrosshair(ctx, x, y) {

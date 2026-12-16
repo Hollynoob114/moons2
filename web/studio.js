@@ -129,7 +129,7 @@ const I18N = {
     "note.copied": "Cell tokens copied.",
     "note.tokenCopied": "Token copied.",
     "note.copyFailed": "Clipboard access unavailable.",
-    "note.indexDemo": "Index demo: {contains} containing shapes, nearest edge {distance} rad.",
+    "note.indexDemo": "Index demo · {contains} polygons contain the crosshair. {hits} shapes intersect the dashed polygon. Nearest edge on shape #{id} is {distance} km away.",
     "note.pending": "Build ./engine/moons2.wasm to enable live S2 cell computation.",
     "note.engineError": "Engine error: {msg}",
     "note.queryError": "Query error: {msg}",
@@ -262,7 +262,7 @@ const I18N = {
     "note.copied": "已复制全部单元 Token。",
     "note.tokenCopied": "已复制单元 Token。",
     "note.copyFailed": "无法访问剪贴板。",
-    "note.indexDemo": "索引演示：命中 {contains} 个包含形状，最近边距 {distance} 弧度。",
+    "note.indexDemo": "索引演示 · 十字落在 {contains} 个多边形内，虚线区域与 {hits} 个形状相交。最近边来自 #{id}，相距 {distance} 公里。",
     "note.pending": "请先构建 ./engine/moons2.wasm 以启用实时 S2 覆盖计算。",
     "note.engineError": "引擎异常：{msg}",
     "note.queryError": "查询异常：{msg}",
@@ -346,6 +346,39 @@ const PRESETS = Object.freeze({
     camera: { lat: 29.5, lng: 124.5, zoom: 2.6, zoom2d: 3.5 },
   },
 });
+
+// Shape polygons use RFC 7946 chart segments. Keep each ring on one
+// side of the date line and leave enough room for both ends of the line.
+function indexDemoRequest([lat, lng], zoom) {
+  const dy = Math.min(10, 12 / zoom);
+  const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
+  const centerLat = clamp(lat, 89 - 1.2 * dy);
+  const dx = dy / Math.cos(centerLat * Math.PI / 180);
+  const centerLng = clamp(wrapLng(lng), 180 - 1.2 * dx);
+  const position = (x, y) => [
+    wrapLng(centerLng + x * dx),
+    clamp(centerLat + y * dy, 89),
+  ];
+  const box = (w, s, e, n) => {
+    const ring = [position(w, s), position(e, s), position(e, n), position(w, n)];
+    return { type: "polygon", coordinates: [[...ring, ring[0]]] };
+  };
+  const windowShape = box(-0.55, -0.9, 1.15, 0.5);
+  const target = position(0, 0);
+  return {
+    shapes: [
+      { type: "point", coordinates: position(0.62, -0.22) },
+      { type: "polyline", coordinates: [position(-0.28, -1.12), position(-0.28, 1.13)] },
+      box(-1, -0.75, 0.85, 0.88),
+      windowShape,
+    ],
+    queries: [
+      { type: "contains_point", coordinates: target },
+      { type: "intersects_polygon", coordinates: windowShape.coordinates },
+      { type: "closest_edge", coordinates: target },
+    ],
+  };
+}
 
 function isFiniteCoordPair(pt) {
   return (
@@ -528,7 +561,7 @@ class MoonS2EngineAdapter {
       throw new Error("shape_query() must return a JSON string");
     }
     const shape = JSON.parse(shapeRaw);
-    if (!shape || shape.ok !== true || shape.shape_count !== 1 || !Array.isArray(shape.queries)) {
+    if (!shape || shape.ok !== true || shape.shape_count !== 1 || shape.queries?.[0]?.shape_ids?.[0] !== 0) {
       throw new Error("shape_query() self-test failed");
     }
     return ver.trim();
@@ -1312,48 +1345,51 @@ class MoonS2Studio {
     this.dom.btnReloadEngine.addEventListener("click", () => this._initEngine());
   }
 
+  _clearIndexDemo() {
+    this.indexDemo = null;
+    this.globe.setIndexDemo(null);
+    this.dom.btnIndexDemo.setAttribute("aria-pressed", "false");
+    if (this.statusNoteState?.key === "note.indexDemo") this._setStatusNote(null);
+  }
+
   _runIndexDemo() {
-    if (!this.engine.isReady()) {
-      this._setStatusNote("note.pending");
+    if (this.indexDemo) {
+      this._clearIndexDemo();
       return;
     }
-    const center = this._currentRegionCenter();
-    const shapes = [
-      { type: "point", coordinates: [center[1], center[0]] },
-      {
-        type: "polyline",
-        coordinates: [
-          [center[1] - 2, center[0] - 1],
-          [center[1] + 2, center[0] + 1],
-        ],
-      },
-    ];
-    const result = this.engine.shapeQuery({
-      cell_level: 8,
-      shapes,
-      queries: [
-        { type: "contains_point", coordinates: [center[1], center[0]], model: "closed" },
-        { type: "closest_edge", coordinates: [center[1], center[0]], max_results: 1 },
-      ],
-    });
-    if (!result.ok) {
-      this._setStatusNote("note.queryError", { msg: result.error || "shape query failed" });
-      return;
+    if (!this.engine.isReady()) return;
+    const camera = this.isCustomGeometry ? this._computeCameraForRegion(this.region) : PRESETS[this.presetId].camera;
+    const request = indexDemoRequest(this._currentRegionCenter(), camera.zoom);
+    try {
+      const result = this.engine.shapeQuery(request);
+      if (!result.ok) throw new Error(result.error);
+      const [contains, intersection, closest] = result.queries;
+      const nearest = closest?.results?.[0];
+      const validId = (id) => Number.isInteger(id) && id >= 0 && id < request.shapes.length;
+      const validIds = (ids) => Array.isArray(ids) && ids.every(validId) && new Set(ids).size === ids.length;
+      if (result.shape_count !== request.shapes.length || result.queries.length !== request.queries.length ||
+          result.queries.some((q, i) => q.type !== request.queries[i].type) ||
+          !validIds(contains.shape_ids) || !validIds(intersection.shape_ids) ||
+          !validId(nearest?.shape_id) || !Number.isInteger(nearest.edge_id) ||
+          !Number.isFinite(nearest.distance_radians) || nearest.distance_radians <= 0) {
+        throw new Error("Invalid shape_query result");
+      }
+      const distance = (nearest.distance_radians * 6371.01).toFixed(2);
+      this.globe.setIndexDemo(request, nearest.shape_id);
+      this.indexDemo = result;
+      this.dom.btnIndexDemo.setAttribute("aria-pressed", "true");
+      this._setStatusNote("note.indexDemo", {
+        contains: contains.shape_ids.length, hits: intersection.shape_ids.length, id: nearest.shape_id, distance,
+      });
+    } catch (err) {
+      this._clearIndexDemo();
+      this._setStatusNote("note.queryError", { msg: err.message });
     }
-    const contains = result.queries[0] && Array.isArray(result.queries[0].shape_ids)
-      ? result.queries[0].shape_ids.length
-      : 0;
-    const nearest = result.queries[1] && Array.isArray(result.queries[1].results)
-      ? result.queries[1].results[0]
-      : null;
-    const distance = nearest && Number.isFinite(nearest.distance_radians)
-      ? nearest.distance_radians.toFixed(6)
-      : "—";
-    this._setStatusNote("note.indexDemo", { contains, distance });
   }
 
   // M01: Enter visible loading state synchronously and clear stale results before awaiting.
   async _initEngine() {
+    this._clearIndexDemo();
     this.queryState = "loading";
     this.cells = [];
     this.lastResult = null;
@@ -1390,6 +1426,7 @@ class MoonS2Studio {
 
   _renderEngineBadge(overrideStatus = null) {
     const status = overrideStatus || this.engine.status;
+    this.dom.btnIndexDemo.disabled = status !== "wasm" && status !== "js";
     if (status === "wasm") {
       this.dom.engineBadge.dataset.state = "ready";
       this.dom.engineBadge.textContent = this.t("badge.wasm");
@@ -1409,6 +1446,7 @@ class MoonS2Studio {
   }
 
   _markCustomGeometry() {
+    this._clearIndexDemo();
     this.isCustomGeometry = true;
     for (const btn of this.dom.presetBtns) {
       btn.setAttribute("aria-pressed", "false");
@@ -1418,6 +1456,7 @@ class MoonS2Studio {
 
   selectPreset(presetId) {
     if (!Object.hasOwn(PRESETS, presetId)) return;
+    this._clearIndexDemo();
     const preset = PRESETS[presetId];
     this.presetId = presetId;
     this.isCustomGeometry = false;
@@ -1439,6 +1478,7 @@ class MoonS2Studio {
   // B12 & M04: Safe mode conversion with pole margin, wrapped longitudes, and isolated Inspect state.
   _setMode(mode) {
     if (!["cap", "rect", "polygon", "route", "inspect"].includes(mode)) return;
+    this._clearIndexDemo();
     this.mode = mode;
 
     // Clear stale probe state whenever leaving Inspect mode (B08)
@@ -2291,6 +2331,7 @@ class MoonS2Studio {
         region: cloneRegion(this.region),
       }),
       getGlobeMetrics: () => this.globe.getDebugMetrics(),
+      getIndexDemo: () => this.indexDemo ? structuredClone(this.indexDemo) : null,
       latLngToScreen: (lat, lng) => this.globe.latLngToScreen(lat, lng),
       pickCellAt: (lat, lng) => this.globe.pickCellAt(lat, lng),
       getInspectedCell: () => this._getActiveInspectedCell(),

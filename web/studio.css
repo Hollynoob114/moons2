@@ -773,6 +773,14 @@
   gap: var(--space-xs);
 }
 
+#btn-index-demo {
+  grid-column: 1 / -1;
+}
+
+#btn-index-demo[aria-pressed="true"] {
+  border-color: var(--globe-probe);
+}
+
 .status-note {
   min-height: 1lh;
   font-size: var(--text-xs);
