@@ -1253,6 +1253,17 @@ fn shape_request_error(budget : ShapePolygonBudget, message : String) -> String 
 }
 
 ///|
+/// Both date-line longitudes and every longitude at a pole identify the
+/// same vertex. Canonicalize those exact aliases before trig conversion.
+fn shape_position(lat : Double, lng : Double) -> S2Point {
+  if lat.abs() == 90.0 {
+    S2Point::from_raw(0.0, 0.0, lat / 90.0)
+  } else {
+    S2LatLng::from_degrees(lat, if lng == -180.0 { 180.0 } else { lng }).to_point()
+  }
+}
+
+///|
 /// Parses a GeoJSON-style shape from a request object. Coordinates are always
 /// `[lng, lat]`, matching RFC 7946 and the existing cover API.
 fn api_shape_from_json(
@@ -1277,7 +1288,7 @@ fn api_shape_from_json(
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      Ok(S2Shape::point(S2LatLng::from_degrees(lat, lng).to_point()))
+      Ok(S2Shape::point(shape_position(lat, lng)))
     }
     "polyline" => {
       let values = match coordinates {
@@ -1296,7 +1307,7 @@ fn api_shape_from_json(
           return Err("polyline contains antipodal consecutive vertices")
         }
         previous = Some((lat, lng))
-        points.push(S2LatLng::from_degrees(lat, lng).to_point())
+        points.push(shape_position(lat, lng))
       }
       match S2Shape::polyline(points) {
         Ok(v) => Ok(v)
@@ -1331,7 +1342,7 @@ fn api_shape_query_point(obj : Map[String, Json]) -> Result[S2Point, String] {
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  Ok(S2LatLng::from_degrees(lat, lng).to_point())
+  Ok(shape_position(lat, lng))
 }
 
 ///|

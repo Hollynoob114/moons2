@@ -172,3 +172,27 @@ test "shared edge with a split at a non-vertex has no common interior" {
   assert_eq(query.polygon_shape_ids(north), [0])
   assert_eq(query.polygon_shape_ids(south), [1])
 }
+
+///|
+test "closed JSON vertex queries recognize date-line and pole aliases" {
+  for
+    (a, b) in [
+      ("[180,5]", "[-180,5]"),
+      ("[40,90]", "[-110,90]"),
+      ("[90,-90]", "[30,-90]"),
+    ] {
+    let response = @moons2.api_shape_query(
+      "{\"shapes\":[{\"type\":\"point\",\"coordinates\":" +
+      a +
+      "},{\"type\":\"polyline\",\"coordinates\":[" +
+      a +
+      ",[20,30]]}],\"queries\":[{\"type\":\"contains_point\",\"coordinates\":" +
+      b +
+      ",\"model\":\"closed\"},{\"type\":\"closest_edge\",\"coordinates\":" +
+      b +
+      "}]}",
+    )
+    assert_true(response.contains("\"shape_ids\":[0,1]"))
+    assert_true(response.contains("\"distance_radians\":0}"))
+  }
+}
