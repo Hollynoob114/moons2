@@ -667,17 +667,86 @@ pub fn S2ClosestEdgeQuery::new(index : S2ShapeIndex) -> S2ClosestEdgeQuery {
 }
 
 ///|
-fn closest_result_precedes(
-  a : S2ClosestEdgeResult,
-  b : S2ClosestEdgeResult,
-) -> Bool {
-  if a.distance_radians != b.distance_radians {
-    a.distance_radians < b.distance_radians
-  } else if a.shape_id != b.shape_id {
-    a.shape_id < b.shape_id
-  } else {
-    a.edge_id < b.edge_id
+/// Returns the top k and the number of distinct shapes examined. The latter
+/// is used by white-box tests to check pruning without timing assertions.
+fn search_closest(
+  index : S2ShapeIndex,
+  target : S2Point,
+  k : Int32,
+  limit : Double,
+) -> (Array[S2ClosestEdgeResult], Int32) {
+  // Core queues are max-heaps. The frontier's negated squared chord puts
+  // the closest cell first. The result heap exposes the worst current hit.
+  let frontier : @priority_queue.PriorityQueue[(Double, S2CellId)] = @priority_queue.PriorityQueue([],
+  )
+  let best : @priority_queue.PriorityQueue[(Double, Int32, Int32)] = @priority_queue.PriorityQueue([],
+  )
+  let visited : Map[Int32, Unit] = Map([])
+  // Compare bounds in squared chord space so rounding near pi cannot
+  // amplify angular errors. Never discard a tie on the distance cutoff.
+  fn upper_bound(distance : Double) -> Double {
+    S1ChordAngle::from_s1_angle(S1Angle::from_radians(distance)).length2 +
+    64.0 * DBL_EPSILON
   }
+  let mut bound = upper_bound(limit)
+  fn enqueue(id : S2CellId) -> Unit {
+    if index.covering_buckets.contains(id) ||
+      index.descendant_buckets.contains(id) {
+      let lower = S2Cell::from_id(id).get_distance_to_point(target).length2
+      if lower <= bound {
+        frontier.push((-lower, id))
+      }
+    }
+  }
+  for face = 0; face < NUM_FACES; face = face + 1 {
+    enqueue(S2CellId::from_face(face))
+  }
+  while frontier.pop() is Some((negative_lower, id)) {
+    if -negative_lower > bound {
+      break
+    }
+    if index.covering_buckets.get(id) is Some(ids) {
+      for shape_id in ids {
+        if visited.contains(shape_id) {
+          continue
+        }
+        // A shape can span many cells. Evaluate all its edges once, so
+        // later hits in other cells cannot duplicate a result.
+        visited[shape_id] = ()
+        let shape = index.shapes[shape_id]
+        let n = shape.num_edges()
+        for edge_id = 0; edge_id < n; edge_id = edge_id + 1 {
+          let (a, b) = shape.edge(edge_id)
+          let distance = point_to_edge_distance(target, a, b).radians()
+          if distance > limit {
+            continue
+          }
+          let item = (distance, shape_id, edge_id)
+          if best.length() == k {
+            if item >= best.peek().unwrap() {
+              continue
+            }
+            ignore(best.pop())
+          }
+          best.push(item)
+          if best.length() == k {
+            bound = upper_bound(best.peek().unwrap().0)
+          }
+        }
+      }
+    }
+    if index.descendant_buckets.contains(id) {
+      for child in id.children() {
+        enqueue(child)
+      }
+    }
+  }
+  let out : Array[S2ClosestEdgeResult] = []
+  while best.pop() is Some((distance_radians, shape_id, edge_id)) {
+    out.push({ distance_radians, shape_id, edge_id, })
+  }
+  out.rev_in_place()
+  (out, visited.length())
 }
 
 ///|
@@ -694,43 +763,7 @@ pub fn S2ClosestEdgeQuery::find_closest(
     max_distance_radians < 0.0 {
     return Err(InvalidCoordinates)
   }
-  let out : Array[S2ClosestEdgeResult] = []
-  let candidate_ids = if max_distance_radians < @math.PI {
-    let region = S2Cap::from_center_angle(
-      target,
-      S1Angle::from_radians(max_distance_radians),
-    )
-    self.index.candidate_shape_ids(region)
-  } else {
-    let all : Array[Int32] = []
-    for i = 0; i < self.index.shapes.length(); i = i + 1 {
-      all.push(i)
-    }
-    all
-  }
-  for i = 0; i < candidate_ids.length(); i = i + 1 {
-    let shape_id = candidate_ids[i]
-    let shape = self.index.shapes[shape_id]
-    for edge_id = 0; edge_id < shape.num_edges(); edge_id = edge_id + 1 {
-      let (a, b) = shape.edge(edge_id)
-      let d = point_to_edge_distance(target, a, b).radians()
-      if d > max_distance_radians {
-        continue
-      }
-      let item = { shape_id, edge_id, distance_radians: d, }
-      let mut pos = 0
-      while pos < out.length() && !closest_result_precedes(item, out[pos]) {
-        pos = pos + 1
-      }
-      if pos < max_results {
-        out.insert(pos, item)
-        if out.length() > max_results {
-          ignore(out.pop())
-        }
-      }
-    }
-  }
-  Ok(out)
+  Ok(search_closest(self.index, target, max_results, max_distance_radians).0)
 }
 
 ///|
