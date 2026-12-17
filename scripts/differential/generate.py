@@ -20,7 +20,7 @@ def bits(x):
 
 
 def cells():
-    # Replicate review input order including the RNG's interleaved level draws.
+    # Interleave level draws with coordinates to preserve the frozen RNG sequence.
     rng = random.Random(1217)
     samples = [(rng.uniform(-89.99, 89.99), rng.uniform(-180, 180), rng.randrange(31))
                for _ in range(2200)]

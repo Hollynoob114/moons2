@@ -1196,7 +1196,7 @@ test "s2_api: api_inspect_point and api_cover_query across all 4 modes" {
 }
 
 // ============================================================================
-// 8. GPT-6.2-Astra Adversarial Regression Suite (B1..B25, M1..M14, T1..T8)
+// 8. Spherical region, covering, GeoJSON, and API regressions (B1..B25, M1..M14, T1..T8)
 // ============================================================================
 
 ///|

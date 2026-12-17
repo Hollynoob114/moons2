@@ -443,7 +443,7 @@ async function verifyDiagnostics(target, engine) {
     checkPrefix(middle,end);
     if(candidate) checkOriginalTree(end,JSON.parse(candidate.shape_query(JSON.stringify({...input,max_trace_events:2048}))));
   }
-  // The review input spends all 8192 positions, including the target.
+  // The polylines and query point use all 8,192 positions.
   const skew=skewRequest();
   assert.equal(createHash("sha256").update(JSON.stringify(skew)).digest("hex"),
     "a65568e297aab4f36e86ddce7f63ece198a838854b72da92340dea1770c3c007");

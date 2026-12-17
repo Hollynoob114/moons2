@@ -1,5 +1,5 @@
-// Reproduce the independent review's in-budget skew-k3.json without storing
-// 197 KB of coordinates. The last line has one fewer point to fit the target.
+// Generate skewed polylines at the 8,192-position limit. The last line
+// has one fewer point to leave room for the query position.
 export function skewRequest(max_trace_events=512, max_results=3) {
   const shapes=Array.from({length:256},(_,j)=>({
     type:"polyline",

@@ -31,7 +31,7 @@ binary64 hex for the five cell input scalars to eliminate decimal parser drift.
 * **Cells** — latitude, longitude, level, x, y, z, token, possible alternate
   token or `-`, four ordered edge tokens, then sorted unique all-neighbor
   tokens. Seed 1217 interleaves 2,200 uniform degree pairs and levels.
-  The next 462 rows use the review's 7 × 11 × 6 grid, including the poles,
+  The next 462 rows sample a 7 × 11 × 6 grid, including the poles,
   ±180° and face seams. Each of the 2,662 rows counts once. The oracle uses
   s2sphere's point projection, parent and neighbor functions. Given the
   frozen XYZ there is zero token tolerance, including at ties. This also
