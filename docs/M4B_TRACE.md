@@ -135,7 +135,8 @@ const partialEvents = trace?.truncated === true
 
 ## 从仓库复现
 
-从仓库根目录运行以下命令。使用 MoonBit `1.0.0-rc1+3c0520448`、Node 24.19.0 和 Python 3。
+从仓库根目录运行以下命令，推荐使用与 CI 一致的 MoonBit `1.0.0-rc1+3c0520448` 和 Node.js 24.19.0。
+`audit-adaptive.py` 需要 Python 3.10 或更高版本。Unix 环境如无 `python` 命令，请改用 `python3`。
 Native 需要 C 编译器和平台 SDK。Windows 可在已配置 MSVC 和 Windows SDK 的开发者终端执行，
 Unix 环境将 `.\scripts\build-web.ps1` 换成 `sh scripts/build-web.sh`。
 

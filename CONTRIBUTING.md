@@ -39,6 +39,8 @@ node scripts/test-web-suite.mjs
 
 ## Benchmark results
 
+The index audit script `scripts/audit-adaptive.py` requires Python 3.10 or later. On Unix, use `python3` if `python` is unavailable. Use Node.js 24.19.0 for the index benchmarks. Node.js 24.0 and 24.1 lack `import.meta.main` and skip the command-line entry point in `bench-adaptive.mjs`.
+
 Run `node scripts/bench.mjs` for the browser bridge. For index changes, follow the [index benchmark procedure](docs/M2.5.md). Validate results outside the timed loop and report the target, hardware, toolchain and sample count. Separate construction cost from repeated queries. Write new measurements to a separate file so reviewers can compare them with the archived runs.
 
 ## Pull requests
