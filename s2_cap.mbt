@@ -51,22 +51,28 @@ fn cap_ensure_unit(p : S2Point) -> S2Point {
 // ============================================================================
 
 ///|
+/// Construct with a validated unit center and an already rounded chord.
+fn chord_cap(center : S2Point, radius : S1ChordAngle) -> S2Cap {
+  { center, radius, tiny_radians: 0.0, }
+}
+
+///|
 /// Returns the canonical empty spherical cap.
 pub fn S2Cap::empty() -> S2Cap {
-  { center: { x: 1.0, y: 0.0, z: 0.0, }, radius: S1ChordAngle::negative(), }
+  chord_cap({ x: 1.0, y: 0.0, z: 0.0, }, S1ChordAngle::negative())
 }
 
 ///|
 /// Returns the canonical full spherical cap covering the entire unit sphere.
 pub fn S2Cap::full() -> S2Cap {
-  { center: { x: 1.0, y: 0.0, z: 0.0, }, radius: S1ChordAngle::straight(), }
+  chord_cap({ x: 1.0, y: 0.0, z: 0.0, }, S1ChordAngle::straight())
 }
 
 ///|
 /// Checked constructor for a single-point cap; rejects non-finite or zero centers.
 pub fn S2Cap::from_point_checked(center : S2Point) -> Result[S2Cap, S2Error] {
   match cap_validate_center(center) {
-    Ok(c) => Ok({ center: c, radius: S1ChordAngle::zero(), })
+    Ok(c) => Ok(chord_cap(c, S1ChordAngle::zero()))
     Err(e) => Err(e)
   }
 }
@@ -75,7 +81,20 @@ pub fn S2Cap::from_point_checked(center : S2Point) -> Result[S2Cap, S2Error] {
 /// Constructs a degenerate cap containing only the single unit point `center`.
 /// For untrusted inputs, prefer `S2Cap::from_point_checked`.
 pub fn S2Cap::from_point(center : S2Point) -> S2Cap {
-  { center: cap_ensure_unit(center), radius: S1ChordAngle::zero(), }
+  chord_cap(cap_ensure_unit(center), S1ChordAngle::zero())
+}
+
+///|
+/// Keep angular precision only when the squared chord is subnormal.
+/// The public chord remains a chord, never a bit-encoded angle.
+fn angular_cap(center : S2Point, angle : S1Angle) -> S2Cap {
+  let radius = S1ChordAngle::from_s1_angle(angle)
+  let tiny_radians = if radius.length2 < min_normal_double {
+    angle.radians
+  } else {
+    0.0
+  }
+  { center, radius, tiny_radians, }
 }
 
 ///|
@@ -93,11 +112,11 @@ pub fn S2Cap::from_center_angle_checked(
     Err(e) => return Err(e)
   }
   if angle.radians < 0.0 {
-    Ok({ center: c, radius: S1ChordAngle::negative(), })
+    Ok(chord_cap(c, S1ChordAngle::negative()))
   } else if angle.radians >= @math.PI {
-    Ok({ center: c, radius: S1ChordAngle::straight(), })
+    Ok(chord_cap(c, S1ChordAngle::straight()))
   } else {
-    Ok({ center: c, radius: S1ChordAngle::from_s1_angle(angle), })
+    Ok(angular_cap(c, angle))
   }
 }
 
@@ -107,11 +126,11 @@ pub fn S2Cap::from_center_angle_checked(
 pub fn S2Cap::from_center_angle(center : S2Point, angle : S1Angle) -> S2Cap {
   let c = cap_ensure_unit(center)
   if angle.radians.is_nan() || angle.radians < 0.0 {
-    { center: c, radius: S1ChordAngle::negative(), }
+    chord_cap(c, S1ChordAngle::negative())
   } else if angle.radians >= @math.PI {
-    { center: c, radius: S1ChordAngle::straight(), }
+    chord_cap(c, S1ChordAngle::straight())
   } else {
-    { center: c, radius: S1ChordAngle::from_s1_angle(angle), }
+    angular_cap(c, angle)
   }
 }
 
@@ -130,11 +149,11 @@ pub fn S2Cap::from_center_chord_angle_checked(
     Err(e) => return Err(e)
   }
   if radius.is_negative() {
-    Ok({ center: c, radius: S1ChordAngle::negative(), })
+    Ok(chord_cap(c, S1ChordAngle::negative()))
   } else if radius.length2 >= MAX_CHORD_LENGTH2 {
-    Ok({ center: c, radius: S1ChordAngle::straight(), })
+    Ok(chord_cap(c, S1ChordAngle::straight()))
   } else {
-    Ok({ center: c, radius, })
+    Ok(chord_cap(c, radius))
   }
 }
 
@@ -147,11 +166,11 @@ pub fn S2Cap::from_center_chord_angle(
 ) -> S2Cap {
   let c = cap_ensure_unit(center)
   if radius.length2.is_nan() || radius.is_negative() {
-    { center: c, radius: S1ChordAngle::negative(), }
+    chord_cap(c, S1ChordAngle::negative())
   } else if radius.length2 >= MAX_CHORD_LENGTH2 {
-    { center: c, radius: S1ChordAngle::straight(), }
+    chord_cap(c, S1ChordAngle::straight())
   } else {
-    { center: c, radius, }
+    chord_cap(c, radius)
   }
 }
 
@@ -169,11 +188,11 @@ pub fn S2Cap::from_center_height_checked(
     Err(e) => return Err(e)
   }
   if height < 0.0 {
-    Ok({ center: c, radius: S1ChordAngle::negative(), })
+    Ok(chord_cap(c, S1ChordAngle::negative()))
   } else if height >= 2.0 {
-    Ok({ center: c, radius: S1ChordAngle::straight(), })
+    Ok(chord_cap(c, S1ChordAngle::straight()))
   } else {
-    Ok({ center: c, radius: S1ChordAngle::from_length2(2.0 * height), })
+    Ok(chord_cap(c, S1ChordAngle::from_length2(2.0 * height)))
   }
 }
 
@@ -183,11 +202,11 @@ pub fn S2Cap::from_center_height_checked(
 pub fn S2Cap::from_center_height(center : S2Point, height : Double) -> S2Cap {
   let c = cap_ensure_unit(center)
   if height.is_nan() || height < 0.0 {
-    { center: c, radius: S1ChordAngle::negative(), }
+    chord_cap(c, S1ChordAngle::negative())
   } else if height >= 2.0 {
-    { center: c, radius: S1ChordAngle::straight(), }
+    chord_cap(c, S1ChordAngle::straight())
   } else {
-    { center: c, radius: S1ChordAngle::from_length2(2.0 * height), }
+    chord_cap(c, S1ChordAngle::from_length2(2.0 * height))
   }
 }
 
@@ -225,16 +244,11 @@ pub fn S2Cap::from_center_meters_checked(
     Err(e) => return Err(e)
   }
   if meters < 0.0 {
-    Ok({ center: c, radius: S1ChordAngle::negative(), })
+    Ok(chord_cap(c, S1ChordAngle::negative()))
   } else if meters >= @math.PI * EARTH_RADIUS_METERS {
-    Ok({ center: c, radius: S1ChordAngle::straight(), })
+    Ok(chord_cap(c, S1ChordAngle::straight()))
   } else {
-    Ok({
-      center: c,
-      radius: S1ChordAngle::from_s1_angle(
-        S1Angle::from_radians(meters / EARTH_RADIUS_METERS),
-      ),
-    })
+    Ok(angular_cap(c, S1Angle::from_radians(meters / EARTH_RADIUS_METERS)))
   }
 }
 
@@ -243,9 +257,9 @@ pub fn S2Cap::from_center_meters_checked(
 /// Google S2's mean Earth radius (`EARTH_RADIUS_METERS = 6371010.0`).
 pub fn S2Cap::from_center_meters(center : S2Point, meters : Double) -> S2Cap {
   if meters.is_nan() || meters < 0.0 {
-    { center: cap_ensure_unit(center), radius: S1ChordAngle::negative(), }
+    chord_cap(cap_ensure_unit(center), S1ChordAngle::negative())
   } else if meters >= @math.PI * EARTH_RADIUS_METERS {
-    { center: cap_ensure_unit(center), radius: S1ChordAngle::straight(), }
+    chord_cap(cap_ensure_unit(center), S1ChordAngle::straight())
   } else {
     S2Cap::from_center_angle(
       center,
@@ -294,7 +308,11 @@ pub fn S2Cap::radius(self : S2Cap) -> S1ChordAngle {
 ///|
 /// Returns the angular radius of this cap as an `S1Angle` (`-1.0` rad if empty).
 pub fn S2Cap::get_radius(self : S2Cap) -> S1Angle {
-  self.radius.to_angle()
+  if self.tiny_radians > 0.0 {
+    S1Angle::from_radians(self.tiny_radians)
+  } else {
+    self.radius.to_angle()
+  }
 }
 
 ///|
@@ -321,12 +339,12 @@ pub fn S2Cap::complement(self : S2Cap) -> S2Cap {
   } else if self.is_empty() {
     S2Cap::full()
   } else {
-    {
-      center: self.center.neg(),
-      radius: S1ChordAngle::from_length2(
+    chord_cap(
+      self.center.neg(),
+      S1ChordAngle::from_length2(
         Double::max(0.0, MAX_CHORD_LENGTH2 - self.radius.length2),
       ),
-    }
+    )
   }
 }
 
@@ -343,16 +361,16 @@ pub fn S2Cap::approx_equals(
     return false
   }
   if self.is_empty() {
-    other.is_empty() || other.radius.radians() <= max_error
+    other.is_empty() || other.get_radius().radians <= max_error
   } else if other.is_empty() {
-    self.radius.radians() <= max_error
+    self.get_radius().radians <= max_error
   } else if self.is_full() {
     other.is_full() || other.complement().radius.radians() <= max_error
   } else if other.is_full() {
     self.complement().radius.radians() <= max_error
   } else {
     self.center.angle(other.center) <= max_error &&
-    (self.radius.radians() - other.radius.radians()).abs() <= max_error
+    (self.get_radius().radians - other.get_radius().radians).abs() <= max_error
   }
 }
 
@@ -361,16 +379,85 @@ pub fn S2Cap::approx_equals(
 // ============================================================================
 
 ///|
+/// The sign of the dot product is the hemisphere test even if the
+/// rounded chord of an exterior point also equals 2. Resolve cancellation
+/// without perturbing an exactly orthogonal vector.
+/// For contact with a cap whose squared radius is subnormal, the
+/// offset is ±sin(radius), which rounds to ±radius for these inputs.
+fn hemisphere_side(c : S2Point, p : S2Point, offset~ : Double = 0.0) -> Int32 {
+  let d = c.dot(p)
+  if (d - offset).abs() > 4.0 * DBL_EPSILON {
+    return double_sign(d - offset)
+  }
+  if c.x == 0.0 && c.y == 0.0 {
+    return double_sign(c.z * p.z - offset)
+  }
+  if c.y == 0.0 && c.z == 0.0 {
+    return double_sign(c.x * p.x - offset)
+  }
+  if c.x == 0.0 && c.z == 0.0 {
+    return double_sign(c.y * p.y - offset)
+  }
+  let dot = dyadic_dot_point(
+    (dyadic_from_double(c.x), dyadic_from_double(c.y), dyadic_from_double(c.z)),
+    p,
+  )
+  dyadic_sign(dyadic_sub(dot, dyadic_from_double(offset)))
+}
+
+///|
+/// Compare tiny angular distances without squaring. Distant directions
+/// can be excluded directly, before evaluating the exact cross product.
+fn tiny_cap_separation(a : S2Point, b : S2Point) -> Double {
+  if a.sub(b).norm2() < 1024.0 * DBL_EPSILON * DBL_EPSILON {
+    close_direction_angle(a, b)
+  } else {
+    a.angle(b)
+  }
+}
+
+///|
+/// Round a sum of nonnegative angles upward only when FastTwoSum
+/// detects a lost positive residual. This also works for subnormals.
+fn cap_sum_up(a : Double, b : Double) -> Double {
+  let sum = a + b
+  if Double::min(a, b) > sum - Double::max(a, b) {
+    (sum.reinterpret_as_uint64() + 1UL).reinterpret_as_double()
+  } else {
+    sum
+  }
+}
+
+///|
+fn S2Cap::point_test(self : S2Cap, p : S2Point, strict : Bool) -> Bool {
+  let r2 = self.radius.length2
+  if r2 == 2.0 {
+    let side = hemisphere_side(self.center, p)
+    return if strict { side > 0 } else { side >= 0 }
+  }
+  if r2 > 0.0 && r2 < min_normal_double {
+    let d = tiny_cap_separation(self.center, p)
+    let r = self.get_radius().radians
+    return if strict { d < r } else { d <= r }
+  }
+  let d = S1ChordAngle::between_points(self.center, p).length2
+  if strict {
+    d < r2
+  } else {
+    d <= r2
+  }
+}
+
+///|
 /// Returns `true` if unit point `p` lies inside or on the boundary of this cap.
 pub fn S2Cap::contains_point(self : S2Cap, p : S2Point) -> Bool {
-  S1ChordAngle::between_points(self.center, p).length2 <= self.radius.length2
+  self.point_test(p, false)
 }
 
 ///|
 /// Returns `true` if unit point `p` lies strictly inside the interior of this cap.
 pub fn S2Cap::interior_contains_point(self : S2Cap, p : S2Point) -> Bool {
-  self.is_full() ||
-  S1ChordAngle::between_points(self.center, p).length2 < self.radius.length2
+  self.is_full() || self.point_test(p, true)
 }
 
 ///|
@@ -382,6 +469,25 @@ pub fn S2Cap::contains_cap(self : S2Cap, other : S2Cap) -> Bool {
   if self.is_empty() {
     return false
   }
+  if other.radius.is_zero() {
+    return self.contains_point(other.center)
+  }
+  if self.radius.length2 < min_normal_double ||
+    other.radius.length2 < min_normal_double {
+    let outer = self.get_radius().radians
+    let inner = other.get_radius().radians
+    if inner > outer {
+      return false
+    }
+    if self.radius.length2 == 2.0 {
+      return hemisphere_side(self.center, other.center, offset=inner) >= 0
+    }
+    if self.radius.length2 >= min_normal_double && outer - inner == outer {
+      return self.interior_contains_point(other.center)
+    }
+    return cap_sum_up(tiny_cap_separation(self.center, other.center), inner) <=
+      outer
+  }
   self.radius.length2 >=
   S1ChordAngle::between_points(self.center, other.center).add(other.radius).length2
 }
@@ -391,6 +497,33 @@ pub fn S2Cap::contains_cap(self : S2Cap, other : S2Cap) -> Bool {
 pub fn S2Cap::intersects_cap(self : S2Cap, other : S2Cap) -> Bool {
   if self.is_empty() || other.is_empty() {
     return false
+  }
+  if other.radius.is_zero() {
+    return self.contains_point(other.center)
+  }
+  if self.radius.is_zero() {
+    return other.contains_point(self.center)
+  }
+  if self.radius.length2 < min_normal_double &&
+    other.radius.length2 < min_normal_double {
+    return self.get_radius().radians + other.get_radius().radians >=
+      tiny_cap_separation(self.center, other.center)
+  }
+  if self.radius.length2 == 2.0 && other.radius.length2 < min_normal_double {
+    return hemisphere_side(
+        self.center,
+        other.center,
+        offset=-other.get_radius().radians,
+      ) >=
+      0
+  }
+  if other.radius.length2 == 2.0 && self.radius.length2 < min_normal_double {
+    return hemisphere_side(
+        other.center,
+        self.center,
+        offset=-self.get_radius().radians,
+      ) >=
+      0
   }
   self.radius.add(other.radius).length2 >=
   S1ChordAngle::between_points(self.center, other.center).length2
@@ -406,6 +539,30 @@ pub fn S2Cap::interior_intersects_cap(self : S2Cap, other : S2Cap) -> Bool {
   }
   if self.is_full() || other.is_full() {
     return true
+  }
+  if other.radius.is_zero() {
+    return self.interior_contains_point(other.center)
+  }
+  if self.radius.length2 < min_normal_double &&
+    other.radius.length2 < min_normal_double {
+    return self.get_radius().radians + other.get_radius().radians >
+      tiny_cap_separation(self.center, other.center)
+  }
+  if self.radius.length2 == 2.0 && other.radius.length2 < min_normal_double {
+    return hemisphere_side(
+        self.center,
+        other.center,
+        offset=-other.get_radius().radians,
+      ) >
+      0
+  }
+  if other.radius.length2 == 2.0 && self.radius.length2 < min_normal_double {
+    return hemisphere_side(
+        other.center,
+        self.center,
+        offset=-self.get_radius().radians,
+      ) >
+      0
   }
   // angle(self) + angle(other) > pi  <==>  other.r2 > 4 - self.r2 (trig-free, exact).
   if other.radius.length2 > MAX_CHORD_LENGTH2 - self.radius.length2 {
@@ -423,8 +580,28 @@ pub fn S2Cap::add_point(self : S2Cap, p : S2Point) -> S2Cap {
     S2Cap::from_point(p)
   } else {
     let d2 = S1ChordAngle::between_points(self.center, p).length2
+    if d2 < min_normal_double && self.radius.length2 < min_normal_double {
+      let distance = tiny_cap_separation(self.center, p)
+      if distance > self.get_radius().radians {
+        return angular_cap(self.center, S1Angle::from_radians(distance))
+      }
+      return self
+    }
+    if self.radius.length2 == 2.0 || d2 == 2.0 {
+      if self.contains_point(p) {
+        return self
+      }
+      if d2 <= 2.0 && hemisphere_side(self.center, p) < 0 {
+        return S2Cap::from_center_chord_angle(
+          self.center,
+          S1ChordAngle::from_length2(
+            (2.0.reinterpret_as_uint64() + 1UL).reinterpret_as_double(),
+          ),
+        )
+      }
+    }
     if d2 > self.radius.length2 {
-      { center: self.center, radius: S1ChordAngle::from_length2(d2), }
+      chord_cap(self.center, S1ChordAngle::from_length2(d2))
     } else {
       self
     }
@@ -440,9 +617,19 @@ pub fn S2Cap::add_cap(self : S2Cap, other : S2Cap) -> S2Cap {
   } else if other.is_empty() {
     self
   } else if self.is_full() || other.is_full() {
-    { center: self.center, radius: S1ChordAngle::straight(), }
+    chord_cap(self.center, S1ChordAngle::straight())
   } else {
     let d = S1ChordAngle::between_points(self.center, other.center)
+    if d.length2 < min_normal_double && other.radius.length2 < min_normal_double {
+      let needed = cap_sum_up(
+        tiny_cap_separation(self.center, other.center),
+        other.get_radius().radians,
+      )
+      if needed <= self.get_radius().radians {
+        return self
+      }
+      return angular_cap(self.center, S1Angle::from_radians(needed))
+    }
     let d_upper = d.plus_error(d.get_s2_point_constructor_max_error())
     let raw_needed = d_upper.add(other.radius)
     // Upward chord-addition rounding error bound: (2*eps + 2.02*eps) * length2.
@@ -450,7 +637,7 @@ pub fn S2Cap::add_cap(self : S2Cap, other : S2Cap) -> S2Cap {
       (2.0 + 2.02) * DBL_EPSILON * raw_needed.length2,
     )
     if needed.length2 > self.radius.length2 {
-      { center: self.center, radius: needed, }
+      chord_cap(self.center, needed)
     } else {
       self
     }
@@ -481,8 +668,8 @@ pub fn S2Cap::union(self : S2Cap, other : S2Cap) -> S2Cap {
   }
   let dist = 2.0 *
     @math.atan2(a.center.sub(b.center).norm(), a.center.add(b.center).norm())
-  let ra = a.radius.radians()
-  let rb = b.radius.radians()
+  let ra = a.get_radius().radians
+  let rb = b.get_radius().radians
   let new_radius = 0.5 * (dist + ra + rb)
   if new_radius >= @math.PI {
     return S2Cap::full()
@@ -516,26 +703,33 @@ pub fn S2Cap::union(self : S2Cap, other : S2Cap) -> S2Cap {
 pub fn S2Cap::expanded(self : S2Cap, distance : S1Angle) -> S2Cap {
   if self.is_empty() {
     S2Cap::empty()
+  } else if distance.radians == 0.0 {
+    self
+  } else if self.radius.length2 < min_normal_double {
+    S2Cap::from_center_angle(
+      self.center,
+      S1Angle::from_radians(self.get_radius().radians + distance.radians),
+    )
   } else if distance.radians >= 0.0 {
     if distance.radians >= @math.PI {
-      { center: self.center, radius: S1ChordAngle::straight(), }
+      chord_cap(self.center, S1ChordAngle::straight())
     } else {
-      {
-        center: self.center,
-        radius: self.radius.add(S1ChordAngle::from_s1_angle(distance)),
-      }
+      chord_cap(
+        self.center,
+        self.radius.add(S1ChordAngle::from_s1_angle(distance)),
+      )
     }
   } else {
     let shrink = -distance.radians
-    if self.radius.radians() < shrink {
+    if self.get_radius().radians < shrink {
       S2Cap::empty()
     } else {
-      {
-        center: self.center,
-        radius: self.radius.sub(
+      chord_cap(
+        self.center,
+        self.radius.sub(
           S1ChordAngle::from_s1_angle(S1Angle::from_radians(shrink)),
         ),
-      }
+      )
     }
   }
 }
@@ -567,7 +761,7 @@ pub fn S2Cap::get_rect_bound(self : S2Cap) -> S2LatLngRect {
   let sin_c = if c_norm > 0.0 { r_xy / c_norm } else { 0.0 }
   let dist_to_np = @math.atan2(r_xy, self.center.z)
   let dist_to_sp = @math.atan2(r_xy, -self.center.z)
-  let cap_angle = self.radius.radians()
+  let cap_angle = self.get_radius().radians
   let angle_err = 4.0 * DBL_EPSILON * (1.0 + cap_angle)
   let hits_np = cap_angle + angle_err >= dist_to_np
   let hits_sp = cap_angle + angle_err >= dist_to_sp
@@ -692,7 +886,7 @@ pub fn S2Cap::get_cell_union_bound(self : S2Cap) -> Array[S2CellId] {
   if self.is_empty() {
     return []
   }
-  let level = max_level_for_min_width(self.radius.radians()) - 1
+  let level = max_level_for_min_width(self.get_radius().radians) - 1
   if level < 0 {
     let out : Array[S2CellId] = []
     for face = 0; face < NUM_FACES; face = face + 1 {

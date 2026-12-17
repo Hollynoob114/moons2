@@ -212,7 +212,7 @@ pub fn S2Cell::get_cap_bound(self : S2Cell) -> S2Cap {
       max_r2 = d2
     }
   }
-  { center, radius: S1ChordAngle::from_length2(max_r2), }
+  chord_cap(center, S1ChordAngle::from_length2(max_r2))
 }
 
 ///|
@@ -308,35 +308,215 @@ fn sin2_to_chord_length2(sin2 : Double) -> Double {
 }
 
 ///|
-/// Exact distance from unit point `x` to geodesic edge `(a, b)` as `S1ChordAngle`,
+/// Sign at a directed endpoint. The exact inward tangent at a is
+/// (a × b) × a, so its dot with x is (a × b) · (a × x).
+/// No symbolic perturbation: zero denotes the endpoint itself.
+fn inward_projection(a : S2Point, b : S2Point, x : S2Point) -> Bool {
+  let n = dyadic_cross(a, b)
+  let t = dyadic_cross(a, x)
+  let side = dyadic_add(
+    dyadic_add(dyadic_mul(n.0, t.0), dyadic_mul(n.1, t.1)),
+    dyadic_mul(n.2, t.2),
+  )
+  dyadic_sign(side) > 0
+}
+
+///|
+/// For unit inputs the rounded normal is proportional to a×b. Allow for
+/// rounding it and the two three-component products. A sign inside the
+/// uncertainty interval is always resolved on the original vectors.
+fn projection_inside(
+  x : S2Point,
+  a : S2Point,
+  b : S2Point,
+  n : S2Point,
+) -> Bool {
+  let err = 32.0 *
+    DBL_EPSILON *
+    (n.x.abs() + n.y.abs() + n.z.abs() + DBL_EPSILON)
+  let left = x.dot(n.cross(a))
+  if left < -err {
+    return false
+  }
+  let right = x.dot(b.cross(n))
+  if right < -err {
+    return false
+  }
+  (left > err || inward_projection(a, b, x)) &&
+  (right > err || inward_projection(b, a, x))
+}
+
+///|
+/// Keep numerator and denominator normalized separately until after division.
+fn plane_height(x : S2Point, a : S2Point, b : S2Point) -> Double {
+  if a.x == 0.0 && b.x == 0.0 {
+    return x.x.abs()
+  }
+  if a.y == 0.0 && b.y == 0.0 {
+    return x.y.abs()
+  }
+  if a.z == 0.0 && b.z == 0.0 {
+    return x.z.abs()
+  }
+  let normal = dyadic_cross(a, b)
+  let det = dyadic_dot_point(normal, x)
+  if det.mant.is_zero() {
+    return 0.0
+  }
+  let de = det.mant.abs().bit_length() + det.exp
+  let ne = dyadic_vec_scale(normal)
+  let ratio = dyadic_to_scaled_double(det, de).abs() /
+    dyadic_vec_to_s2point(normal).norm()
+  // A nonzero height smaller than the representable range is still
+  // outside a zero-radius query. As for squared chords, reserve zero.
+  Double::max(1UL.reinterpret_as_double(), @math.scalbn(ratio, de - ne))
+}
+
+///|
+/// For directions separated by a few ULPs, radial normalization error
+/// can dominate |x-p|. Evaluate tan(angle)=|x×p|/(x·p) on the original
+/// binary inputs. Cubic terms are far below one ULP in this range.
+fn close_direction_angle(x : S2Point, p : S2Point) -> Double {
+  if x == p {
+    return 0.0
+  }
+  let v = dyadic_cross(x, p)
+  let scale = dyadic_vec_scale(v)
+  let n = dyadic_vec_to_s2point(v).norm()
+  if n == 0.0 {
+    return 0.0
+  }
+  let dot = dyadic_dot_point(
+    (dyadic_from_double(x.x), dyadic_from_double(x.y), dyadic_from_double(x.z)),
+    p,
+  )
+  let ratio = n / dyadic_to_scaled_double(dot, 0)
+  Double::max(1UL.reinterpret_as_double(), @math.scalbn(ratio, scale))
+}
+
+///|
+fn endpoint_chord(x : S2Point, p : S2Point) -> S1ChordAngle {
+  let chord = S1ChordAngle::between_points(x, p)
+  if chord.length2 > 0.0 && chord.length2 < 1024.0 * DBL_EPSILON * DBL_EPSILON {
+    let d = close_direction_angle(x, p)
+    if d == 0.0 {
+      return S1ChordAngle::zero()
+    }
+    return { length2: Double::max(d * d, 1UL.reinterpret_as_double()), }
+  }
+  chord
+}
+
+///|
+/// Squared-chord distance from unit point `x` to geodesic edge `(a, b)`,
 /// computing projected-plane cosine via `n × x` to stay full-precision near 90 deg
 /// per Google S2 `s2edge_distances.cc`.
+/// For angular comparisons near pi use `point_to_edge_distance_radians`.
 pub fn point_to_edge_distance(
   x : S2Point,
   a : S2Point,
   b : S2Point,
 ) -> S1ChordAngle {
-  let da = S1ChordAngle::between_points(x, a)
-  if a == b {
+  let da = endpoint_chord(x, a)
+  if a == b || x == a {
     return da
   }
-  let db = S1ChordAngle::between_points(x, b)
+  let db = endpoint_chord(x, b)
+  if x == b {
+    return db
+  }
   let mut best = if da.length2 <= db.length2 { da.length2 } else { db.length2 }
   let n = robust_cross_prod(a, b)
   // x projects onto open interior of edge (a, b) iff dot(x, n x a) > 0 && dot(x, b x n) > 0.
-  if x.dot(n.cross(a)) > 0.0 && x.dot(b.cross(n)) > 0.0 {
+  if projection_inside(x, a, b, n) {
     let n2 = n.norm2()
     if n2 > 0.0 {
       let d = x.dot(n)
-      let cx = n.cross(x)
-      let qr = 1.0 - Double::max(0.0, cx.norm2() / n2).sqrt()
-      let len2 = d * d / n2 + qr * qr
+      let sin2 = d * d / n2
+      let len2 = if sin2 < 0.5 {
+        // Rationalize 1-cos(theta) near zero. The norm of a projected
+        // floating point unit vector alone can leave a false residual.
+        let h2 = if sin2 <= 256.0 * DBL_EPSILON * DBL_EPSILON {
+          let h = plane_height(x, a, b)
+          if h == 0.0 {
+            return S1ChordAngle::zero()
+          }
+          Double::max(h * h, 1UL.reinterpret_as_double())
+        } else {
+          sin2
+        }
+        2.0 * h2 / (1.0 + (1.0 - h2).sqrt())
+      } else {
+        let qr = 1.0 - (n.cross(x).norm2() / n2).sqrt()
+        sin2 + qr * qr
+      }
       if len2 < best {
         best = len2
       }
     }
   }
   S1ChordAngle::from_length2(best)
+}
+
+///|
+/// Angular distance to a minor arc, including a point represented by a == b.
+/// When both endpoints are in the opposite hemisphere, every interior point
+/// is a normalized convex combination with an even more negative dot product
+/// than the larger endpoint dot. The minimum is therefore at an endpoint.
+/// Measure both angles before any squared chord can round to 4 near pi.
+pub fn point_to_edge_distance_radians(
+  x : S2Point,
+  a : S2Point,
+  b : S2Point,
+) -> Double {
+  if x.dot(a) < 0.0 && x.dot(b) < 0.0 {
+    let da = x.angle(a)
+    if a == b {
+      da
+    } else {
+      Double::min(da, x.angle(b))
+    }
+  } else {
+    let chord = point_to_edge_distance(x, a, b)
+    // Around a right angle the dot product resolves differences that can
+    // disappear in |x-a|². Re-evaluate the angle, never round a range to pi/2.
+    if (chord.length2 - 2.0).abs() < 1.0e-12 {
+      if a == b {
+        return x.angle(a)
+      }
+      let n = robust_cross_prod(a, b)
+      if projection_inside(x, a, b, n) {
+        return @math.atan2(x.dot(n).abs(), n.cross(x).norm())
+      }
+      return Double::min(x.angle(a), x.angle(b))
+    }
+    if chord.length2 >= 1.0e-300 || chord.length2 == 0.0 {
+      return chord.radians()
+    }
+    // Avoid a second rounding of subnormal squares. The projection
+    // signs decide which angular formula is valid, even when both
+    // endpoint and interior squared distances have the same marker.
+    if a != b {
+      let n = robust_cross_prod(a, b)
+      if projection_inside(x, a, b, n) {
+        return plane_height(x, a, b)
+      }
+      // Both squared endpoints can be zero in binary64. Compare angles
+      // when both directions are close, including the reversed edge.
+      let da = x.sub(a).norm2()
+      let db = x.sub(b).norm2()
+      if Double::max(da, db) < 1024.0 * DBL_EPSILON * DBL_EPSILON {
+        return Double::min(
+          close_direction_angle(x, a),
+          close_direction_angle(x, b),
+        )
+      }
+      if db < da {
+        return close_direction_angle(x, b)
+      }
+    }
+    close_direction_angle(x, a)
+  }
 }
 
 ///|

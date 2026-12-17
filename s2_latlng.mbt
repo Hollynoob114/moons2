@@ -39,6 +39,15 @@ pub fn S2LatLng::from_point(p : S2Point) -> S2LatLng {
 /// Does NOT canonicalize `+/-180 deg` prior to evaluation so `sin(+pi)` and
 /// `sin(-pi)` preserve exact Google S2 antimeridian cell assignment.
 pub fn S2LatLng::to_point(self : S2LatLng) -> S2Point {
+  if self.lat.radians.abs() == m_pi_2 && self.lng.radians.is_finite() {
+    return { x: 0.0, y: 0.0, z: if self.lat.radians > 0 { 1.0 } else { -1.0 }, }
+  }
+  self.cell_direction()
+}
+
+///|
+/// Preserve S2's trigonometric rounding for discrete cell assignment.
+fn S2LatLng::cell_direction(self : S2LatLng) -> S2Point {
   let phi = self.lat.radians
   let theta = self.lng.radians
   let cos_phi = @math.cos(phi)
@@ -100,6 +109,9 @@ pub fn S2LatLng::get_distance(self : S2LatLng, other : S2LatLng) -> S1Angle {
   let lat2 = other.lat.radians
   let lng1 = self.lng.radians
   let lng2 = other.lng.radians
+  if lat1.abs() == m_pi_2 || lat2.abs() == m_pi_2 {
+    return S1Angle::from_radians((lat2 - lat1).abs())
+  }
   let dlat = @math.sin(0.5 * (lat2 - lat1))
   let dlng = @math.sin(0.5 * (lng2 - lng1))
   let x = dlat * dlat + dlng * dlng * @math.cos(lat1) * @math.cos(lat2)

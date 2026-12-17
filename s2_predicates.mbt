@@ -151,10 +151,14 @@ fn dyadic_cross_dyadic(
 ///|
 /// Exact 3x3 determinant `dot(a, cross(b, c))` == `dot(cross(a, b), c)`.
 fn dyadic_3x3_det(a : S2Point, b : S2Point, c : S2Point) -> Dyadic {
-  let (bcx, bcy, bcz) = dyadic_cross(b, c)
-  let tx = dyadic_mul(dyadic_from_double(a.x), bcx)
-  let ty = dyadic_mul(dyadic_from_double(a.y), bcy)
-  let tz = dyadic_mul(dyadic_from_double(a.z), bcz)
+  dyadic_dot_point(dyadic_cross(b, c), a)
+}
+
+///|
+fn dyadic_dot_point(v : (Dyadic, Dyadic, Dyadic), a : S2Point) -> Dyadic {
+  let tx = dyadic_mul(dyadic_from_double(a.x), v.0)
+  let ty = dyadic_mul(dyadic_from_double(a.y), v.1)
+  let tz = dyadic_mul(dyadic_from_double(a.z), v.2)
   dyadic_add(dyadic_add(tx, ty), tz)
 }
 
@@ -185,9 +189,8 @@ fn dyadic_to_scaled_double(d : Dyadic, max_msb : Int32) -> Double {
 }
 
 ///|
-/// Converts a non-zero exact dyadic 3D vector into an overflow/underflow-free
-/// `S2Point` rescaled by an exact power of 2 so its largest component is in `[0.5, 1.0]`.
-fn dyadic_vec_to_s2point(v : (Dyadic, Dyadic, Dyadic)) -> S2Point {
+/// Exponent of the largest component, or zero for an all-zero vector.
+fn dyadic_vec_scale(v : (Dyadic, Dyadic, Dyadic)) -> Int32 {
   let mut has_msb = false
   let mut max_msb = 0
   if !v.0.mant.is_zero() {
@@ -207,6 +210,13 @@ fn dyadic_vec_to_s2point(v : (Dyadic, Dyadic, Dyadic)) -> S2Point {
       max_msb = m2
     }
   }
+  max_msb
+}
+
+///|
+/// Rescale a nonzero vector to put its largest magnitude in [0.5, 1].
+fn dyadic_vec_to_s2point(v : (Dyadic, Dyadic, Dyadic)) -> S2Point {
+  let max_msb = dyadic_vec_scale(v)
   {
     x: dyadic_to_scaled_double(v.0, max_msb),
     y: dyadic_to_scaled_double(v.1, max_msb),

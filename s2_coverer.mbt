@@ -352,7 +352,7 @@ fn[R : S2Region] S2RegionCoverer::get_covering_internal_checked(
       return Ok([])
     }
     if !cap.is_full() {
-      let mut level = max_level_for_min_width(2.0 * cap.radius.radians())
+      let mut level = max_level_for_min_width(2.0 * cap.get_radius().radians)
       let limit = if true_max_level < MAX_CELL_LEVEL - 1 {
         true_max_level
       } else {
@@ -712,6 +712,7 @@ pub fn[R : S2Region] S2RegionCoverer::get_interior_cell_union(
 /// distance `radius` of a geodesic polyline `points[0] -> ... -> points[n-1]`.
 priv struct S2PolylineCorridor {
   points : Array[S2Point]
+  angle : S1Angle
   radius : S1ChordAngle
 }
 
@@ -755,7 +756,7 @@ fn S2PolylineCorridor::new_checked(
   } else {
     S1ChordAngle::from_s1_angle(radius)
   }
-  Ok({ points: pts, radius: chord, })
+  Ok({ points: pts, radius: chord, angle: radius, })
 }
 
 ///|
@@ -765,12 +766,24 @@ impl S2Region for S2PolylineCorridor with fn contains_point(self, p) {
     return false
   }
   if n == 1 {
-    return S1ChordAngle::between_points(p, self.points[0]).length2 <=
-      self.radius.length2
+    return S2Cap::from_center_angle(self.points[0], self.angle).contains_point(
+      p,
+    )
   }
   for i = 0; i < n - 1; i = i + 1 {
-    if point_to_edge_distance(p, self.points[i], self.points[i + 1]).length2 <=
-      self.radius.length2 {
+    let a = self.points[i]
+    let b = self.points[i + 1]
+    if self.radius.length2 == 2.0 {
+      // The minor arc consists of normalized positive combinations of
+      // its endpoints. Both dot products must be negative to exclude it.
+      if hemisphere_side(a, p) >= 0 || hemisphere_side(b, p) >= 0 {
+        return true
+      }
+    } else if self.radius.length2 < min_normal_double {
+      if point_to_edge_distance_radians(p, a, b) <= self.angle.radians {
+        return true
+      }
+    } else if point_to_edge_distance(p, a, b).length2 <= self.radius.length2 {
       return true
     }
   }
@@ -792,23 +805,21 @@ impl S2Region for S2PolylineCorridor with fn contains_cell(self, cell) {
     return true
   }
   if n == 1 {
-    return S2Cap::from_center_chord_angle(self.points[0], self.radius).contains_cell(
+    return S2Cap::from_center_angle(self.points[0], self.angle).contains_cell(
       cell,
     )
   }
   // Sufficient test 1: cell completely inside any waypoint cap.
   for i = 0; i < n; i = i + 1 {
-    if S2Cap::from_center_chord_angle(self.points[i], self.radius).contains_cell(
-        cell,
-      ) {
+    if S2Cap::from_center_angle(self.points[i], self.angle).contains_cell(cell) {
       return true
     }
   }
   // Sufficient test 2: certified cell bounding cap lies entirely within `radius` of a segment.
   let cell_cap = cell.get_cap_bound()
-  let rho = cell_cap.radius.radians()
+  let rho = cell_cap.get_radius().radians
   let rho_hi = rho + 8.0 * DBL_EPSILON * (1.0 + rho)
-  let r_rad = self.radius.radians()
+  let r_rad = self.angle.radians
   let r_lo = Double::max(0.0, r_rad - 4.0 * DBL_EPSILON * (1.0 + r_rad))
   if rho_hi > r_lo {
     return false
@@ -834,7 +845,7 @@ impl S2Region for S2PolylineCorridor with fn may_intersect(self, cell) {
     return false
   }
   if n == 1 {
-    return S2Cap::from_center_chord_angle(self.points[0], self.radius).may_intersect(
+    return S2Cap::from_center_angle(self.points[0], self.angle).may_intersect(
       cell,
     )
   }
@@ -855,7 +866,7 @@ impl S2Region for S2PolylineCorridor with fn get_rect_bound(self) {
     return S2LatLngRect::empty()
   }
   if n == 1 {
-    return S2Cap::from_center_chord_angle(self.points[0], self.radius).get_rect_bound()
+    return S2Cap::from_center_angle(self.points[0], self.angle).get_rect_bound()
   }
   let mut bound = S2LatLngRect::empty()
   for i = 0; i < n - 1; i = i + 1 {
@@ -863,7 +874,7 @@ impl S2Region for S2PolylineCorridor with fn get_rect_bound(self) {
       geodesic_edge_rect_bound(self.points[i], self.points[i + 1]),
     )
   }
-  bound.expanded_by_distance(self.radius.to_angle())
+  bound.expanded_by_distance(self.angle)
 }
 
 ///|

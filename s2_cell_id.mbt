@@ -232,7 +232,7 @@ pub fn S2CellId::from_point(p : S2Point) -> S2CellId {
 ///|
 /// Returns the leaf (level-30) `S2CellId` containing `ll`.
 pub fn S2CellId::from_lat_lng(ll : S2LatLng) -> S2CellId {
-  S2CellId::from_point(ll.to_point())
+  S2CellId::from_point(ll.cell_direction())
 }
 
 // ============================================================================

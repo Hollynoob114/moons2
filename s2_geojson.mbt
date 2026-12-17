@@ -38,9 +38,21 @@ let geojson_tess_tol_rad : Double = GEOJSON_TESSELLATION_TOLERANCE_DEG *
 /// Pre-parse nesting-depth guard skipping JSON string literals to bound parser
 /// depth strictly at `max_depth` before `@json.parse` allocates.
 fn json_exceeds_depth(s : String, max_depth : Int32) -> Bool {
+  json_depth_check(s, max_depth, None).0
+}
+
+///|
+/// Optionally flag a top-level key during the existing depth pass. A top-level
+/// escape may encode the same key. Let the JSON parser resolve it exactly.
+fn json_depth_check(
+  s : String,
+  max_depth : Int32,
+  quoted_key : String?,
+) -> (Bool, Bool) {
   let mut depth = 0
   let mut in_str = false
   let mut escaped = false
+  let mut possible_key = false
   for i = 0; i < s.length(); i = i + 1 {
     let ch = s.code_unit_at(i).to_int()
     if in_str {
@@ -48,15 +60,24 @@ fn json_exceeds_depth(s : String, max_depth : Int32) -> Bool {
         escaped = false
       } else if ch == 92 { // '\'
         escaped = true
+        if depth == 1 {
+          possible_key = true
+        }
       } else if ch == 34 { // '"'
         in_str = false
       }
     } else if ch == 34 { // '"'
       in_str = true
+      if depth == 1 &&
+        !possible_key &&
+        quoted_key is Some(key) &&
+        s[i:].has_prefix(key) {
+        possible_key = true
+      }
     } else if ch == 123 || ch == 91 { // '{' or '['
       depth = depth + 1
       if depth > max_depth {
-        return true
+        return (true, possible_key)
       }
     } else if ch == 125 || ch == 93 { // '}' or ']'
       if depth > 0 {
@@ -64,7 +85,7 @@ fn json_exceeds_depth(s : String, max_depth : Int32) -> Bool {
       }
     }
   }
-  false
+  (false, possible_key)
 }
 
 ///|
@@ -1244,7 +1265,7 @@ fn sample_cap_points(cap : S2Cap, segments : Int32) -> Array[S2Point] {
     segments
   }
   let c = cap.center
-  let r = cap.radius.radians()
+  let r = cap.get_radius().radians
   let cos_r = @math.cos(r)
   let sin_r = @math.sin(r)
   let u = c.ortho()
@@ -1276,7 +1297,7 @@ pub fn cap_to_geojson_json(cap : S2Cap, segments~ : Int32 = 64) -> Json {
   }
   let area_sr = cap.area()
   let center_ll = S2LatLng::from_point(cap.center)
-  let rad = cap.radius.radians()
+  let rad = cap.get_radius().radians
   props["area_sr"] = safe_json_number(area_sr)
   props["area_km2"] = safe_json_number(area_sr * STERADIANS_TO_KM2)
   props["center_lat"] = safe_json_number(center_ll.lat_degrees())

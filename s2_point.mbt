@@ -76,7 +76,17 @@ pub fn S2Point::norm2(self : S2Point) -> Double {
 ///|
 /// Returns the Euclidean norm `sqrt(x^2 + y^2 + z^2)`.
 pub fn S2Point::norm(self : S2Point) -> Double {
-  self.norm2().sqrt()
+  let n2 = self.norm2()
+  if n2 < 1.0e-300 {
+    let m = Double::max(self.x.abs(), Double::max(self.y.abs(), self.z.abs()))
+    if m > 0.0 {
+      let x = self.x / m
+      let y = self.y / m
+      let z = self.z / m
+      return m * (x * x + y * y + z * z).sqrt()
+    }
+  }
+  n2.sqrt()
 }
 
 ///|

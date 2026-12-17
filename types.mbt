@@ -117,6 +117,8 @@ pub(all) struct S2Cell {
 pub(all) struct S2Cap {
   center : S2Point
   radius : S1ChordAngle
+  // The squared chord alone loses the radius for subnormal squares.
+  priv tiny_radians : Double
 }
 
 ///|

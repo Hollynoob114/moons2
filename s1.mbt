@@ -243,6 +243,15 @@ pub fn S1ChordAngle::from_s1_angle(angle : S1Angle) -> S1ChordAngle {
     S1ChordAngle::negative()
   } else if angle.radians == @double.infinity {
     S1ChordAngle::infinity()
+  } else if angle.radians > 0.0 && angle.radians < 1.0e-150 {
+    {
+      length2: Double::max(
+        1UL.reinterpret_as_double(),
+        angle.radians * angle.radians,
+      ),
+    }
+  } else if angle.radians == @math.PI / 2.0 {
+    S1ChordAngle::right()
   } else {
     let clamped = Double::min(@math.PI, angle.radians)
     let len = 2.0 * @math.sin(0.5 * clamped)
@@ -256,7 +265,17 @@ pub fn S1ChordAngle::between_points(x : S2Point, y : S2Point) -> S1ChordAngle {
   let dx = x.x - y.x
   let dy = x.y - y.y
   let dz = x.z - y.z
-  { length2: Double::min(MAX_CHORD_LENGTH2, dx * dx + dy * dy + dz * dz), }
+  let d = dx * dx + dy * dy + dz * dz
+  // Exact orthogonality is independent of rounding in the two unit norms.
+  if d > 1.99 && d < 2.01 && x.dot(y) == 0.0 {
+    return S1ChordAngle::right()
+  }
+  if d == 0.0 && x != y {
+    // Preserve positivity for zero-radius predicates. Recover the actual
+    // angle from the original vectors in point_to_edge_distance_radians.
+    return { length2: 1UL.reinterpret_as_double(), }
+  }
+  { length2: Double::min(MAX_CHORD_LENGTH2, d), }
 }
 
 ///|
@@ -266,6 +285,8 @@ pub fn S1ChordAngle::to_angle(self : S1ChordAngle) -> S1Angle {
     S1Angle::from_radians(-1.0)
   } else if self.is_infinity() {
     S1Angle::infinity()
+  } else if self.length2 == 2.0 {
+    S1Angle::from_radians(@math.PI / 2.0)
   } else {
     S1Angle::from_radians(2.0 * @math.asin(0.5 * self.length2.sqrt()))
   }

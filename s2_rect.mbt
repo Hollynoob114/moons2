@@ -545,9 +545,8 @@ pub fn S2LatLngRect::get_cap_bound(self : S2LatLngRect) -> S2Cap {
     )
     let mid_err = mid_cap.radius.get_s2_point_constructor_max_error() +
       4.0 * DBL_EPSILON * mid_cap.radius.length2
-    mid_cap = {
-      center: mid_cap.center,
-      radius: mid_cap.radius.plus_error(mid_err),
+    if mid_err > 0.0 {
+      mid_cap = chord_cap(mid_cap.center, mid_cap.radius.plus_error(mid_err))
     }
     if mid_cap.height() < pole_cap.height() {
       return mid_cap
