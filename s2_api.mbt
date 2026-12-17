@@ -636,7 +636,7 @@ pub fn api_cover_query(json_request : String) -> String {
         Err(_) => return api_error_json("covering failed")
       }
       let samples : Array[S2Point] = [center]
-      let half_r = 0.5 * cap.radius.radians()
+      let half_r = 0.5 * cap.get_radius().radians
       if half_r > 0.0 && half_r < @math.PI {
         let u = center.ortho()
         let v = center.cross(u).normalize()
@@ -1355,11 +1355,18 @@ fn api_shape_ids_json(ids : Array[Int32]) -> Json {
 }
 
 ///|
+priv enum ShapeAnswer {
+  Region(Json)
+  Closest(Array[S2ClosestEdgeResult], S2ClosestEdgeStats)
+}
+
+///|
 fn api_shape_query_one(
   index : S2ShapeIndex,
   query : Json,
   budget : ShapePolygonBudget,
-) -> Result[Json, String] {
+  trace : EdgeTrace?,
+) -> Result[ShapeAnswer, String] {
   let obj = match query {
     Object(v) => v
     _ => return Err("query must be a JSON object")
@@ -1383,7 +1390,7 @@ fn api_shape_query_one(
       result["type"] = Json::string("contains_point")
       result["shape_ids"] = api_shape_ids_json(ids)
       result["contains"] = Json::boolean(ids.length() > 0)
-      Ok(Json::object(result))
+      Ok(Region(Json::object(result)))
     }
     "intersects_polygon" => {
       guard obj.get("coordinates") is Some(coordinates) else {
@@ -1398,7 +1405,7 @@ fn api_shape_query_one(
       result["type"] = Json::string("intersects_polygon")
       result["shape_ids"] = api_shape_ids_json(ids)
       result["intersects"] = Json::boolean(ids.length() > 0)
-      Ok(Json::object(result))
+      Ok(Region(Json::object(result)))
     }
     "closest_edge" => {
       let point = match api_shape_query_point(obj) {
@@ -1417,49 +1424,105 @@ fn api_shape_query_one(
       if max_distance < 0.0 || max_distance > @math.PI {
         return Err("max_distance_radians must be in [0, pi]")
       }
-      let results = match
-        S2ClosestEdgeQuery::new(index).find_closest(
-          point,
-          max_results~,
-          max_distance_radians=max_distance,
+      match
+        S2ClosestEdgeQuery::new(index).run_closest(
+          point, max_results, max_distance, trace,
         ) {
-        Ok(v) => v
-        Err(_) => return Err("closest_edge query failed")
+        Ok((hits, stats)) => Ok(Closest(hits, stats))
+        Err(_) => Err("closest_edge query failed")
       }
-      let items : Array[Json] = []
-      for i = 0; i < results.length(); i = i + 1 {
-        let item = results[i]
-        let row : Map[String, Json] = Map([])
-        row["shape_id"] = Json::number(item.shape_id().to_double())
-        row["edge_id"] = Json::number(item.edge_id().to_double())
-        row["distance_radians"] = Json::number(item.distance_radians())
-        items.push(Json::object(row))
-      }
-      let result : Map[String, Json] = Map([])
-      result["type"] = Json::string("closest_edge")
-      result["results"] = Json::array(items)
-      Ok(Json::object(result))
     }
     _ => Err("unsupported query.type")
   }
 }
 
 ///|
+/// A decimal just above 2048 or below 1 can round to a valid Double.
+/// After the ordinary range check, ensure the last nonzero digit lies
+/// before the decimal point after shifting by the (possibly huge) exponent.
+fn integral_trace_budget(raw : String) -> Bool {
+  let mut digits = 0
+  let mut decimal = -1
+  let mut last = 0
+  let mut exponent = 0
+  let mut sign = 1
+  let mut in_exp = false
+  for c in raw {
+    match c {
+      '.' => decimal = digits
+      'e' | 'E' => in_exp = true
+      '-' => sign = -1
+      '+' => ()
+      _ =>
+        if in_exp {
+          if exponent <= MAX_GEOJSON_BYTES {
+            exponent = 10 * exponent + c.to_int() - '0'.to_int()
+          }
+        } else {
+          digits += 1
+          if c != '0' {
+            last = digits
+          }
+        }
+    }
+  }
+  last <= (if decimal < 0 { digits } else { decimal }) + sign * exponent
+}
+
+///|
 /// Batch shape-index API. Coordinates use RFC 7946 order `[lng, lat]`.
 pub fn api_shape_query(json_request : String) -> String {
-  if json_request.length() > MAX_GEOJSON_BYTES ||
-    json_exceeds_depth(json_request, MAX_GEOJSON_NESTING_DEPTH) {
+  let (too_deep, preserve) = if json_request.length() > MAX_GEOJSON_BYTES {
+    (true, false)
+  } else {
+    json_depth_check(
+      json_request,
+      MAX_GEOJSON_NESTING_DEPTH,
+      Some("\"max_trace_events\""),
+    )
+  }
+  if too_deep {
     return api_error_json(
       "shape query exceeds resource budget",
       error_code="ResourceLimit",
     )
   }
-  let root = @json.parse(json_request) catch {
+  let root = @json.parse(json_request, preserve_number_repr=preserve) catch {
     _ => return api_error_json("invalid JSON request")
   }
   let obj = match root {
     Object(v) => v
     _ => return api_error_json("request must be a JSON object")
+  }
+  let include_stats = match req_bool_strict(obj, "include_stats", false) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e, error_code="InvalidInput")
+  }
+  let include_trace = match req_bool_strict(obj, "include_trace", false) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e, error_code="InvalidInput")
+  }
+  let cap = match req_int_strict(obj, "max_trace_events", 512, 1, 2048) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e, error_code="InvalidInput")
+  }
+  if obj.get("max_trace_events") is Some(Number(_, repr=Some(raw))) &&
+    !integral_trace_budget(raw) {
+    return api_error_json(
+      "field 'max_trace_events' must be an integer",
+      error_code="InvalidInput",
+    )
+  }
+  // Validate the trace contract before general query-count and geometry
+  // budgets, including a missing/non-array batch and more than 256 queries.
+  if include_trace {
+    guard obj.get("queries") is Some(Array([Object(q)])) &&
+      q.get("type") is Some(String("closest_edge")) else {
+      return api_error_json(
+        "include_trace requires exactly one closest_edge query",
+        error_code="InvalidInput",
+      )
+    }
   }
   let cell_level = match
     req_int_strict(obj, "cell_level", 12, 0, MAX_CELL_LEVEL) {
@@ -1468,6 +1531,10 @@ pub fn api_shape_query(json_request : String) -> String {
   }
   let max_cells_per_shape = match
     req_int_strict(obj, "max_cells_per_shape", 32, 1, 256) {
+    Ok(v) => v
+    Err(e) => return api_error_json(e)
+  }
+  let adaptive = match req_bool_strict(obj, "adaptive", true) {
     Ok(v) => v
     Err(e) => return api_error_json(e)
   }
@@ -1502,7 +1569,12 @@ pub fn api_shape_query(json_request : String) -> String {
     }
   }
   let index = match
-    S2ShapeIndex::from_shapes(shapes, cell_level~, max_cells_per_shape~) {
+    S2ShapeIndex::from_shapes(
+      shapes,
+      cell_level~,
+      max_cells_per_shape~,
+      adaptive~,
+    ) {
     Ok(v) => v
     Err(ResourceLimit) =>
       return api_error_json(
@@ -1511,18 +1583,14 @@ pub fn api_shape_query(json_request : String) -> String {
       )
     Err(_) => return api_error_json("failed to build shape index")
   }
-  let query_results : Array[Json] = []
+  let trace = if include_trace { Some(EdgeTrace::new(cap)) } else { None }
+  let answers : Array[ShapeAnswer] = []
   for i = 0; i < queries_json.length(); i = i + 1 {
-    match api_shape_query_one(index, queries_json[i], budget) {
-      Ok(v) => query_results.push(v)
+    match api_shape_query_one(index, queries_json[i], budget, trace) {
+      Ok(v) => answers.push(v)
       Err(e) =>
         return shape_request_error(budget, "query[" + i.to_string() + "]: " + e)
     }
   }
-  let response : Map[String, Json] = Map([])
-  response["ok"] = Json::boolean(true)
-  response["cell_level"] = Json::number(cell_level.to_double())
-  response["shape_count"] = Json::number(index.shape_count().to_double())
-  response["queries"] = Json::array(query_results)
-  Json::object(response).stringify()
+  render_shape_response(index, answers, include_stats, trace)
 }

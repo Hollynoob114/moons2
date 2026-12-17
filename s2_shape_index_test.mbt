@@ -61,3 +61,53 @@ test "@moons2.S2ShapeIndex rejects invalid configuration and polyline points" {
     _ => fail("unexpected result")
   }
 }
+
+///|
+test "antipodal point, degenerate and distant edges retain exact cutoff and tie order" {
+  let q = shape_test_point(0.0, 0.0)
+  let anti = shape_test_point(0.0, 180.0)
+  let far = shape_test_point(0.0, 179.9999999)
+  let near = shape_test_point(0.0, 179.9999995)
+  let limit = 3.14159264922647
+  let d = q.angle(near)
+  assert_true((d - 3.141592644863147).abs() < 1.0e-15)
+  assert_true(d < limit && limit < q.angle(far))
+  // One representable step below the returned angle must exclude it.
+  let below = (d.reinterpret_as_uint64() - 1UL).reinterpret_as_double()
+  for (a, b) in [(near, near), (near, far), (far, near), (anti, near)] {
+    assert_eq(@moons2.point_to_edge_distance_radians(q, a, b), d)
+  }
+  let shapes = [
+    @moons2.S2Shape::point(anti),
+    @moons2.S2Shape::point(near),
+    @moons2.S2Shape::polyline([anti, far, near, far]).unwrap(),
+    @moons2.S2Shape::polyline([near, near]).unwrap(),
+    @moons2.S2Shape::point(shape_test_point(0.0, -179.9999995)),
+  ]
+  for level in [0, 12, 20, 30] {
+    let index = @moons2.S2ShapeIndex::from_shapes(shapes, cell_level=level).unwrap()
+    let query = @moons2.S2ClosestEdgeQuery::new(index)
+    let winner = query.find_closest(q).unwrap()[0]
+    assert_eq(
+      (winner.shape_id(), winner.edge_id(), winner.distance_radians()),
+      (1, 0, d),
+    )
+    let ties = [(1, 0), (2, 1), (2, 2), (3, 0), (4, 0)]
+    for cutoff in [limit, d] {
+      let hits = query
+        .find_closest(q, max_results=7, max_distance_radians=cutoff)
+        .unwrap()
+      assert_eq(hits.map(h => (h.shape_id(), h.edge_id())), ties)
+      assert_true(hits.all(h => h.distance_radians() == d))
+    }
+    assert_eq(query.find_closest(q, max_distance_radians=below).unwrap(), [])
+    let all = query.find_closest(q, max_results=7).unwrap()
+    assert_eq(
+      all.map(h => (h.shape_id(), h.edge_id())),
+      ties + [(2, 0), (0, 0)],
+    )
+    assert_eq(all[5].distance_radians(), q.angle(far))
+    assert_eq(all[6].distance_radians(), q.angle(anti))
+    assert_true(query.find_closest(q, max_distance_radians=3.15) is Err(_))
+  }
+}

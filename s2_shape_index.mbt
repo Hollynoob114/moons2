@@ -2,7 +2,8 @@
 /// Batch spatial index and query primitives for points, polylines, and polygons.
 ///
 /// Direct covers and strict descendants are stored separately. Only a region
-/// covering a whole subtree needs its descendant list.
+/// covering a whole subtree needs its descendant list. The optional edge
+/// forest accelerates closest-edge queries independently of these covers.
 
 ///|
 #derive(Eq, Debug)
@@ -53,6 +54,9 @@ pub struct S2ShapeIndex {
   descendant_buckets : Map[S2CellId, Array[Int32]]
   cell_level : Int32
   max_cells_per_shape : Int32
+  priv nearest : EdgeForest?
+  // Extra point contacts are visible only to closed region queries.
+  priv contacts : Map[S2CellId, Array[Array[Int32]]]
 }
 
 ///|
@@ -184,10 +188,86 @@ fn shape_contains_point(
 }
 
 ///|
-fn shape_cell_cover(
+/// Each contact bucket is shared by all its ancestors. Growing a dense
+/// boundary bucket adds one ID, not another ID at every level.
+fn S2ShapeIndex::record_contact(
+  self : S2ShapeIndex,
+  other : S2CellId,
+  id : Int32,
+) -> Unit {
+  if self.contacts.get(other) is Some(buckets) {
+    buckets[0].push(id)
+  } else {
+    let bucket = [id]
+    for level = self.cell_level; level >= 0; level = level - 1 {
+      self.contacts.get_or_init(other.parent(level), () => []).push(bucket)
+    }
+  }
+}
+
+///|
+/// No halo of neighboring buckets for interior points. Test the same UV
+/// bounds as S2Cell::contains_point. At face seams use the neighboring
+/// frame too, since its UV division can round differently.
+fn S2ShapeIndex::point_owner(self : S2ShapeIndex, p : S2Point) -> S2CellId {
+  let f = xyz_to_face_uv(p)
+  let i = st_to_ij(uv_to_st(f.u))
+  let j = st_to_ij(uv_to_st(f.v))
+  let level = self.cell_level
+  let owner = S2CellId::from_face_ij(f.face, i, j).parent(level)
+  let size = S2CellId::size_ij_for_level(level)
+  let ix = i & -size
+  let iy = j & -size
+  let eps = 5.0 / 3.0 * DBL_EPSILON
+  let id = self.shapes.length()
+  if f.u.abs() >= 1.0 - 8.0 * DBL_EPSILON ||
+    f.v.abs() >= 1.0 - 8.0 * DBL_EPSILON {
+    for other in owner.all_neighbors(level) {
+      if S2Cell::from_id(other).contains_point(p) {
+        self.record_contact(other, id)
+      }
+    }
+    return owner
+  }
+  let dx = if f.u <= st_to_uv(ij_to_st_min(ix)) + eps {
+    -size
+  } else if f.u >= st_to_uv(ij_to_st_min(ix + size)) - eps {
+    size
+  } else {
+    0
+  }
+  let dy = if f.v <= st_to_uv(ij_to_st_min(iy)) + eps {
+    -size
+  } else if f.v >= st_to_uv(ij_to_st_min(iy + size)) - eps {
+    size
+  } else {
+    0
+  }
+  if dx != 0 {
+    self.record_contact(
+      S2CellId::from_face_ij(f.face, ix + dx, iy).parent(level),
+      id,
+    )
+  }
+  if dy != 0 {
+    self.record_contact(
+      S2CellId::from_face_ij(f.face, ix, iy + dy).parent(level),
+      id,
+    )
+    if dx != 0 {
+      self.record_contact(
+        S2CellId::from_face_ij(f.face, ix + dx, iy + dy).parent(level),
+        id,
+      )
+    }
+  }
+  owner
+}
+
+///|
+fn S2ShapeIndex::shape_cell_cover(
+  self : S2ShapeIndex,
   shape : S2Shape,
-  cell_level : Int32,
-  max_cells : Int32,
 ) -> Result[Array[S2CellId], S2Error] {
   match shape {
     PointShape(p) => {
@@ -197,14 +277,18 @@ fn shape_cell_cover(
       if !p.is_unit() {
         return Err(NonUnitVector)
       }
-      Ok([S2CellId::from_point(p).parent(cell_level)])
+      Ok([self.point_owner(p)])
     }
     PolylineShape(_) | PolygonShape(_) => {
       // One shared cell budget across all segments, including disjoint
       // portions on different faces. Each refinement clips individual arcs.
       let coverer = match
         S2RegionCoverer::new(
-          CovererOptions::default(min_level=0, max_level=cell_level, max_cells~),
+          CovererOptions::default(
+            min_level=0,
+            max_level=self.cell_level,
+            max_cells=self.max_cells_per_shape,
+          ),
         ) {
         Ok(v) => v
         Err(e) => return Err(e)
@@ -215,9 +299,12 @@ fn shape_cell_cover(
 }
 
 ///|
+/// Build a live index. Level and cell budget always govern the S2 covers.
+/// Use adaptive=false to search those same covers for closest edges too.
 pub fn S2ShapeIndex::new(
   cell_level~ : Int32 = 12,
   max_cells_per_shape~ : Int32 = 32,
+  adaptive~ : Bool = true,
 ) -> Result[S2ShapeIndex, S2Error] {
   if cell_level < 0 || cell_level > MAX_CELL_LEVEL || max_cells_per_shape < 1 {
     return Err(InvalidCovererOptions)
@@ -227,8 +314,14 @@ pub fn S2ShapeIndex::new(
     shape_cells: [],
     covering_buckets: Map([]),
     descendant_buckets: Map([]),
+    contacts: Map([]),
     cell_level,
     max_cells_per_shape,
+    nearest: if adaptive {
+      Some(EdgeForest::new())
+    } else {
+      None
+    },
   })
 }
 
@@ -253,14 +346,28 @@ pub fn S2ShapeIndex::add(
   self : S2ShapeIndex,
   shape : S2Shape,
 ) -> Result[Unit, S2Error] {
-  let cells = match
-    shape_cell_cover(shape, self.cell_level, self.max_cells_per_shape) {
+  self.insert_shape(shape, false)
+}
+
+///|
+fn S2ShapeIndex::insert_shape(
+  self : S2ShapeIndex,
+  shape : S2Shape,
+  batch : Bool,
+) -> Result[Unit, S2Error] {
+  let cells = match self.shape_cell_cover(shape) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
   let shape_id = self.shapes.length()
   self.shapes.push(shape)
   self.shape_cells.push(cells)
+  if self.nearest is Some(tree) {
+    tree.append_shape(shape_id, shape)
+    if !batch {
+      tree.seal(false)
+    }
+  }
   for cell in cells {
     ignore(register_shape_id(self.covering_buckets, cell, shape_id))
     for level = cell.level() - 1; level >= 0; level = level - 1 {
@@ -277,20 +384,27 @@ pub fn S2ShapeIndex::add(
 }
 
 ///|
+/// Build the nearest-edge tree once after validating all shape covers.
+/// Later additions are visible to existing query objects.
 pub fn S2ShapeIndex::from_shapes(
   shapes : Array[S2Shape],
   cell_level~ : Int32 = 12,
   max_cells_per_shape~ : Int32 = 32,
+  adaptive~ : Bool = true,
 ) -> Result[S2ShapeIndex, S2Error] {
-  let index = match S2ShapeIndex::new(cell_level~, max_cells_per_shape~) {
+  let index = match
+    S2ShapeIndex::new(cell_level~, max_cells_per_shape~, adaptive~) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
   for i = 0; i < shapes.length(); i = i + 1 {
-    match index.add(shapes[i]) {
+    match index.insert_shape(shapes[i], true) {
       Ok(_) => ()
       Err(e) => return Err(e)
     }
+  }
+  if index.nearest is Some(tree) {
+    tree.seal(true)
   }
   Ok(index)
 }
@@ -389,6 +503,18 @@ pub fn[R : S2Region] S2ShapeIndex::candidate_shape_ids(
     let cell = covering[i]
     collect_covering_ancestors(self, cell, seen)
     collect_bucket(self.descendant_buckets.get(cell), seen)
+    if !self.contacts.is_empty() {
+      let key = if cell.level() > self.cell_level {
+        cell.parent(self.cell_level)
+      } else {
+        cell
+      }
+      if self.contacts.get(key) is Some(buckets) {
+        for bucket in buckets {
+          collect_bucket(Some(bucket), seen)
+        }
+      }
+    }
   }
   seen_to_ids(seen)
 }
@@ -674,6 +800,7 @@ fn search_closest(
   target : S2Point,
   k : Int32,
   limit : Double,
+  work~ : EdgeWork = EdgeWork::new(),
 ) -> (Array[S2ClosestEdgeResult], Int32) {
   // Core queues are max-heaps. The frontier's negated squared chord puts
   // the closest cell first. The result heap exposes the worst current hit.
@@ -682,11 +809,11 @@ fn search_closest(
   let best : @priority_queue.PriorityQueue[(Double, Int32, Int32)] = @priority_queue.PriorityQueue([],
   )
   let visited : Map[Int32, Unit] = Map([])
-  // Compare bounds in squared chord space so rounding near pi cannot
-  // amplify angular errors. Never discard a tie on the distance cutoff.
+  // Only the frontier uses squared chords. A bound rounded to 4 admits
+  // every cell. The rounding allowance never enters ranking or filtering.
   fn upper_bound(distance : Double) -> Double {
-    S1ChordAngle::from_s1_angle(S1Angle::from_radians(distance)).length2 +
-    64.0 * DBL_EPSILON
+    let chord = S1ChordAngle::from_s1_angle(S1Angle::from_radians(distance))
+    Double::min(MAX_CHORD_LENGTH2, chord.length2 + 64.0 * DBL_EPSILON)
   }
   let mut bound = upper_bound(limit)
   fn enqueue(id : S2CellId) -> Unit {
@@ -695,6 +822,14 @@ fn search_closest(
       let lower = S2Cell::from_id(id).get_distance_to_point(target).length2
       if lower <= bound {
         frontier.push((-lower, id))
+        if work.trace is Some(t) {
+          t.step("queue_child", -1, lower, bound, cell=Some(id))
+        }
+      } else {
+        work.pruned += 1
+        if work.trace is Some(t) {
+          t.step("prune_node", -1, lower, bound, cell=Some(id), pruned=1)
+        }
       }
     }
   }
@@ -703,9 +838,28 @@ fn search_closest(
   }
   while frontier.pop() is Some((negative_lower, id)) {
     if -negative_lower > bound {
+      // The top is already too far. The entire remaining frontier is
+      // rejected here, without popping or pretending to visit those cells.
+      let count = frontier.length() + 1
+      work.pruned += count
+      if work.trace is Some(t) {
+        t.step(
+          "prune_node",
+          -1,
+          -negative_lower,
+          bound,
+          cell=Some(id),
+          pruned=count,
+        )
+      }
       break
     }
+    work.nodes += 1
+    if work.trace is Some(t) {
+      t.step("enter_node", -1, -negative_lower, bound, cell=Some(id))
+    }
     if index.covering_buckets.get(id) is Some(ids) {
+      let before = work.edges
       for shape_id in ids {
         if visited.contains(shape_id) {
           continue
@@ -715,9 +869,10 @@ fn search_closest(
         visited[shape_id] = ()
         let shape = index.shapes[shape_id]
         let n = shape.num_edges()
+        work.edges += n
         for edge_id = 0; edge_id < n; edge_id = edge_id + 1 {
           let (a, b) = shape.edge(edge_id)
-          let distance = point_to_edge_distance(target, a, b).radians()
+          let distance = point_to_edge_distance_radians(target, a, b)
           if distance > limit {
             continue
           }
@@ -732,7 +887,20 @@ fn search_closest(
           if best.length() == k {
             bound = upper_bound(best.peek().unwrap().0)
           }
+          if work.trace is Some(t) {
+            t.accepted(item, bound)
+          }
         }
+      }
+      if work.trace is Some(t) {
+        t.step(
+          "test_leaf",
+          -1,
+          -negative_lower,
+          bound,
+          cell=Some(id),
+          edges=work.edges - before,
+        )
       }
     }
     if index.descendant_buckets.contains(id) {
@@ -756,14 +924,55 @@ pub fn S2ClosestEdgeQuery::find_closest(
   max_results~ : Int32 = 1,
   max_distance_radians~ : Double = @math.PI,
 ) -> Result[Array[S2ClosestEdgeResult], S2Error] {
+  match
+    self.find_closest_with_stats(target, max_results~, max_distance_radians~) {
+    Ok((hits, _)) => Ok(hits)
+    Err(e) => Err(e)
+  }
+}
+
+///|
+/// Run the same query and return per-call traversal counters alongside its hits.
+pub fn S2ClosestEdgeQuery::find_closest_with_stats(
+  self : S2ClosestEdgeQuery,
+  target : S2Point,
+  max_results~ : Int32 = 1,
+  max_distance_radians~ : Double = @math.PI,
+) -> Result[(Array[S2ClosestEdgeResult], S2ClosestEdgeStats), S2Error] {
+  self.run_closest(target, max_results, max_distance_radians, None)
+}
+
+///|
+fn S2ClosestEdgeQuery::run_closest(
+  self : S2ClosestEdgeQuery,
+  target : S2Point,
+  max_results : Int32,
+  max_distance_radians : Double,
+  trace : EdgeTrace?,
+) -> Result[(Array[S2ClosestEdgeResult], S2ClosestEdgeStats), S2Error] {
   if !target.is_finite() ||
     !target.is_unit() ||
     max_results < 1 ||
     !max_distance_radians.is_finite() ||
-    max_distance_radians < 0.0 {
+    max_distance_radians < 0.0 ||
+    max_distance_radians > @math.PI {
     return Err(InvalidCoordinates)
   }
-  Ok(search_closest(self.index, target, max_results, max_distance_radians).0)
+  let work = EdgeWork::new(trace~)
+  match self.index.nearest {
+    None => {
+      let hits = search_closest(
+          self.index,
+          target,
+          max_results,
+          max_distance_radians,
+          work~,
+        ).0
+      Ok((hits, work.stats("fixed", 0, 0)))
+    }
+    Some(tree) =>
+      Ok(tree.closest(target, max_results, max_distance_radians, work))
+  }
 }
 
 ///|

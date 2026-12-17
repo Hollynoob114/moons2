@@ -198,7 +198,15 @@ test "closest agrees with an exhaustive edge sort for mixed levels, ties and inc
       for id, shape in shapes {
         for edge = 0; edge < shape.num_edges(); edge = edge + 1 {
           let (a, b) = shape.edge(edge)
-          brute.push((point_to_edge_distance(target, a, b).radians(), id, edge))
+          let chord = point_to_edge_distance(target, a, b)
+          // For obtuse distances the chord loses precision. Recompute both
+          // endpoint angles independently of the indexed query.
+          let distance = if chord.length2 > 2.0 {
+            Double::min(target.angle(a), target.angle(b))
+          } else {
+            chord.radians()
+          }
+          brute.push((distance, id, edge))
         }
       }
       brute.sort()

@@ -153,6 +153,8 @@ pub fn parse_geojson_polygon_with_limit(String, max_bytes? : Int32, max_loops? :
 
 pub fn point_to_edge_distance(S2Point, S2Point, S2Point) -> S1ChordAngle
 
+pub fn point_to_edge_distance_radians(S2Point, S2Point, S2Point) -> Double
+
 pub fn polygon_to_geojson(S2Polygon) -> String
 
 pub fn polygon_to_geojson_json(S2Polygon) -> @json.Json
@@ -363,6 +365,7 @@ pub fn S1Interval::union(Self, Self) -> Self
 pub(all) struct S2Cap {
   center : S2Point
   radius : S1ChordAngle
+  // private fields
 }
 pub fn S2Cap::add_cap(Self, Self) -> Self
 pub fn S2Cap::add_point(Self, S2Point) -> Self
@@ -542,6 +545,7 @@ pub struct S2ClosestEdgeQuery {
   index : S2ShapeIndex
 }
 pub fn S2ClosestEdgeQuery::find_closest(Self, S2Point, max_results? : Int32, max_distance_radians? : Double) -> Result[Array[S2ClosestEdgeResult], S2Error]
+pub fn S2ClosestEdgeQuery::find_closest_with_stats(Self, S2Point, max_results? : Int32, max_distance_radians? : Double) -> Result[(Array[S2ClosestEdgeResult], S2ClosestEdgeStats), S2Error]
 pub fn S2ClosestEdgeQuery::new(S2ShapeIndex) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -553,6 +557,16 @@ pub struct S2ClosestEdgeResult {
 pub fn S2ClosestEdgeResult::distance_radians(Self) -> Double
 pub fn S2ClosestEdgeResult::edge_id(Self) -> Int32
 pub fn S2ClosestEdgeResult::shape_id(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct S2ClosestEdgeStats {
+  mode : String
+  splits : Int32
+  max_leaf_blocks : Int32
+  nodes_visited : Int32
+  edges_tested : Int32
+  subtrees_pruned : Int32
+}
 
 pub struct S2ContainsPointQuery {
   index : S2ShapeIndex
@@ -784,13 +798,14 @@ pub struct S2ShapeIndex {
   descendant_buckets : Map[S2CellId, Array[Int32]]
   cell_level : Int32
   max_cells_per_shape : Int32
+  // private fields
 }
 pub fn S2ShapeIndex::add(Self, S2Shape) -> Result[Unit, S2Error]
 pub fn[R : S2Region] S2ShapeIndex::candidate_shape_ids(Self, R) -> Array[Int32]
 pub fn S2ShapeIndex::candidate_shape_ids_for_point(Self, S2Point) -> Array[Int32]
 pub fn S2ShapeIndex::cell_level(Self) -> Int32
-pub fn S2ShapeIndex::from_shapes(Array[S2Shape], cell_level? : Int32, max_cells_per_shape? : Int32) -> Result[Self, S2Error]
-pub fn S2ShapeIndex::new(cell_level? : Int32, max_cells_per_shape? : Int32) -> Result[Self, S2Error]
+pub fn S2ShapeIndex::from_shapes(Array[S2Shape], cell_level? : Int32, max_cells_per_shape? : Int32, adaptive? : Bool) -> Result[Self, S2Error]
+pub fn S2ShapeIndex::new(cell_level? : Int32, max_cells_per_shape? : Int32, adaptive? : Bool) -> Result[Self, S2Error]
 pub fn S2ShapeIndex::shape(Self, Int32) -> S2Shape?
 pub fn S2ShapeIndex::shape_count(Self) -> Int32
 
