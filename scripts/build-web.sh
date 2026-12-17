@@ -70,7 +70,8 @@ STAGE_JS="$STAGE_DIR/moons2.js"
 
 cp "$WASM_SRC" "$STAGE_WASM"
 tr -d '\r' < "$HEADER_TEMPLATE" > "$STAGE_JS"
-cat "$JS_SRC" >> "$STAGE_JS"
+node "$SCRIPT_DIR/normalize-bridge.mjs" "$JS_SRC" "$STAGE_DIR/normalized.js"
+cat "$STAGE_DIR/normalized.js" >> "$STAGE_JS"
 
 # Validate WASM magic bytes, @generated + upstream BSD/Apache header (LF, no BOM), and live ABI on both targets.
 node --input-type=module - "$STAGE_WASM" "$STAGE_JS" "$HEADER_TEMPLATE" <<'EOF'

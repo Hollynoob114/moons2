@@ -86,7 +86,10 @@ try {
   if (-not $jsHeader.EndsWith("`n", [System.StringComparison]::Ordinal)) {
     $jsHeader += "`n"
   }
-  $jsBody = [System.IO.File]::ReadAllText($jsSrc, [System.Text.Encoding]::UTF8)
+  $normalizedJs = Join-Path $stageDir "normalized.js"
+  node (Join-Path $scriptDir "normalize-bridge.mjs") $jsSrc $normalizedJs
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $jsBody = [System.IO.File]::ReadAllText($normalizedJs, [System.Text.Encoding]::UTF8)
   if ($jsBody.Length -gt 0 -and $jsBody[0] -eq [char]0xFEFF) {
     $jsBody = $jsBody.Substring(1)
   }

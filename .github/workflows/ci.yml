@@ -230,6 +230,9 @@ jobs:
           node --check scripts/trace-cases.mjs
           node --check scripts/bench-trace.mjs
 
+      - name: Verify JS literal normalization across compiler hosts
+        run: node scripts/test-normalize-bridge.mjs
+
       - name: Verify independent answers, recorded CSV and live index queries
         run: |
           node scripts/indexbench/reference.mjs
