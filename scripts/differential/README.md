@@ -1,0 +1,101 @@
+# M2 offline reference corpus
+
+Run `moon test scripts/differential --target wasm-gc --release` from the
+repository root, or use the normal full suite on each target. The generated
+MoonBit test data is checked in. Neither Python nor the network is used by
+the tests. The module contains no runtime dependencies on these tools.
+
+## Rebuild
+
+Use CPython 3.13.9 on Windows x64 with
+[s2sphere 0.2.5](https://pypi.org/project/s2sphere/0.2.5/) and future 1.0.0
+in an isolated environment. With those wheels already available, all commands
+can run offline.
+
+```sh
+python -m pip install --no-index --find-links /path/to/wheels s2sphere==0.2.5 future==1.0.0
+python -B scripts/differential/generate.py --check
+# Only to intentionally regenerate the checked-in file
+python -B scripts/differential/generate.py
+```
+
+The generator never imports or runs MoonS2. Reference data has LF endings.
+The checked-in file SHA-256 is
+`e9384cacf022b852555b23b5b5fcdc1c8750939d15ee8fc864e78529b6223e81`.
+Changing Python's math library can change the last bits. Investigate a failed
+byte comparison before accepting a regenerated file. The frozen data uses
+binary64 hex for the five cell input scalars to eliminate decimal parser drift.
+
+## What a row means
+
+* **Cells** — latitude, longitude, level, x, y, z, token, possible alternate
+  token or `-`, four ordered edge tokens, then sorted unique all-neighbor
+  tokens. Seed 1217 interleaves 2,200 uniform degree pairs and levels.
+  The next 462 rows use the review's 7 × 11 × 6 grid, including the poles,
+  ±180° and face seams. Each of the 2,662 rows counts once. The oracle uses
+  s2sphere's point projection, parent and neighbor functions. Given the
+  frozen XYZ there is zero token tolerance, including at ties. This also
+  fixes the cell whose neighbors are checked. For the degree path the
+  Euclidean XYZ residual must be at most 2e-15. Only grid rows where the two
+  dominant absolute components differ by at most 2^-52 may additionally
+  select the incident face obtained by moving the other component one
+  binary64 step past the largest. No arbitrary adjacent-cell tolerance.
+  At (45°, 0°), level 0, the frozen x and z are both
+  `3fe6a09e667f3bcd`. The reference token is `5`, the bracketed alternative
+  is `1`. This is a reproducible rounding case. Different libm implementations
+  need not select the same number of alternate IDs. On the same runtime,
+  `from_lat_lng(ll)` and `from_point(ll.to_point())` must agree at L30.
+* **Cube corners** — [integer grid tests](grid_test.mbt) independently
+  rotate and encode Hilbert coordinates. At each of the four vertices
+  enumerate incident face grids. Two consecutive shared vertices identify
+  the ordered edge neighbor. Union the vertex sets for all neighbors.
+  The eight signed corners, three binary64 magnitudes around 1 for each
+  of x and y and 31 levels give 2,232 checks. At (1,1,1) L30, cell
+  `4000000000000001` has seven neighbors. s2sphere 0.2.5 incorrectly adds
+  `3ffffffffffffff7`. See the [upstream projection clamp](https://github.com/google/s2geometry/blob/v0.12.0/src/s2/s2cell_id.cc#L440-L456).
+  Use the grid for high-level corner neighbors when expanding the corpus.
+* **Polygons** — area in steradians, two four-vertex rings as latitude and
+  longitude pairs, then repeated (latitude, longitude, membership, leaf token).
+  The first case transcribes the two rectangles and five labeled points from
+  [Google S2 v0.12.0, s2polygon_test.cc, lines 2130–2167](https://github.com/google/s2geometry/blob/v0.12.0/src/s2/s2polygon_test.cc#L2130-L2167)
+  (Google, Apache-2.0). The hole comes first. For 15 more cases, the inverse
+  gnomonic chart projects centered squares to great-circle polygons. On the
+  chart the integer condition `2 < max(abs(x),abs(y)) < 7` gives exact
+  membership. No probe lies on a boundary. Both polar regions and the
+  antimeridian are included. Independent s2sphere triangle areas are summed
+  per convex ring and subtracted. The centered chart cases also require
+  agreement within 1e-14 sr with the rectangular solid angle
+  `4 atan2(t², sqrt(1+2t²))` per square of half-width t at unit distance,
+  differenced for the hole. MoonS2 must match within 2e-14 sr absolute.
+  All 305 classifications are exact. The independent leaf tokens also
+  test exterior and interior polygon covers at the probes.
+  [Cell-level checks](rectangle_test.mbt) independently partition the six
+  faces using Hilbert intervals, reconstruct quadrilateral vertices on an
+  integer grid and test inward half-spaces. Every exterior gap must be
+  separated from the shell or contained in the hole. Interior cells must
+  be inside the shell and separated from the hole. Exterior cells cannot
+  lie wholly in the hole or be separated from the shell. Positive proofs
+  of separation and strict containment require a dot-product margin above
+  1e-13 for these fixtures. They each admit nonempty interior covers.
+* **Caps** — center latitude and longitude, angular radius in degrees,
+  minimum level, maximum level, level step, budget, hit count H, then H
+  intersecting finest-level tokens followed by the allowable interior
+  tokens at all permitted levels. Starting from six faces, the generator
+  prunes subtrees with s2sphere `Cap.may_intersect` and tests `Cap.contains`.
+  The exterior union must cover every finest-level hit and each output
+  cell must contain a hit. Every interior cell must belong to the allowed
+  set. Both outputs must be valid, sorted, disjoint and respect the level
+  constraints. For excess exterior cells, distinct minimum-level ancestors
+  are required. Reject every group of `4^level_mod` siblings whose common
+  parent is on the allowed level sequence. See [IsCanonical](https://github.com/google/s2geometry/blob/v0.12.0/src/s2/s2region_coverer.h#L210-L224).
+  In addition to the original 18 cases, six caps each get two budgets
+  (min 2, max 5, step 2, budget 1 and min 3, max 5, step 1, budget 2).
+  Both require excess exterior cells. In the first case L4 is the last
+  allowed level and L5 hits still constrain the union. No exact covering
+  list, interior count or optimization heuristic is pinned.
+
+Google S2's published classifications are static fixtures. Its C++ library
+was not executed locally. The analytic chart argument
+applies to the constructed squares. The cap check exhausts level 5 with
+subtree pruning. The cell-level polygon argument is restricted to the
+strictly nested convex fixtures. It does not cover arbitrary concave rings.
