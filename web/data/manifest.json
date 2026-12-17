@@ -1,0 +1,29 @@
+{
+  "version": "M2.5",
+  "archive_date": "2026-12-17",
+  "generated_from": "docs/m25-index.csv and docs/m25-small.csv (byte-identical read-only copies)",
+  "sync_command": "Copy-Item -Force docs/m25-index.csv, docs/m25-small.csv web/data/ ; verify SHA-256 against docs/M2.5.md",
+  "environment": {
+    "os": "Windows 11 x64 10.0.22631",
+    "cpu": "AMD Ryzen 9 7940H",
+    "node": "v24.19.0",
+    "moon": "0.1.20261126",
+    "moonc": "1.0.0-rc1+3c0520448",
+    "native_compiler": "MSVC 14.44.35207 / Windows SDK 10.0.26100.0",
+    "queries_per_row": 32,
+    "verified_answers": 11424,
+    "max_angular_error_rad": "8.47e-16"
+  },
+  "files": {
+    "m25-index.csv": {
+      "source": "docs/m25-index.csv",
+      "rows": 357,
+      "sha256": "8cb0b48c3c414562b477721e81388a69ba1fc2ad14991a677092933eb0477f11"
+    },
+    "m25-small.csv": {
+      "source": "docs/m25-small.csv",
+      "rows": 72,
+      "sha256": "6abe962d37e2f9a8ae328b0d09340a841bf72502bc264edd9bb7fa58c033cd54"
+    }
+  }
+}

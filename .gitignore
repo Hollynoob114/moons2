@@ -6,3 +6,4 @@ target/
 .hallmark/
 .serena/
 node_modules/
+/docs/FRONTEND_HANDOFF.md

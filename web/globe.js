@@ -645,7 +645,10 @@ export class GlobeRenderer {
     this.palette = {
       space: get("--globe-space"),
       ocean: get("--globe-ocean"),
+      oceanLit: get("--globe-ocean-lit") || get("--globe-ocean"),
+      atmosphere: get("--globe-atmosphere") || get("--globe-rim"),
       land: get("--globe-land"),
+      landShadow: get("--globe-land-shadow") || get("--globe-space"),
       coast: get("--globe-coast"),
       graticule: get("--globe-graticule"),
       meridianSpecial: get("--globe-meridian-special"),
@@ -657,9 +660,15 @@ export class GlobeRenderer {
       hilbert: get("--globe-hilbert"),
       region: get("--globe-region"),
       probe: get("--globe-probe"),
+      demoPoly: get("--globe-demo-poly") || get("--globe-cube-face"),
+      demoWindow: get("--globe-demo-window") || get("--color-ink"),
+      paper: get("--color-paper"),
+      paper2: get("--color-paper-2"),
+      accent: get("--color-accent"),
       ink: get("--color-ink"),
       muted: get("--color-muted"),
       fontMono: get("--font-outlier"),
+      fontBody: get("--font-body"),
     };
     this._requestRender();
   }
@@ -866,30 +875,70 @@ export class GlobeRenderer {
   }
 
   // Keep demo paths separate from the coverer, picking and GeoJSON layers.
-  setIndexDemo(request, nearestId) {
+  setIndexDemo(request, nearestId, meta = {}) {
     this.indexDemo = null;
     if (request) {
       const paths = [];
       const point = request.shapes[0].coordinates;
       const target = request.queries[0].coordinates;
       const windowCoordinates = request.queries[1].coordinates;
+      const targetXyz = latLngToXyz(target[1], target[0]);
+      let closestPtLngLat = null;
       for (const [id, shape] of request.shapes.entries()) {
         if (shape.type === "point") continue;
         const closed = shape.type === "polygon";
         let xyz;
+        let labelLngLat = null;
+        let containsPoint = null;
+        let fill2D = [];
         if (closed) {
           // Demo boxes have constant-latitude sides, including at the poles.
           const [[west, south], , [east, north]] = shape.coordinates[0];
           xyz = this._sampleRectXyz(south, west, north, east);
+          labelLngLat = shape.coordinates === windowCoordinates ? [east, south] : [west, north];
+          const llPts = xyz.map(xyzToLatLng);
+          const northPole = ringEnclosesPole(llPts, true);
+          const southPole = ringEnclosesPole(llPts, false);
+          const poleFlag = northPole ? 1 : southPole ? -1 : 0;
+          containsPoint = (p) => pointInSphericalRing(p, xyz, northPole);
+          fill2D = buildFillPolygonsFor2D(llPts, poleFlag);
         } else {
           xyz = subdivideGeodesic(shape.coordinates.map(([lng, lat]) => latLngToXyz(lat, lng)), 0.5);
+          labelLngLat = shape.coordinates[shape.coordinates.length - 1];
+          if (id === nearestId && xyz.length > 0) {
+            let bestDot = -2;
+            let bestP = xyz[0];
+            for (const p of xyz) {
+              const d = dot(p, targetXyz);
+              if (d > bestDot) {
+                bestDot = d;
+                bestP = p;
+              }
+            }
+            const [lat, lng] = xyzToLatLng(bestP);
+            closestPtLngLat = [lng, lat];
+          }
         }
         paths.push({
-          xyz, closed, nearest: id === nearestId, dashed: shape.coordinates === windowCoordinates,
+          id,
+          xyz,
+          closed,
+          nearest: id === nearestId,
+          dashed: shape.coordinates === windowCoordinates,
+          labelLngLat,
+          containsPoint,
+          fill2D,
           stroke2D: splitEdgesFor2D(xyz.map(xyzToLatLng), closed),
         });
       }
-      this.indexDemo = { paths, point, target };
+      this.indexDemo = {
+        paths,
+        point,
+        target,
+        nearestId,
+        closestPtLngLat,
+        distanceKm: meta.distanceKm ?? null,
+      };
     }
     this._requestRender();
   }
@@ -1744,20 +1793,50 @@ export class GlobeRenderer {
   _render3D(ctx) {
     const cam = this._getCameraBasis();
 
+    // Subtle outer atmospheric rim scatter (skipped at deep zoom where limb is offscreen)
+    if (cam.radius < Math.max(this.width, this.height) * 1.45) {
+      ctx.save();
+      const atmoR = cam.radius + Math.max(10, Math.min(20, cam.radius * 0.055));
+      const atmoGrad = ctx.createRadialGradient(cam.cx, cam.cy, cam.radius * 0.96, cam.cx, cam.cy, atmoR);
+      atmoGrad.addColorStop(0, this.palette.atmosphere);
+      atmoGrad.addColorStop(1, "transparent");
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = atmoGrad;
+      ctx.beginPath();
+      ctx.arc(cam.cx, cam.cy, atmoR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.beginPath();
     ctx.arc(cam.cx, cam.cy, cam.radius, 0, Math.PI * 2);
-    ctx.fillStyle = this.palette.ocean;
+    if (cam.radius <= Math.max(this.width, this.height) * 2.6) {
+      const oceanGrad = ctx.createRadialGradient(
+        cam.cx - cam.radius * 0.34,
+        cam.cy - cam.radius * 0.34,
+        cam.radius * 0.08,
+        cam.cx,
+        cam.cy,
+        cam.radius * 1.06
+      );
+      oceanGrad.addColorStop(0, this.palette.oceanLit);
+      oceanGrad.addColorStop(0.62, this.palette.ocean);
+      oceanGrad.addColorStop(1, this.palette.ocean);
+      ctx.fillStyle = oceanGrad;
+    } else {
+      ctx.fillStyle = this.palette.ocean;
+    }
     ctx.fill();
     ctx.clip();
 
     // Graticule (every 30 deg, equator & antimeridian accented)
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.9;
     for (let lat = -60; lat <= 60; lat += 30) {
       const pts = [];
       for (let lng = -180; lng <= 180; lng += 6) pts.push(latLngToXyz(lat, lng));
       ctx.strokeStyle = lat === 0 ? this.palette.meridianSpecial : this.palette.graticule;
-      ctx.globalAlpha = lat === 0 ? 0.55 : 0.7;
+      ctx.globalAlpha = lat === 0 ? 0.52 : 0.62;
       this._strokeOpen3D(ctx, pts, cam, false);
     }
     for (let lng = -180; lng < 180; lng += 30) {
@@ -1765,19 +1844,33 @@ export class GlobeRenderer {
       for (let lat = -88; lat <= 88; lat += 6) pts.push(latLngToXyz(lat, lng));
       const isAntimeridian = lng === -180 || lng === 180;
       ctx.strokeStyle = isAntimeridian ? this.palette.meridianSpecial : this.palette.graticule;
-      ctx.globalAlpha = isAntimeridian ? 0.8 : 0.7;
+      ctx.globalAlpha = isAntimeridian ? 0.82 : 0.62;
       ctx.setLineDash(isAntimeridian ? [5, 4] : []);
       this._strokeOpen3D(ctx, pts, cam, false);
     }
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // Coastlines: fill horizon-clipped interior, stroke ONLY genuine shoreline edges (B10, M12).
+    // Coastlines: subtle drop shadow + horizon-clipped land interior + crisp shoreline edges (B10, M12).
     // Hide ultra-coarse world coastlines above 40x zoom so local caps aren't cut by straight segments.
     if (this.layers.coastlines && this.camera.zoom <= 40) {
+      ctx.save();
+      ctx.translate(0.9, 1.1);
+      ctx.fillStyle = this.palette.landShadow;
+      ctx.globalAlpha = 0.36;
+      for (let i = 0; i < PREPARED_COASTLINES.length; i++) {
+        const item = PREPARED_COASTLINES[i];
+        ctx.beginPath();
+        if (this._traceFillPolygon3D(ctx, item.xyz, cam, item.containsPoint)) {
+          ctx.fill("evenodd");
+        }
+      }
+      ctx.restore();
+
       ctx.fillStyle = this.palette.land;
       ctx.strokeStyle = this.palette.coast;
       ctx.lineWidth = 1.05;
+      ctx.lineJoin = "round";
       for (let i = 0; i < PREPARED_COASTLINES.length; i++) {
         const item = PREPARED_COASTLINES[i];
         ctx.beginPath();
@@ -1785,6 +1878,19 @@ export class GlobeRenderer {
           ctx.fill("evenodd");
         }
         this._strokeOpen3D(ctx, item.xyz, cam, item.kind === "closed");
+      }
+    }
+
+    // Subtle geodetic seam marker on antimeridian when visible at low/medium zoom
+    if (this.camera.zoom <= 8) {
+      const seamPt = this._projectCam(latLngToXyz(0, 180), cam);
+      if (seamPt[2] > 0.25) {
+        ctx.save();
+        ctx.font = `600 10px ${this.palette.fontMono}`;
+        ctx.fillStyle = this.palette.meridianSpecial;
+        ctx.globalAlpha = 0.85;
+        ctx.fillText("±180°", cam.cx + seamPt[0] * cam.radius + 6, cam.cy - seamPt[1] * cam.radius - 6);
+        ctx.restore();
       }
     }
 
@@ -1924,9 +2030,22 @@ export class GlobeRenderer {
         ctx.fill("evenodd");
       }
       ctx.strokeStyle = isSelected || isHovered ? this.palette.cellActive : this.palette.cellStroke;
-      ctx.globalAlpha = isSelected || isHovered ? 0.96 : 0.72;
-      ctx.lineWidth = isSelected ? 2.1 : isHovered ? 1.7 : 1.05;
+      ctx.globalAlpha = isSelected || isHovered ? 0.98 : 0.78;
+      ctx.lineWidth = isSelected ? 2.2 : isHovered ? 1.8 : 1.05;
       this._strokeOpen3D(ctx, cell._subdividedXyz, cam, true);
+
+      if (isSelected && cell._vertsXyz) {
+        ctx.fillStyle = this.palette.cellActive;
+        ctx.globalAlpha = 0.98;
+        for (const v of cell._vertsXyz) {
+          const vc = this._projectCam(v, cam);
+          if (vc[2] > 0) {
+            ctx.beginPath();
+            ctx.arc(cam.cx + vc[0] * cam.radius, cam.cy - vc[1] * cam.radius, 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -2018,20 +2137,40 @@ export class GlobeRenderer {
         ctx.globalAlpha = 0.12;
         ctx.fill("evenodd");
       }
-      ctx.globalAlpha = 0.7;
+      ctx.globalAlpha = 0.76;
       ctx.lineWidth = 1.4;
       ctx.setLineDash([5, 4]);
       this._strokeOpen3D(ctx, rc.corridorXyz, cam, true);
       ctx.setLineDash([]);
 
+      // Halo under great-circle route for high contrast over dense cells
+      ctx.save();
+      ctx.strokeStyle = this.palette.space;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 4.4;
+      ctx.lineCap = "round";
+      this._strokeOpen3D(ctx, rc.arcXyz, cam, false);
+      ctx.restore();
+
+      ctx.strokeStyle = this.palette.region;
       ctx.globalAlpha = 0.98;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = "round";
       this._strokeOpen3D(ctx, rc.arcXyz, cam, false);
       for (const [lat, lng] of rc.endpoints) {
         const c = this._projectCam(latLngToXyz(lat, lng), cam);
         if (c[2] > 0) {
+          const sx = cam.cx + c[0] * cam.radius;
+          const sy = cam.cy - c[1] * cam.radius;
           ctx.beginPath();
-          ctx.arc(cam.cx + c[0] * cam.radius, cam.cy - c[1] * cam.radius, 4.2, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
+          ctx.strokeStyle = this.palette.region;
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = 0.7;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -2352,6 +2491,30 @@ export class GlobeRenderer {
     ctx.globalAlpha = 1;
   }
 
+  _drawTagBadge(ctx, x, y, text, accentColor) {
+    ctx.save();
+    ctx.font = `600 11px ${this.palette.fontMono}`;
+    const padX = 5;
+    const h = 18;
+    const w = Math.ceil(ctx.measureText(text).width) + padX * 2;
+    const bx = Math.max(4, Math.min(this.width - w - 4, Math.round(x)));
+    const by = Math.max(4, Math.min(this.height - h - 4, Math.round(y - h * 0.5)));
+    ctx.fillStyle = this.palette.paper2;
+    ctx.globalAlpha = 0.92;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, w, h, 3);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = this.palette.ink;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, bx + padX, by + h * 0.5 + 0.5);
+    ctx.restore();
+  }
+
   _renderIndexDemo(ctx, cam, box) {
     const project = ([lng, lat]) => {
       if (box) return this.project2D(lat, lng, box);
@@ -2359,28 +2522,103 @@ export class GlobeRenderer {
       return z < 0 ? null : [cam.cx + x * cam.radius, cam.cy - y * cam.radius];
     };
     ctx.save();
-    ctx.globalAlpha = 1;
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    // 1. Subtle tinted fills for the 2 demo polygons (#2 outer polygon, #3 dashed query window)
     for (const path of this.indexDemo.paths) {
-      ctx.strokeStyle = path.nearest ? this.palette.probe : this.palette.ink;
-      ctx.lineWidth = path.nearest ? 3.5 : 2;
+      if (!path.closed) continue;
+      ctx.fillStyle = path.dashed ? this.palette.demoWindow : this.palette.demoPoly;
+      ctx.globalAlpha = path.dashed ? 0.08 : 0.12;
+      if (box) {
+        this._fillPolys2D(ctx, path.fill2D, box, "evenodd");
+      } else {
+        ctx.beginPath();
+        if (this._traceFillPolygon3D(ctx, path.xyz, cam, path.containsPoint)) {
+          ctx.fill("evenodd");
+        }
+      }
+    }
+
+    // 2. Stroke all 3 demo paths with clear visual hierarchy
+    ctx.globalAlpha = 1;
+    for (const path of this.indexDemo.paths) {
+      if (path.nearest) {
+        // High-contrast dark halo under nearest edge
+        ctx.strokeStyle = this.palette.space;
+        ctx.lineWidth = 6.2;
+        ctx.globalAlpha = 0.65;
+        ctx.setLineDash([]);
+        if (box) this._strokeSegs2D(ctx, path.stroke2D, box);
+        else this._strokeOpen3D(ctx, path.xyz, cam, path.closed);
+      }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = path.nearest
+        ? this.palette.probe
+        : path.dashed
+          ? this.palette.demoWindow
+          : this.palette.demoPoly;
+      ctx.lineWidth = path.nearest ? 3.4 : 1.9;
       ctx.setLineDash(path.dashed ? [6, 4] : []);
       if (box) this._strokeSegs2D(ctx, path.stroke2D, box);
       else this._strokeOpen3D(ctx, path.xyz, cam, path.closed);
     }
     ctx.setLineDash([]);
-    const dot = project(this.indexDemo.point);
-    if (dot) {
+
+    // 3. Nearest-edge visual connector from query crosshair to closest edge point
+    const target = project(this.indexDemo.target);
+    const closestPt = this.indexDemo.closestPtLngLat ? project(this.indexDemo.closestPtLngLat) : null;
+    if (target && closestPt) {
+      ctx.save();
+      ctx.strokeStyle = this.palette.probe;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(dot[0], dot[1], 4.5, 0, Math.PI * 2);
+      ctx.moveTo(target[0], target[1]);
+      ctx.lineTo(closestPt[0], closestPt[1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = this.palette.probe;
+      ctx.beginPath();
+      ctx.arc(closestPt[0], closestPt[1], 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 4. Shape #0 point marker + compact index labels
+    const dotPt = project(this.indexDemo.point);
+    if (dotPt) {
+      ctx.beginPath();
+      ctx.arc(dotPt[0], dotPt[1], 4.8, 0, Math.PI * 2);
       ctx.fillStyle = this.palette.probe;
       ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = this.palette.ink;
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = this.palette.paper;
       ctx.stroke();
+      this._drawTagBadge(ctx, dotPt[0] + 8, dotPt[1], "#0", this.palette.probe);
     }
-    const target = project(this.indexDemo.target);
-    if (target) this._drawCrosshair(ctx, ...target);
+
+    for (const path of this.indexDemo.paths) {
+      if (!path.labelLngLat) continue;
+      const lp = project(path.labelLngLat);
+      if (!lp) continue;
+      if (path.nearest) {
+        const tag = this.indexDemo.distanceKm ? `#${path.id} · ${this.indexDemo.distanceKm} km` : `#${path.id}`;
+        this._drawTagBadge(ctx, lp[0] + 8, lp[1] - 4, tag, this.palette.probe);
+      } else {
+        this._drawTagBadge(
+          ctx,
+          lp[0] + 6,
+          lp[1] - 4,
+          `#${path.id}`,
+          path.dashed ? this.palette.demoWindow : this.palette.demoPoly
+        );
+      }
+    }
+
+    if (target) {
+      this._drawCrosshair(ctx, ...target);
+    }
     ctx.restore();
   }
 

@@ -24,7 +24,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand-group">
-          <a class="brand-mark" href="./" data-i18n-aria="aria.brand" aria-label="MoonS2 Globe Studio">
+          <a class="brand-mark" href="./home.html" data-nav-preserve data-i18n-aria="aria.brand" aria-label="MoonS2 Globe Studio">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <circle cx="12" cy="12" r="9.5"></circle>
               <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
@@ -34,6 +34,14 @@
           </a>
           <span id="engine-badge" class="engine-badge" role="status" aria-live="polite" data-state="loading">Loading</span>
         </div>
+
+        <nav class="site-nav" data-i18n-aria="aria.nav" aria-label="Primary navigation">
+          <a class="nav-link" href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a class="nav-link" href="./" aria-current="page" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a class="nav-link" href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
 
         <div class="topbar-controls">
           <div class="segmented" role="group" data-i18n-aria="aria.projection" aria-label="Map projection">
@@ -67,14 +75,18 @@
         </div>
 
         <div class="stage-hud" data-i18n-aria="aria.telemetry" aria-label="Globe telemetry">
-          <span class="hud-item mono" id="hud-coords">90.0000°, 0.0000°</span>
-          <span class="hud-divider" aria-hidden="true"></span>
-          <span class="hud-item mono" id="hud-zoom">1.04×</span>
-          <span class="hud-divider" aria-hidden="true"></span>
-          <button type="button" id="btn-zoom-in" class="hud-btn" data-i18n-aria="aria.zoomIn" aria-label="Zoom in">+</button>
-          <button type="button" id="btn-zoom-out" class="hud-btn" data-i18n-aria="aria.zoomOut" aria-label="Zoom out">−</button>
-          <button type="button" id="btn-reset-view" class="hud-btn" data-i18n="hud.reset">Reset view</button>
-          <button type="button" id="btn-pause-curve" class="hud-btn" aria-pressed="false" data-i18n="hud.pause">Pause path</button>
+          <div class="hud-readout">
+            <span class="hud-item mono" id="hud-coords">90.0000°, 0.0000°</span>
+            <span class="hud-divider" aria-hidden="true"></span>
+            <span class="hud-item mono" id="hud-zoom">1.04×</span>
+          </div>
+          <span class="hud-divider hud-divider-split" aria-hidden="true"></span>
+          <div class="hud-actions">
+            <button type="button" id="btn-zoom-in" class="hud-btn" data-i18n-aria="aria.zoomIn" aria-label="Zoom in">+</button>
+            <button type="button" id="btn-zoom-out" class="hud-btn" data-i18n-aria="aria.zoomOut" aria-label="Zoom out">−</button>
+            <button type="button" id="btn-reset-view" class="hud-btn" data-i18n="hud.reset">Reset view</button>
+            <button type="button" id="btn-pause-curve" class="hud-btn" aria-pressed="false" data-i18n="hud.pause">Pause path</button>
+          </div>
         </div>
 
         <section class="bit-inspector" data-i18n-aria="aria.inspector" aria-label="64-bit S2CellId inspector">
@@ -245,8 +257,19 @@
           <div class="action-row">
             <button type="button" id="btn-export-geojson" class="btn-primary" disabled data-i18n="action.export">Export GeoJSON</button>
             <button type="button" id="btn-copy-tokens" class="btn-secondary" disabled data-i18n="action.copy">Copy tokens</button>
-            <button type="button" id="btn-index-demo" class="btn-secondary" aria-pressed="false" aria-controls="globe-canvas status-note" disabled data-i18n="action.indexDemo">Run index demo</button>
+            <button type="button" id="btn-index-demo" class="btn-secondary" aria-pressed="false" aria-controls="globe-canvas status-note index-demo-legend" disabled data-i18n="action.indexDemo">Run index demo</button>
           </div>
+
+          <div id="index-demo-legend" class="index-demo-legend" hidden>
+            <div class="legend-row">
+              <span class="legend-chip"><i class="swatch swatch-probe"></i><span data-i18n="demo.shape0">#0 Point</span></span>
+              <span class="legend-chip"><i class="swatch swatch-nearest"></i><span data-i18n="demo.shape1">#1 Nearest edge</span></span>
+              <span class="legend-chip"><i class="swatch swatch-poly"></i><span data-i18n="demo.shape2">#2 Polygon</span></span>
+              <span class="legend-chip"><i class="swatch swatch-window"></i><span data-i18n="demo.shape3">#3 Window</span></span>
+            </div>
+            <a class="legend-deep-link" href="./index-lab.html" data-nav-preserve data-i18n="demo.openLab">Open full Index Lab →</a>
+          </div>
+
           <p id="status-note" class="status-note" role="status" aria-live="polite"></p>
         </section>
 

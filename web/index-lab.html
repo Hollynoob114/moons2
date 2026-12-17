@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en" data-sheet="observatory">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MoonS2 Index Lab &amp; Live Scenarios</title>
+  <link rel="icon" href="./moons2.ico" type="image/x-icon">
+  <meta name="description" content="Interactive spatial index laboratory and live MoonBit WASM-GC spherical geometry scenarios: Guangzhou proximity search, Trans-Pacific corridor, holed geofence, and 3D BVH walkthrough.">
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(location.search);
+        var sheet = params.get("sheet") || localStorage.getItem("moons2.sheet") || "observatory";
+        if (sheet === "observatory" || sheet === "cyanotype" || sheet === "parchment") {
+          document.documentElement.dataset.sheet = sheet;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./index-lab.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-group">
+          <a class="brand-mark" href="./home.html" data-nav-preserve aria-label="MoonS2">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5"></circle>
+              <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
+              <line x1="2.5" y1="12" x2="21.5" y2="12"></line>
+            </svg>
+            <span class="brand-title">MoonS2</span>
+          </a>
+          <span id="lab-engine-badge" class="engine-badge" data-state="loading">Loading</span>
+        </div>
+
+        <nav class="site-nav" aria-label="Primary navigation">
+          <a class="nav-link" href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a class="nav-link" href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a class="nav-link" href="./index-lab.html" aria-current="page" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="topbar-controls">
+          <div class="segmented sheet-segmented" role="group" aria-label="Cartographic sheet">
+            <button type="button" class="seg-btn" data-sheet-btn="observatory" aria-pressed="true" data-i18n="sheet.observatory">Observatory</button>
+            <button type="button" class="seg-btn" data-sheet-btn="cyanotype" aria-pressed="false" data-i18n="sheet.cyanotype">Cyanotype</button>
+            <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
+          </div>
+          <button type="button" id="lang-toggle" class="btn-secondary">中文</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container lab-main">
+      <section class="lab-header">
+        <div>
+          <h1 data-i18n="lab.title">Spatial Index Lab &amp; Live Scenarios</h1>
+          <p class="lab-lead" data-i18n="lab.lead">Live MoonBit WASM-GC / JS engine queries paired with an explicit 3D XYZ bounding-box tree walkthrough.</p>
+        </div>
+        <div class="segmented scene-tabs" role="tablist" aria-label="Lab modules">
+          <button type="button" class="seg-btn" role="tab" data-scene-tab="guangzhou" aria-selected="true" aria-pressed="true" data-i18n="tab.gz">Guangzhou Proximity</button>
+          <button type="button" class="seg-btn" role="tab" data-scene-tab="pacific" aria-selected="false" aria-pressed="false" data-i18n="tab.pacific">Pacific Corridor</button>
+          <button type="button" class="seg-btn" role="tab" data-scene-tab="geofence" aria-selected="false" aria-pressed="false" data-i18n="tab.geofence">Holed Geofence</button>
+          <button type="button" class="seg-btn" role="tab" data-scene-tab="bvh" aria-selected="false" aria-pressed="false" data-i18n="tab.bvh">Adaptive 3D BVH Lab</button>
+        </div>
+      </section>
+
+      <div id="lab-error" class="lab-alert" role="alert" hidden></div>
+
+      <!-- SCENE A: GUANGZHOU URBAN PROXIMITY -->
+      <section id="panel-guangzhou" class="lab-panel" role="tabpanel">
+        <div class="lab-grid">
+          <div class="stage-card">
+            <div class="stage-bar">
+              <span class="stage-title" data-i18n="gz.stageTitle">Zhujiang New Town · Demo Facilities (Click or drag crosshair)</span>
+              <span class="badge-tag mono" data-i18n="gz.demoTag">Demo coordinates · Live MoonBit shape_query</span>
+            </div>
+            <canvas id="gz-canvas" class="interactive-canvas" width="760" height="480" tabindex="0" role="img" aria-label="Interactive Guangzhou proximity query map"></canvas>
+            <div class="stage-foot mono" id="gz-coords">23.1230°N, 113.3210°E</div>
+          </div>
+
+          <aside class="side-card">
+            <h2 data-i18n="gz.panelTitle">Closest-Edge Query Controls</h2>
+            <p class="side-desc" data-i18n="gz.panelDesc">Runs both adaptive=true and adaptive=false on the live MoonBit engine to verify exact distance &amp; ID parity. Points and road segments are synthetic demo fixtures.</p>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="gz-topk" data-i18n="gz.topk">Top-K results</label>
+                <output id="gz-topk-val" class="mono">5</output>
+              </div>
+              <input id="gz-topk" class="range-input" type="range" min="1" max="10" step="1" value="5">
+            </div>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="gz-maxdist" data-i18n="gz.maxDist">Max distance cap (km)</label>
+                <output id="gz-maxdist-val" class="mono">3.0 km</output>
+              </div>
+              <input id="gz-maxdist" class="range-input" type="range" min="0.2" max="5.0" step="0.1" value="3.0">
+            </div>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="gz-level" data-i18n="gz.fixedLevel">S2 cell level (fixed path)</label>
+                <output id="gz-level-val" class="mono">L12</output>
+              </div>
+              <input id="gz-level" class="range-input" type="range" min="8" max="20" step="1" value="12">
+            </div>
+
+            <div class="parity-box" id="gz-parity"></div>
+
+            <div class="table-wrap">
+              <table class="mini-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th data-i18n="gz.colFacility">Shape (demo)</th>
+                    <th class="num" data-i18n="gz.colDist">Distance</th>
+                  </tr>
+                </thead>
+                <tbody id="gz-results-tbody"></tbody>
+              </table>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- SCENE B: TRANS-PACIFIC FLIGHT CORRIDOR -->
+      <section id="panel-pacific" class="lab-panel" role="tabpanel" hidden>
+        <div class="lab-grid">
+          <div class="stage-card">
+            <div class="stage-bar">
+              <span class="stage-title" data-i18n="pac.stageTitle">Beijing (PEK) → San Francisco (SFO) · Antimeridian ±180°</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" data-pac-proj="3d" aria-pressed="true" data-i18n="proj.3d">3D Globe</button>
+                <button type="button" class="seg-btn" data-pac-proj="2d" aria-pressed="false" data-i18n="proj.2d">2D Map</button>
+              </div>
+            </div>
+            <canvas id="pac-canvas" class="interactive-canvas" width="760" height="480" tabindex="0" role="img" aria-label="Interactive Trans-Pacific great-circle corridor globe"></canvas>
+            <div class="stage-foot mono" id="pac-foot">—</div>
+          </div>
+
+          <aside class="side-card">
+            <h2 data-i18n="pac.panelTitle">Corridor Covering Parameters</h2>
+            <p class="side-desc" data-i18n="pac.panelDesc">Adjust corridor half-width across the ±180° International Date Line and inspect S2RegionCoverer cell count, area, and over-coverage ratio.</p>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="pac-width" data-i18n="pac.halfWidth">Corridor half-width</label>
+                <output id="pac-width-val" class="mono">240 km</output>
+              </div>
+              <input id="pac-width" class="range-input" type="range" min="60" max="800" step="20" value="240">
+            </div>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="pac-maxcells" data-i18n="pac.maxCells">Max cells</label>
+                <output id="pac-maxcells-val" class="mono">24</output>
+              </div>
+              <input id="pac-maxcells" class="range-input" type="range" min="8" max="48" step="2" value="24">
+            </div>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="pac-maxlevel" data-i18n="pac.maxLevel">Max S2 level</label>
+                <output id="pac-maxlevel-val" class="mono">L10</output>
+              </div>
+              <input id="pac-maxlevel" class="range-input" type="range" min="5" max="14" step="1" value="10">
+            </div>
+
+            <dl class="stat-grid" id="pac-stats"></dl>
+
+            <div class="btn-stack">
+              <button type="button" id="btn-pac-export" class="btn-primary" data-i18n="pac.export">Export Corridor GeoJSON</button>
+              <a class="btn-secondary" href="./?preset=trans_pacific" data-nav-preserve data-i18n="pac.openStudio">Open in full 3D Studio</a>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- SCENE C: HOLED GEOFENCE -->
+      <section id="panel-geofence" class="lab-panel" role="tabpanel" hidden>
+        <div class="lab-grid">
+          <div class="stage-card">
+            <div class="stage-bar">
+              <span class="stage-title" data-i18n="geo.stageTitle">Holed Polygon Geofence (Click to place probe)</span>
+              <div class="quick-probes">
+                <button type="button" class="chip-btn" data-geo-probe="inside" data-i18n="geo.probeInside">Inside shell</button>
+                <button type="button" class="chip-btn" data-geo-probe="hole" data-i18n="geo.probeHole">Inside hole</button>
+                <button type="button" class="chip-btn" data-geo-probe="outside" data-i18n="geo.probeOutside">Outside</button>
+              </div>
+            </div>
+            <canvas id="geo-canvas" class="interactive-canvas" width="760" height="480" tabindex="0" role="img" aria-label="Interactive holed polygon geofence probe map"></canvas>
+            <div class="stage-foot mono" id="geo-coords">29.0000°N, 124.8000°E</div>
+          </div>
+
+          <aside class="side-card">
+            <h2 data-i18n="geo.panelTitle">Containment &amp; Boundary Verdict</h2>
+            <p class="side-desc" data-i18n="geo.panelDesc">Executes real MoonBit contains_point + closest_edge queries on a polygon with an interior hole. Hole points return empty contains_point and positive distance to the hole ring.</p>
+
+            <div class="param-block">
+              <span class="filter-label" data-i18n="geo.modelLabel">Vertex containment model</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" data-geo-model="semi_open" aria-pressed="true">semi_open</button>
+                <button type="button" class="seg-btn" data-geo-model="open" aria-pressed="false">open</button>
+                <button type="button" class="seg-btn" data-geo-model="closed" aria-pressed="false">closed</button>
+              </div>
+            </div>
+
+            <div id="geo-verdict" class="verdict-card"></div>
+
+            <div class="json-card">
+              <span class="filter-label" data-i18n="geo.rawJson">Live engine JSON response</span>
+              <pre id="geo-json" class="json-pre mono"></pre>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- SCENE D: ADAPTIVE 3D BVH LAB -->
+      <section id="panel-bvh" class="lab-panel" role="tabpanel" hidden>
+        <div class="math-banner">
+          <strong data-i18n="bvh.mathTitle">Key architectural distinction:</strong>
+          <span data-i18n="bvh.mathBody">M2.5 adaptive closest-edge uses a 3D XYZ bounding-box hierarchy (BVH) — NOT S2CellId subdivision. Containment &amp; intersection still use S2 covering. The live query box below runs real MoonBit shape_query (max 256 shapes via current bridge); the 3D BVH animation is explicitly an illustrative walkthrough matching s2_edge_tree.mbt split rules until the bridge exposes step-by-step trace events.</span>
+        </div>
+
+        <div class="bvh-grid">
+          <!-- Left: 3D Rotatable BVH Illustrative Walkthrough -->
+          <div class="stage-card">
+            <div class="stage-bar">
+              <span class="stage-title" data-i18n="bvh.vizTitle">3D Unit-Sphere &amp; XYZ AABB Tree (Drag to orbit)</span>
+              <span class="badge-tag mono" data-i18n="bvh.illustrativeTag">Illustrative Walkthrough</span>
+            </div>
+            <canvas id="bvh-canvas" class="interactive-canvas" width="760" height="440" tabindex="0" role="img" aria-label="Interactive 3D unit-sphere and XYZ bounding-box tree walkthrough"></canvas>
+            <div class="bvh-controls">
+              <div class="bvh-playbar">
+                <button type="button" id="bvh-play" class="btn-primary btn-sm" data-i18n="bvh.play">Play</button>
+                <button type="button" id="bvh-step" class="btn-secondary btn-sm" data-i18n="bvh.step">Step</button>
+                <button type="button" id="bvh-reset" class="btn-secondary btn-sm" data-i18n="bvh.reset">Reset</button>
+                <span id="bvh-step-counter" class="mono step-counter">Step 0 / 0</span>
+              </div>
+              <div class="bvh-legend">
+                <span><i class="dot dot-visit"></i><span data-i18n="bvh.legVisit">Visited</span></span>
+                <span><i class="dot dot-queue"></i><span data-i18n="bvh.legQueue">Queued</span></span>
+                <span><i class="dot dot-prune"></i><span data-i18n="bvh.legPrune">Pruned</span></span>
+                <span><i class="dot dot-win"></i><span data-i18n="bvh.legWin">Winner</span></span>
+              </div>
+            </div>
+            <div class="stage-foot" id="bvh-step-note">—</div>
+          </div>
+
+          <!-- Right: Live MoonBit Engine Parity + Archive Stats + Tree Timeline -->
+          <aside class="side-card">
+            <h2 data-i18n="bvh.liveTitle">Live MoonBit shape_query &amp; Archive Evidence</h2>
+
+            <div class="param-block">
+              <span class="filter-label" data-i18n="bvh.distLabel">Dataset distribution</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" data-bvh-dist="local" aria-pressed="true" data-i18n="dist.local">Local Cluster</button>
+                <button type="button" class="seg-btn" data-bvh-dist="global" aria-pressed="false" data-i18n="dist.global">Global Uniform</button>
+                <button type="button" class="seg-btn" data-bvh-dist="identical" aria-pressed="false" data-i18n="dist.identical">Identical</button>
+              </div>
+            </div>
+
+            <div class="param-block">
+              <span class="filter-label" data-i18n="bvh.shapeLabel">Live bridge sample size (limit 256)</span>
+              <div class="segmented" role="group">
+                <button type="button" class="seg-btn" data-bvh-count="32" aria-pressed="false">32</button>
+                <button type="button" class="seg-btn" data-bvh-count="128" aria-pressed="false">128</button>
+                <button type="button" class="seg-btn" data-bvh-count="256" aria-pressed="true">256</button>
+              </div>
+            </div>
+
+            <div id="bvh-live-box" class="parity-box"></div>
+            <div id="bvh-archive-box" class="archive-box"></div>
+
+            <div class="tree-log-wrap">
+              <span class="filter-label" data-i18n="bvh.traceLog">Illustrative BVH traversal timeline</span>
+              <ol id="bvh-timeline" class="trace-list mono"></ol>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Honest M3 Roadmap Reservation -->
+        <section class="roadmap-card">
+          <div class="roadmap-head">
+            <h3 data-i18n="m3.title">M3 Architecture Reservation (Not yet implemented in backend)</h3>
+            <span class="badge-tag mono" data-i18n="m3.tag">Planned · Backend Pending</span>
+          </div>
+          <p data-i18n="m3.desc">Future M3 backend milestones will add S2Polyline projection/clipping, spherical polygon boolean operations (union, intersection, difference, symmetric difference), and live bridge stats/trace export (find_closest_with_trace). These capabilities are deliberately not simulated in JS.</p>
+        </section>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container site-footer-inner">
+        <span data-i18n="footer.note">MoonS2 · Pure MoonBit spherical geometry &amp; adaptive spatial index · Apache-2.0</span>
+        <div class="footer-links">
+          <a href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./index-lab.js"></script>
+</body>
+</html>

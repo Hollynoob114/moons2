@@ -4,6 +4,7 @@
 // exact 64-bit S2CellId bit verification, and validated RFC 7946 GeoJSON export.
 
 import { GlobeRenderer, latLngToXyz, xyzToLatLng, wrapLng } from "./globe.js";
+import { syncNavLinks } from "./shared/site-shell.js";
 
 const MASK_64 = 0xffffffffffffffffn;
 const COVER_MAX_WORK = 20000;
@@ -26,6 +27,16 @@ const I18N = {
     "aria.inspector": "64-bit S2CellId inspector",
     "aria.dock": "Coverer and layer controls",
     "aria.mode": "Query mode",
+    "aria.nav": "Primary navigation",
+    "nav.home": "Overview",
+    "nav.studio": "Studio",
+    "nav.indexLab": "Index Lab",
+    "nav.benchmarks": "Benchmarks",
+    "demo.shape0": "#0 Point",
+    "demo.shape1": "#1 Nearest edge",
+    "demo.shape2": "#2 Polygon",
+    "demo.shape3": "#3 Query window",
+    "demo.openLab": "Open full Index Lab →",
     "title.bitsFace": "3-bit cube face",
     "title.bitsHilbert": "2L Hilbert curve position bits",
     "title.bitsSentinel": "Sentinel lowest set bit",
@@ -159,6 +170,16 @@ const I18N = {
     "aria.inspector": "64 位 S2CellId 位布局检视器",
     "aria.dock": "覆盖器与图层控制面板",
     "aria.mode": "查询模式",
+    "aria.nav": "主导航",
+    "nav.home": "概览",
+    "nav.studio": "工作台",
+    "nav.indexLab": "索引实验室",
+    "nav.benchmarks": "性能基准",
+    "demo.shape0": "#0 点形状",
+    "demo.shape1": "#1 最近边",
+    "demo.shape2": "#2 外多边形",
+    "demo.shape3": "#3 查询窗口",
+    "demo.openLab": "进入完整空间索引实验室 →",
     "title.bitsFace": "3 位立方体面号",
     "title.bitsHilbert": "2L 希尔伯特曲线位置位",
     "title.bitsSentinel": "哨兵最低有效位 1",
@@ -1136,6 +1157,7 @@ class MoonS2Studio {
       btnExportGeojson: document.getElementById("btn-export-geojson"),
       btnCopyTokens: document.getElementById("btn-copy-tokens"),
       btnIndexDemo: document.getElementById("btn-index-demo"),
+      indexDemoLegend: document.getElementById("index-demo-legend"),
       btnReloadEngine: document.getElementById("btn-reload-engine"),
       statusNote: document.getElementById("status-note"),
       coordEditor: document.getElementById("coord-editor"),
@@ -1349,6 +1371,7 @@ class MoonS2Studio {
     this.indexDemo = null;
     this.globe.setIndexDemo(null);
     this.dom.btnIndexDemo.setAttribute("aria-pressed", "false");
+    if (this.dom.indexDemoLegend) this.dom.indexDemoLegend.hidden = true;
     if (this.statusNoteState?.key === "note.indexDemo") this._setStatusNote(null);
   }
 
@@ -1375,9 +1398,10 @@ class MoonS2Studio {
         throw new Error("Invalid shape_query result");
       }
       const distance = (nearest.distance_radians * 6371.01).toFixed(2);
-      this.globe.setIndexDemo(request, nearest.shape_id);
+      this.globe.setIndexDemo(request, nearest.shape_id, { distanceKm: distance });
       this.indexDemo = result;
       this.dom.btnIndexDemo.setAttribute("aria-pressed", "true");
+      if (this.dom.indexDemoLegend) this.dom.indexDemoLegend.hidden = false;
       this._setStatusNote("note.indexDemo", {
         contains: contains.shape_ids.length, hits: intersection.shape_ids.length, id: nearest.shape_id, distance,
       });
@@ -1602,6 +1626,7 @@ class MoonS2Studio {
       btn.setAttribute("aria-pressed", btn.dataset.sheetBtn === sheet ? "true" : "false");
     }
     if (this.globe) this.globe.refreshPalette();
+    syncNavLinks(this.lang, this.sheet);
     if (persist) {
       try {
         localStorage.setItem("moons2.sheet", sheet);
@@ -1645,6 +1670,7 @@ class MoonS2Studio {
     this._renderInspector();
     this._renderCoordEditor();
     this._renderCellList();
+    syncNavLinks(this.lang, this.sheet);
 
     if (persist) {
       try {

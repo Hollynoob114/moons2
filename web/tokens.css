@@ -1,33 +1,30 @@
 :root {
   color-scheme: dark;
 
-  /* Spacing scale (strict Hallmark scale) */
+  /* Spacing scale */
   --space-3xs: 2px;
   --space-2xs: 4px;
   --space-xs: 8px;
   --space-sm: 12px;
   --space-md: 16px;
   --space-lg: 24px;
-  --space-xl: 40px;
-  --space-2xl: 64px;
-  --space-3xl: 96px;
-  --space-4xl: 144px;
+  --space-xl: 36px;
+  --space-2xl: 56px;
+  --space-3xl: 84px;
 
-  /* Fixed app-screen type scale (1.15 - 1.2 ratio, no fluid heads) */
-  --text-xs: 0.75rem;
-  --text-sm: 0.875rem;
-  --text-md: 1rem;
-  --text-lg: 1.15rem;
-  --text-xl: 1.35rem;
-  --text-2xl: 1.6rem;
-  --text-3xl: 1.9rem;
-  --text-display-s: 1.35rem;
-  --text-display: 1.5rem;
-  --text-section: 1.05rem;
-  --text-title: 0.9375rem;
-  --text-lead: 0.9375rem;
+  /* Disciplined type scale (min 12px) */
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.875rem;     /* 14px */
+  --text-md: 1rem;         /* 16px */
+  --text-lg: 1.1875rem;    /* 19px */
+  --text-xl: 1.5rem;       /* 24px */
+  --text-2xl: 2.125rem;    /* 34px */
+  --text-3xl: 2.75rem;     /* 44px */
+  --text-display: 1.375rem;
+  --text-section: 0.9375rem;
+  --text-title: 0.875rem;
 
-  /* Typography: 3 offline instrument families (display, body, outlier mono for code/tokens only) */
+  /* Typography: 3 offline instrument families */
   --font-display: "Bahnschrift", "DIN Alternate", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-body: "Segoe UI Variable Text", "Segoe UI Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-outlier: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
@@ -35,30 +32,25 @@
 
   /* Motion tokens */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-micro: 120ms;
-  --dur-short: 220ms;
-  --dur-long: 420ms;
+  --dur-short: 200ms;
+  --dur-long: 380ms;
 
   /* Layout metrics */
-  --container: 1520px;
+  --container: 1560px;
   --gutter: 16px;
-  --gap-columns: 16px;
-  --section-gap-s: 64px;
-  --section-gap: 96px;
-  --section-gap-l: 120px;
-  --topbar-height: 56px;
-  --dock-width: 348px;
-  --control-height: 36px;
+  --gap-columns: 14px;
+  --topbar-height: 54px;
+  --dock-width: 356px;
+  --control-height: 34px;
 
-  /* Surface geometry */
+  /* Surface geometry — crisp instrument bevels */
   --radius-card: 6px;
   --radius-control: 4px;
   --radius-inner: 2px;
   --radius-pill: 999px;
   --rule-hair: 1px;
-  --shadow-card: none;
 
   /* Z-index ladder */
   --z-base: 1;
@@ -70,118 +62,176 @@
   --z-toast: 500;
   --z-tooltip: 600;
 
-  /* Sheet 1 (Default): Observatory Night — slate-indigo paper + meridian brass accent */
-  --color-paper: oklch(15.5% 0.015 245);
-  --color-paper-2: oklch(19.5% 0.014 245);
-  --color-paper-3: oklch(24.0% 0.014 245);
-  --color-ink: oklch(93.5% 0.010 85);
-  --color-ink-2: oklch(80.0% 0.012 240);
-  --color-muted: oklch(67.0% 0.014 240);
-  --color-rule: oklch(32.0% 0.015 245);
-  --color-accent: oklch(73.0% 0.145 58);
-  --color-accent-hover: oklch(78.0% 0.140 58);
-  --color-accent-ink: oklch(16.0% 0.016 245);
-  --color-focus: oklch(79.0% 0.180 62);
-  --color-error: oklch(68.0% 0.170 25);
-  --color-success: oklch(72.0% 0.125 158);
-  --color-scrim: oklch(12.0% 0.015 245 / 0.72);
-  --color-panel-glass: oklch(18.5% 0.015 245 / 0.92);
+  /* Sheet 1 (Default): Observatory Night — deep slate obsidian + brass meridian */
+  --color-paper: oklch(14.0% 0.014 248);
+  --color-paper-2: oklch(18.0% 0.015 246);
+  --color-paper-3: oklch(22.5% 0.015 245);
+  --color-surface-elev: oklch(16.5% 0.016 246 / 0.94);
+  --color-ink: oklch(94.0% 0.008 90);
+  --color-ink-2: oklch(80.5% 0.011 240);
+  --color-muted: oklch(66.5% 0.013 242);
+  --color-rule: oklch(29.0% 0.016 246);
+  --color-rule-strong: oklch(39.0% 0.018 244);
+  --color-accent: oklch(74.5% 0.145 64);
+  --color-accent-hover: oklch(79.5% 0.140 64);
+  --color-accent-soft: oklch(74.5% 0.145 64 / 0.14);
+  --color-accent-ink: oklch(15.0% 0.016 248);
+  --color-focus: oklch(80.0% 0.175 66);
+  --color-error: oklch(68.5% 0.175 26);
+  --color-error-soft: oklch(68.5% 0.175 26 / 0.14);
+  --color-success: oklch(73.0% 0.128 162);
+  --color-success-soft: oklch(73.0% 0.128 162 / 0.14);
+  --color-info: oklch(74.0% 0.110 205);
+  --color-scrim: oklch(11.0% 0.015 248 / 0.72);
+  --color-panel-glass: oklch(16.8% 0.015 246 / 0.93);
 
   /* Cartographic canvas tokens (Observatory Night) */
-  --globe-space: oklch(13.5% 0.015 245);
-  --globe-ocean: oklch(18.5% 0.024 246);
-  --globe-land: oklch(26.5% 0.018 240);
-  --globe-coast: oklch(52.0% 0.022 238);
-  --globe-graticule: oklch(28.5% 0.016 245);
-  --globe-meridian-special: oklch(56.0% 0.070 58);
-  --globe-cube-face: oklch(65.0% 0.075 198);
-  --globe-rim: oklch(44.0% 0.026 242);
-  --globe-cell-fill: oklch(62.0% 0.095 178);
-  --globe-cell-stroke: oklch(77.0% 0.105 178);
-  --globe-cell-active: oklch(78.0% 0.155 58);
-  --globe-hilbert: oklch(76.0% 0.150 62);
-  --globe-region: oklch(68.0% 0.165 30);
-  --globe-probe: oklch(86.0% 0.120 82);
-  --globe-bit-face: oklch(73.0% 0.145 58);
-  --globe-bit-hilbert: oklch(72.0% 0.105 178);
-  --globe-bit-sentinel: oklch(68.0% 0.165 30);
+  --globe-space: oklch(11.8% 0.015 248);
+  --globe-ocean: oklch(17.8% 0.028 242);
+  --globe-ocean-lit: oklch(23.5% 0.036 235);
+  --globe-atmosphere: oklch(62.0% 0.085 215);
+  --globe-land: oklch(27.0% 0.019 242);
+  --globe-land-shadow: oklch(13.5% 0.018 246);
+  --globe-coast: oklch(57.0% 0.026 232);
+  --globe-graticule: oklch(27.5% 0.018 244);
+  --globe-meridian-special: oklch(60.0% 0.085 64);
+  --globe-cube-face: oklch(68.0% 0.085 198);
+  --globe-rim: oklch(48.0% 0.034 232);
+  --globe-cell-fill: oklch(64.0% 0.105 182);
+  --globe-cell-stroke: oklch(79.0% 0.112 182);
+  --globe-cell-active: oklch(79.0% 0.155 64);
+  --globe-hilbert: oklch(77.5% 0.150 66);
+  --globe-region: oklch(69.5% 0.172 30);
+  --globe-probe: oklch(88.0% 0.125 88);
+  --globe-demo-poly: oklch(74.0% 0.105 215);
+  --globe-demo-window: oklch(84.0% 0.025 220);
+  --globe-bit-face: oklch(74.5% 0.145 64);
+  --globe-bit-hilbert: oklch(73.0% 0.112 182);
+  --globe-bit-sentinel: oklch(69.5% 0.172 30);
   --globe-bit-zero: oklch(56.0% 0.014 240);
+
+  /* Chart series tokens (high contrast, color-blind aware paired with pattern/shape) */
+  --chart-adaptive: oklch(74.5% 0.145 64);
+  --chart-fixed20: oklch(73.0% 0.115 182);
+  --chart-fixed12: oklch(70.0% 0.120 245);
+  --chart-optimized: oklch(73.0% 0.128 148);
+  --chart-chord: oklch(76.0% 0.110 310);
+  --chart-scan: oklch(68.5% 0.165 28);
+  --chart-grid: oklch(28.0% 0.016 245);
 }
 
 /* Sheet 2: Atlantis Cyanotype — archival Prussian blueprint + drafting ochre */
 [data-sheet="cyanotype"] {
   color-scheme: dark;
-  --color-paper: oklch(22.0% 0.062 244);
-  --color-paper-2: oklch(26.5% 0.058 244);
-  --color-paper-3: oklch(31.5% 0.054 244);
-  --color-ink: oklch(95.5% 0.008 220);
-  --color-ink-2: oklch(84.5% 0.016 225);
-  --color-muted: oklch(73.5% 0.020 228);
-  --color-rule: oklch(41.0% 0.045 242);
-  --color-accent: oklch(83.0% 0.125 84);
-  --color-accent-hover: oklch(87.5% 0.120 84);
-  --color-accent-ink: oklch(20.0% 0.050 244);
-  --color-focus: oklch(87.0% 0.165 86);
-  --color-error: oklch(74.0% 0.165 26);
-  --color-success: oklch(78.0% 0.115 162);
-  --color-scrim: oklch(18.0% 0.055 244 / 0.72);
-  --color-panel-glass: oklch(25.0% 0.058 244 / 0.92);
+  --color-paper: oklch(20.5% 0.062 246);
+  --color-paper-2: oklch(24.8% 0.060 245);
+  --color-paper-3: oklch(29.8% 0.056 244);
+  --color-surface-elev: oklch(23.5% 0.060 245 / 0.94);
+  --color-ink: oklch(96.0% 0.008 215);
+  --color-ink-2: oklch(85.0% 0.016 222);
+  --color-muted: oklch(74.0% 0.022 226);
+  --color-rule: oklch(39.0% 0.048 242);
+  --color-rule-strong: oklch(50.0% 0.044 238);
+  --color-accent: oklch(84.0% 0.128 84);
+  --color-accent-hover: oklch(88.5% 0.122 84);
+  --color-accent-soft: oklch(84.0% 0.128 84 / 0.15);
+  --color-accent-ink: oklch(19.0% 0.052 246);
+  --color-focus: oklch(88.0% 0.165 86);
+  --color-error: oklch(74.5% 0.165 26);
+  --color-error-soft: oklch(74.5% 0.165 26 / 0.16);
+  --color-success: oklch(79.0% 0.118 164);
+  --color-success-soft: oklch(79.0% 0.118 164 / 0.16);
+  --color-info: oklch(82.0% 0.080 205);
+  --color-scrim: oklch(16.0% 0.058 246 / 0.72);
+  --color-panel-glass: oklch(23.2% 0.060 245 / 0.93);
 
-  --globe-space: oklch(19.5% 0.064 244);
-  --globe-ocean: oklch(25.5% 0.068 244);
-  --globe-land: oklch(34.0% 0.056 240);
-  --globe-coast: oklch(82.0% 0.024 222);
-  --globe-graticule: oklch(37.5% 0.048 242);
-  --globe-meridian-special: oklch(74.0% 0.085 84);
-  --globe-cube-face: oklch(80.0% 0.055 206);
-  --globe-rim: oklch(64.0% 0.042 232);
-  --globe-cell-fill: oklch(74.0% 0.075 196);
-  --globe-cell-stroke: oklch(88.0% 0.045 205);
-  --globe-cell-active: oklch(85.0% 0.135 84);
-  --globe-hilbert: oklch(84.0% 0.135 84);
-  --globe-region: oklch(74.0% 0.160 32);
-  --globe-probe: oklch(93.0% 0.085 90);
-  --globe-bit-face: oklch(83.0% 0.125 84);
-  --globe-bit-hilbert: oklch(82.0% 0.075 196);
-  --globe-bit-sentinel: oklch(74.0% 0.160 32);
-  --globe-bit-zero: oklch(65.0% 0.025 232);
+  --globe-space: oklch(17.8% 0.065 246);
+  --globe-ocean: oklch(24.0% 0.070 244);
+  --globe-ocean-lit: oklch(30.5% 0.072 238);
+  --globe-atmosphere: oklch(74.0% 0.070 212);
+  --globe-land: oklch(33.5% 0.056 240);
+  --globe-land-shadow: oklch(18.5% 0.062 246);
+  --globe-coast: oklch(84.0% 0.022 218);
+  --globe-graticule: oklch(36.5% 0.050 242);
+  --globe-meridian-special: oklch(76.0% 0.090 84);
+  --globe-cube-face: oklch(82.0% 0.058 202);
+  --globe-rim: oklch(66.0% 0.044 230);
+  --globe-cell-fill: oklch(75.0% 0.080 194);
+  --globe-cell-stroke: oklch(90.0% 0.042 204);
+  --globe-cell-active: oklch(86.0% 0.135 84);
+  --globe-hilbert: oklch(85.0% 0.135 84);
+  --globe-region: oklch(75.0% 0.162 32);
+  --globe-probe: oklch(94.0% 0.085 90);
+  --globe-demo-poly: oklch(82.0% 0.075 196);
+  --globe-demo-window: oklch(95.0% 0.010 215);
+  --globe-bit-face: oklch(84.0% 0.128 84);
+  --globe-bit-hilbert: oklch(83.0% 0.080 194);
+  --globe-bit-sentinel: oklch(75.0% 0.162 32);
+  --globe-bit-zero: oklch(66.0% 0.025 232);
+
+  --chart-adaptive: oklch(84.0% 0.128 84);
+  --chart-fixed20: oklch(82.0% 0.085 192);
+  --chart-fixed12: oklch(78.0% 0.095 235);
+  --chart-optimized: oklch(80.0% 0.115 152);
+  --chart-chord: oklch(82.0% 0.095 315);
+  --chart-scan: oklch(75.0% 0.162 30);
+  --chart-grid: oklch(36.5% 0.048 242);
 }
 
-/* Sheet 3: Atlas Parchment — cotton vellum + Prussian sea-cobalt ink */
+/* Sheet 3: Atlas Parchment — archival cotton vellum + Prussian sea-cobalt ink */
 [data-sheet="parchment"] {
   color-scheme: light;
-  --color-paper: oklch(94.8% 0.012 96);
-  --color-paper-2: oklch(91.4% 0.014 96);
-  --color-paper-3: oklch(87.2% 0.016 96);
-  --color-ink: oklch(21.0% 0.018 250);
-  --color-ink-2: oklch(33.5% 0.018 250);
+  --color-paper: oklch(95.2% 0.011 94);
+  --color-paper-2: oklch(91.8% 0.013 94);
+  --color-paper-3: oklch(87.6% 0.015 94);
+  --color-surface-elev: oklch(94.6% 0.012 94 / 0.95);
+  --color-ink: oklch(20.0% 0.018 250);
+  --color-ink-2: oklch(32.5% 0.018 250);
   --color-muted: oklch(44.5% 0.016 250);
-  --color-rule: oklch(77.5% 0.018 96);
-  --color-accent: oklch(42.0% 0.135 248);
-  --color-accent-hover: oklch(37.0% 0.140 248);
-  --color-accent-ink: oklch(96.0% 0.008 96);
-  --color-focus: oklch(44.0% 0.180 248);
-  --color-error: oklch(48.0% 0.180 26);
-  --color-success: oklch(44.0% 0.120 154);
+  --color-rule: oklch(78.0% 0.017 94);
+  --color-rule-strong: oklch(64.0% 0.020 94);
+  --color-accent: oklch(41.0% 0.138 248);
+  --color-accent-hover: oklch(35.5% 0.142 248);
+  --color-accent-soft: oklch(41.0% 0.138 248 / 0.11);
+  --color-accent-ink: oklch(96.5% 0.008 94);
+  --color-focus: oklch(43.0% 0.180 248);
+  --color-error: oklch(47.0% 0.180 26);
+  --color-error-soft: oklch(47.0% 0.180 26 / 0.10);
+  --color-success: oklch(43.0% 0.125 156);
+  --color-success-soft: oklch(43.0% 0.125 156 / 0.11);
+  --color-info: oklch(44.0% 0.115 215);
   --color-scrim: oklch(22.0% 0.018 250 / 0.45);
-  --color-panel-glass: oklch(93.8% 0.013 96 / 0.94);
+  --color-panel-glass: oklch(94.2% 0.012 94 / 0.94);
 
-  --globe-space: oklch(93.0% 0.013 96);
-  --globe-ocean: oklch(88.5% 0.024 230);
-  --globe-land: oklch(94.5% 0.018 92);
-  --globe-coast: oklch(42.0% 0.026 245);
-  --globe-graticule: oklch(79.5% 0.020 225);
-  --globe-meridian-special: oklch(48.0% 0.095 28);
-  --globe-cube-face: oklch(46.0% 0.095 248);
-  --globe-rim: oklch(54.0% 0.032 240);
-  --globe-cell-fill: oklch(46.0% 0.115 248);
-  --globe-cell-stroke: oklch(36.0% 0.125 248);
-  --globe-cell-active: oklch(52.0% 0.165 32);
-  --globe-hilbert: oklch(46.0% 0.130 58);
-  --globe-region: oklch(50.0% 0.175 28);
-  --globe-probe: oklch(36.0% 0.140 248);
-  --globe-bit-face: oklch(42.0% 0.135 248);
-  --globe-bit-hilbert: oklch(44.0% 0.110 176);
-  --globe-bit-sentinel: oklch(50.0% 0.175 28);
+  --globe-space: oklch(93.2% 0.013 94);
+  --globe-ocean: oklch(88.2% 0.026 228);
+  --globe-ocean-lit: oklch(92.8% 0.018 220);
+  --globe-atmosphere: oklch(54.0% 0.065 235);
+  --globe-land: oklch(95.4% 0.016 90);
+  --globe-land-shadow: oklch(76.0% 0.024 230);
+  --globe-coast: oklch(40.0% 0.028 246);
+  --globe-graticule: oklch(78.5% 0.022 225);
+  --globe-meridian-special: oklch(48.0% 0.105 28);
+  --globe-cube-face: oklch(44.0% 0.105 248);
+  --globe-rim: oklch(52.0% 0.036 240);
+  --globe-cell-fill: oklch(46.0% 0.118 248);
+  --globe-cell-stroke: oklch(35.0% 0.128 248);
+  --globe-cell-active: oklch(52.0% 0.170 32);
+  --globe-hilbert: oklch(46.0% 0.135 58);
+  --globe-region: oklch(49.0% 0.180 28);
+  --globe-probe: oklch(36.0% 0.145 248);
+  --globe-demo-poly: oklch(42.0% 0.125 220);
+  --globe-demo-window: oklch(26.0% 0.025 250);
+  --globe-bit-face: oklch(41.0% 0.138 248);
+  --globe-bit-hilbert: oklch(43.0% 0.115 176);
+  --globe-bit-sentinel: oklch(49.0% 0.180 28);
   --globe-bit-zero: oklch(55.0% 0.015 245);
+
+  --chart-adaptive: oklch(41.0% 0.138 248);
+  --chart-fixed20: oklch(44.0% 0.115 182);
+  --chart-fixed12: oklch(48.0% 0.110 280);
+  --chart-optimized: oklch(43.0% 0.125 152);
+  --chart-chord: oklch(48.0% 0.130 330);
+  --chart-scan: oklch(49.0% 0.175 28);
+  --chart-grid: oklch(80.0% 0.016 94);
 }

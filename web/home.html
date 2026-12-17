@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en" data-sheet="observatory">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MoonS2 — Spherical Geometry &amp; Spatial Indexing in Pure MoonBit</title>
+  <link rel="icon" href="./moons2.ico" type="image/x-icon">
+  <meta name="description" content="Pure MoonBit spherical geometry library and adaptive 3D bounding-box closest-edge spatial index, compiled to WASM-GC, JS, WASM, and Native with zero external dependencies.">
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(location.search);
+        var sheet = params.get("sheet") || localStorage.getItem("moons2.sheet") || "observatory";
+        if (sheet === "observatory" || sheet === "cyanotype" || sheet === "parchment") {
+          document.documentElement.dataset.sheet = sheet;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./home.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-group">
+          <a class="brand-mark" href="./home.html" data-nav-preserve aria-label="MoonS2">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5"></circle>
+              <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
+              <line x1="2.5" y1="12" x2="21.5" y2="12"></line>
+            </svg>
+            <span class="brand-title">MoonS2</span>
+          </a>
+          <span id="home-engine-badge" class="engine-badge" data-state="loading">Loading</span>
+        </div>
+
+        <nav class="site-nav" aria-label="Primary navigation">
+          <a class="nav-link" href="./home.html" aria-current="page" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a class="nav-link" href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a class="nav-link" href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="topbar-controls">
+          <div class="segmented sheet-segmented" role="group" aria-label="Cartographic sheet">
+            <button type="button" class="seg-btn" data-sheet-btn="observatory" aria-pressed="true" data-i18n="sheet.observatory">Observatory</button>
+            <button type="button" class="seg-btn" data-sheet-btn="cyanotype" aria-pressed="false" data-i18n="sheet.cyanotype">Cyanotype</button>
+            <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
+          </div>
+          <button type="button" id="lang-toggle" class="btn-secondary">中文</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container home-main">
+      <!-- Hero Section -->
+      <section class="hero-grid">
+        <div class="hero-copy">
+          <p class="hero-meta mono" data-i18n="hero.meta">Pure MoonBit · Zero External Dependencies · WASM-GC / JS / WASM / Native</p>
+          <h1 class="hero-title" data-i18n="hero.title">Spherical geometry and adaptive spatial indexing on S².</h1>
+          <p class="hero-desc" data-i18n="hero.desc">A clean-room MoonBit implementation inspired by Google S2 Geometry: 64-bit Hilbert cell indexing, exact BigInt + SoS predicates, antimeridian-safe covering, and an adaptive 3D bounding-box tree for closest-edge queries.</p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="./" data-nav-preserve data-i18n="hero.ctaStudio">Launch 3D Studio</a>
+            <a class="btn-secondary" href="./index-lab.html" data-nav-preserve data-i18n="hero.ctaLab">Open Index Lab</a>
+            <a class="btn-secondary" href="./benchmarks.html" data-nav-preserve data-i18n="hero.ctaBench">Explore Benchmarks</a>
+          </div>
+          <dl class="hero-specs">
+            <div>
+              <dt data-i18n="spec.engine">WASM-GC binary</dt>
+              <dd class="mono">285.3 KiB</dd>
+            </div>
+            <div>
+              <dt data-i18n="spec.tests">All-target tests</dt>
+              <dd class="mono">98 / 98 × 4</dd>
+            </div>
+            <div>
+              <dt data-i18n="spec.error">Max oracle error</dt>
+              <dd class="mono">8.47e-16 rad</dd>
+            </div>
+            <div>
+              <dt data-i18n="spec.license">License</dt>
+              <dd class="mono">Apache-2.0</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-stage">
+          <canvas id="hero-canvas" class="hero-canvas" role="img" aria-label="Interactive MoonS2 3D spherical geometry preview"></canvas>
+          <div class="hero-stage-bar">
+            <div class="segmented" role="group" aria-label="Preview scenes">
+              <button type="button" class="seg-btn" data-hero-scene="trans_pacific" aria-pressed="true" data-i18n="scene.pacific">Beijing → SF</button>
+              <button type="button" class="seg-btn" data-hero-scene="north_pole" aria-pressed="false" data-i18n="scene.pole">North Pole</button>
+              <button type="button" class="seg-btn" data-hero-scene="fiji" aria-pressed="false" data-i18n="scene.fiji">Fiji ±180°</button>
+              <button type="button" class="seg-btn" data-hero-scene="ring_harbor" aria-pressed="false" data-i18n="scene.harbor">Holed Bay</button>
+            </div>
+            <span id="hero-readout" class="hero-readout mono">—</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Verified Engineering Evidence Strip -->
+      <section class="evidence-section" aria-label="Verified M2.5 metrics">
+        <div class="section-head">
+          <h2 data-i18n="ev.title">Measured &amp; independently verified (M2.5)</h2>
+          <span class="section-meta mono" data-i18n="ev.scope">Snapshot 2026-12-17 · Ryzen 9 7940H · MoonBit 1.0.0-rc1</span>
+        </div>
+        <div class="evidence-grid">
+          <article class="ev-card">
+            <span class="ev-num mono">30.84</span>
+            <h3 data-i18n="ev.c1Title">Mean points tested / query</h3>
+            <p data-i18n="ev.c1Desc">In the 5,000-point local cluster where fixed L12 puts all 5,000 points into one bucket, adaptive BVH splits into 233 leaves and tests 987 points across 32 queries (specific local-cluster benchmark).</p>
+          </article>
+          <article class="ev-card">
+            <span class="ev-num mono">11,424</span>
+            <h3 data-i18n="ev.c2Title">Differential benchmark checks</h3>
+            <p data-i18n="ev.c2Desc">357 matrix rows + 72 small-set ablations verified against independent JS geometry references, plus 75,672 randomized queries and 26 source fault injections.</p>
+          </article>
+          <article class="ev-card">
+            <span class="ev-num mono">1,201 → 1</span>
+            <h3 data-i18n="ev.c3Title">Adversarial counterexample fix</h3>
+            <p data-i18n="ev.c3Desc">On 1,200 distant 150° arcs plus one nearby point, great-circle axis-bound intersection cut edges tested per query from 1,201 down to 1.</p>
+          </article>
+          <article class="ev-card">
+            <span class="ev-num mono">0.240 µs</span>
+            <h3 data-i18n="ev.c4Title">WASM-GC adaptive query</h3>
+            <p data-i18n="ev.c4Desc">Archived local 5,000-point closest-edge query (build 2.458 ms; 521-query break-even vs. chord² scan). Small sets ≤32 points automatically fall back to direct scan.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Core Capabilities -->
+      <section class="cap-section">
+        <div class="section-head">
+          <h2 data-i18n="cap.title">Core spherical geometry stack</h2>
+          <a class="text-link" href="./benchmarks.html" data-nav-preserve data-i18n="cap.link">Inspect full benchmark matrix →</a>
+        </div>
+        <div class="cap-grid">
+          <article class="cap-card">
+            <h3 data-i18n="cap.1Title">64-bit Hilbert S2CellId</h3>
+            <p data-i18n="cap.1Desc">3-bit cube face + up to 60-bit Hilbert curve position (L0–L30, sub-cm² precision) + sentinel LSB. Exact 7-neighbor corner and 8-neighbor cross-face topology.</p>
+          </article>
+          <article class="cap-card">
+            <h3 data-i18n="cap.2Title">Exact BigInt + SoS predicates</h3>
+            <p data-i18n="cap.2Desc">Three-stage orientation filter: fast IEEE float check → exact dyadic BigInt 3×3 determinant → 13-term deterministic Simulation of Simplicity tie-breaker.</p>
+          </article>
+          <article class="cap-card">
+            <h3 data-i18n="cap.3Title">Adaptive 3D BVH closest-edge</h3>
+            <p data-i18n="cap.3Desc">Load-driven 3D bounding-box hierarchy separate from S2 covering. Supports incremental inserts, top-k, strict distance bounds, and stable ID tie-breaking.</p>
+          </article>
+          <article class="cap-card">
+            <h3 data-i18n="cap.4Title">Antimeridian &amp; polar regions</h3>
+            <p data-i18n="cap.4Desc">S2Cap, wrapped S2LatLngRect, holed S2Polygon, great-circle route corridor covering, and seam-safe RFC 7946 GeoJSON import/export.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Real Scenarios Entry -->
+      <section class="scenarios-section">
+        <div class="section-head">
+          <h2 data-i18n="use.title">Interactive scenarios (live MoonBit engine)</h2>
+          <a class="text-link" href="./index-lab.html" data-nav-preserve data-i18n="use.link">Open Index Lab →</a>
+        </div>
+        <div class="scenarios-grid">
+          <a class="scenario-card" href="./index-lab.html?scene=guangzhou" data-nav-preserve>
+            <span class="scenario-tag mono" data-i18n="use.s1Tag">Closest-Edge · Adaptive vs Fixed</span>
+            <h3 data-i18n="use.s1Title">Guangzhou urban proximity search</h3>
+            <p data-i18n="use.s1Desc">Click or drag a query crosshair across demo facilities in Guangzhou to inspect top-k distances and verify adaptive vs. fixed parity.</p>
+          </a>
+          <a class="scenario-card" href="./index-lab.html?scene=pacific" data-nav-preserve>
+            <span class="scenario-tag mono" data-i18n="use.s2Tag">Antimeridian · Route Corridor</span>
+            <h3 data-i18n="use.s2Title">Trans-Pacific flight corridor</h3>
+            <p data-i18n="use.s2Desc">Adjust great-circle half-width from Beijing to San Francisco across ±180°, track cell count &amp; cover ratio, and export RFC 7946 GeoJSON.</p>
+          </a>
+          <a class="scenario-card" href="./index-lab.html?scene=geofence" data-nav-preserve>
+            <span class="scenario-tag mono" data-i18n="use.s3Tag">Holed Polygon · Containment</span>
+            <h3 data-i18n="use.s3Title">Holed maritime geofence</h3>
+            <p data-i18n="use.s3Desc">Move a live probe between outer shell, excluded interior hole, and boundary to inspect real contains_point and closest_edge responses.</p>
+          </a>
+        </div>
+      </section>
+
+      <!-- Developer Quickstart (Honest local source instructions) -->
+      <section class="dev-section">
+        <div class="section-head">
+          <h2 data-i18n="dev.title">Developer usage &amp; repository build</h2>
+          <span class="section-meta" data-i18n="dev.status">Status: source repository (not yet published to mooncakes.io)</span>
+        </div>
+        <div class="dev-grid">
+          <div class="code-card">
+            <div class="code-head">
+              <span class="mono">MoonBit · adaptive_closest_edge.mbt</span>
+              <button type="button" id="btn-copy-code" class="btn-secondary btn-compact" data-i18n="dev.copy">Copy</button>
+            </div>
+            <pre class="code-block mono" id="quickstart-code">let p = @moons2.S2LatLng::from_degrees(23.123, 113.321).to_point()
+let shapes = Array::makei(256, i => {
+  let lng = 113.321 + i.to_double() * 0.000001
+  @moons2.S2Shape::point(@moons2.S2LatLng::from_degrees(23.123, lng).to_point())
+})
+let index = @moons2.S2ShapeIndex::from_shapes(shapes).unwrap()
+let query = @moons2.S2ClosestEdgeQuery::new(index)
+let (hits, stats) = query.find_closest_with_stats(p).unwrap()</pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span class="mono" data-i18n="dev.verifyTitle">Local verification commands</span>
+            </div>
+            <pre class="code-block mono">git clone https://github.com/Hollynoob114/moons2.git
+cd moons2
+moon check --deny-warn --target all
+moon test --target wasm-gc --release
+node scripts/bench-adaptive.mjs --check-csv
+node scripts/serve-web.mjs   # http://127.0.0.1:4174/</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container site-footer-inner">
+        <span data-i18n="footer.note">MoonS2 · Pure MoonBit spherical geometry &amp; adaptive spatial index · Apache-2.0</span>
+        <div class="footer-links">
+          <a href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./home.js"></script>
+</body>
+</html>

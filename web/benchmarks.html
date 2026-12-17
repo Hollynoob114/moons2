@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en" data-sheet="observatory">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MoonS2 Benchmark Explorer</title>
+  <link rel="icon" href="./moons2.ico" type="image/x-icon">
+  <meta name="description" content="Interactive M2.5 spatial index performance explorer for MoonS2 across JS, WASM-GC, and Native archived benchmarks.">
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(location.search);
+        var sheet = params.get("sheet") || localStorage.getItem("moons2.sheet") || "observatory";
+        if (sheet === "observatory" || sheet === "cyanotype" || sheet === "parchment") {
+          document.documentElement.dataset.sheet = sheet;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./benchmarks.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-group">
+          <a class="brand-mark" href="./home.html" data-nav-preserve aria-label="MoonS2">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5"></circle>
+              <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
+              <line x1="2.5" y1="12" x2="21.5" y2="12"></line>
+            </svg>
+            <span class="brand-title">MoonS2</span>
+          </a>
+          <span class="engine-badge" data-state="ready" data-i18n="bench.archiveBadge">M2.5 Archive</span>
+        </div>
+
+        <nav class="site-nav" aria-label="Primary navigation">
+          <a class="nav-link" href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a class="nav-link" href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a class="nav-link" href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./benchmarks.html" aria-current="page" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="topbar-controls">
+          <div class="segmented sheet-segmented" role="group" aria-label="Cartographic sheet">
+            <button type="button" class="seg-btn" data-sheet-btn="observatory" aria-pressed="true" data-i18n="sheet.observatory">Observatory</button>
+            <button type="button" class="seg-btn" data-sheet-btn="cyanotype" aria-pressed="false" data-i18n="sheet.cyanotype">Cyanotype</button>
+            <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
+          </div>
+          <button type="button" id="lang-toggle" class="btn-secondary">中文</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container bench-main">
+      <section class="bench-header">
+        <div class="bench-title-block">
+          <h1 data-i18n="bench.title">M2.5 Benchmark Explorer</h1>
+          <p class="bench-lead" data-i18n="bench.lead">Archived closest-edge index measurements across JS, WASM-GC, and Native (357 matrix rows + 72 small-set ablations). Not measured live in your browser.</p>
+        </div>
+        <div class="bench-downloads">
+          <a class="btn-secondary" href="./data/m25-index.csv" download="m25-index.csv" data-i18n="bench.dlMain">Download m25-index.csv</a>
+          <a class="btn-secondary" href="./data/m25-small.csv" download="m25-small.csv" data-i18n="bench.dlSmall">Download m25-small.csv</a>
+        </div>
+      </section>
+
+      <div id="bench-error" class="bench-error" role="alert" hidden></div>
+
+      <!-- Filter & Amortization Control Deck -->
+      <section class="control-strip" aria-label="Benchmark filters">
+        <div class="filter-grid">
+          <div class="filter-group">
+            <span class="filter-label" data-i18n="filter.target">Target runtime</span>
+            <div id="filter-target" class="segmented" role="group"></div>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label" data-i18n="filter.kind">Shape kind</span>
+            <div id="filter-kind" class="segmented" role="group"></div>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label" data-i18n="filter.dist">Spatial distribution</span>
+            <div id="filter-dist" class="segmented" role="group"></div>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label" data-i18n="filter.shapes">Shape count</span>
+            <div id="filter-shapes" class="segmented" role="group"></div>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label" data-i18n="filter.scale">Chart axis</span>
+            <div class="segmented" role="group">
+              <button type="button" class="seg-btn" id="scale-linear" data-scale="linear" aria-pressed="false" data-i18n="scale.linear">Linear</button>
+              <button type="button" class="seg-btn" id="scale-log" data-scale="log" aria-pressed="true" data-i18n="scale.log">Log</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="reuse-bar">
+          <div class="reuse-head">
+            <label for="input-reuse-n" class="filter-label" data-i18n="reuse.label">Index reuse count (N queries per build)</label>
+            <div class="reuse-presets" role="group" aria-label="Reuse count presets">
+              <button type="button" class="chip-btn" data-reuse="16">16</button>
+              <button type="button" class="chip-btn" data-reuse="128">128</button>
+              <button type="button" class="chip-btn" data-reuse="1024" aria-pressed="true">1,024</button>
+              <button type="button" class="chip-btn" data-reuse="10000">10,000</button>
+            </div>
+          </div>
+          <div class="reuse-inputs">
+            <input id="slider-reuse-n" class="range-input" type="range" min="0" max="4.69897" step="0.01" value="3.0103" aria-label="Index reuse slider">
+            <input id="input-reuse-n" class="num-input mono reuse-num" type="number" min="1" max="1000000" step="1" value="1024">
+          </div>
+          <p class="reuse-formula mono" id="reuse-formula"></p>
+        </div>
+      </section>
+
+      <!-- KPI Summary Row -->
+      <section class="kpi-strip" id="kpi-strip" aria-label="Scenario metrics"></section>
+
+      <!-- Main Charts 2x2 Grid -->
+      <section class="charts-grid">
+        <article class="chart-card">
+          <header class="chart-head">
+            <div>
+              <h2 data-i18n="chart.queryTitle">Per-query latency (µs/query)</h2>
+              <p class="chart-sub" id="chart-query-sub"></p>
+            </div>
+          </header>
+          <div id="chart-query" class="chart-stage"></div>
+          <p class="chart-note" id="chart-query-note"></p>
+        </article>
+
+        <article class="chart-card">
+          <header class="chart-head">
+            <div>
+              <h2 data-i18n="chart.amortTitle">Amortized cost vs. reuse count N (µs/query)</h2>
+              <p class="chart-sub" id="chart-amort-sub"></p>
+            </div>
+          </header>
+          <div id="chart-amort" class="chart-stage"></div>
+          <p class="chart-note" id="chart-amort-note"></p>
+        </article>
+
+        <article class="chart-card">
+          <header class="chart-head">
+            <div>
+              <h2 data-i18n="chart.workTitle">Mean edges tested &amp; nodes visited per query</h2>
+              <p class="chart-sub" id="chart-work-sub"></p>
+            </div>
+          </header>
+          <div id="chart-work" class="chart-stage"></div>
+          <p class="chart-note" id="chart-work-note"></p>
+        </article>
+
+        <article class="chart-card">
+          <header class="chart-head">
+            <div>
+              <h2 id="chart-scale-title" data-i18n="chart.scaleTitle">Scaling across shape counts &amp; build cost</h2>
+              <p class="chart-sub" id="chart-scale-sub"></p>
+            </div>
+          </header>
+          <div id="chart-scale" class="chart-stage"></div>
+          <p class="chart-note" id="chart-scale-note"></p>
+        </article>
+      </section>
+
+      <!-- Honest Applicability & Small-Set Ablation -->
+      <section class="insights-grid">
+        <article class="panel-card">
+          <h2 data-i18n="scope.title">Method semantics &amp; applicability</h2>
+          <div id="method-guide" class="method-list"></div>
+          <div class="honesty-box" id="honesty-verdict"></div>
+        </article>
+
+        <article class="panel-card">
+          <h2 data-i18n="small.title">Small-set fallback ablation (m25-small.csv)</h2>
+          <p class="panel-desc" data-i18n="small.desc">Median of 3 rounds (µs/query) forcing scan vs. tree through the public query wrapper. Explains why adaptive falls back to direct scan at ≤32 points.</p>
+          <div class="table-wrap">
+            <table class="data-table" id="small-table">
+              <thead>
+                <tr>
+                  <th data-i18n="small.colSet">Dataset</th>
+                  <th class="num">JS (scan / tree)</th>
+                  <th class="num">WASM-GC (scan / tree)</th>
+                  <th class="num">Native (scan / tree)</th>
+                </tr>
+              </thead>
+              <tbody id="small-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- Full Data Table -->
+      <section class="panel-card table-card">
+        <div class="table-toolbar">
+          <div>
+            <h2 data-i18n="table.title">Archived rows for current scenario</h2>
+            <p class="panel-desc" id="table-meta"></p>
+          </div>
+          <label class="toggle-item">
+            <input type="checkbox" id="toggle-all-rows">
+            <span data-i18n="table.showAll">Show all 357 matrix rows</span>
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="main-table">
+            <thead>
+              <tr>
+                <th data-i18n="col.target">Target</th>
+                <th data-i18n="col.scenario">Scenario</th>
+                <th data-i18n="col.method">Method</th>
+                <th data-i18n="col.mode">Mode</th>
+                <th class="num" data-i18n="col.build">Build (ms)</th>
+                <th class="num" data-i18n="col.query">Query (µs)</th>
+                <th class="num" id="col-amort-head">Amort @ N (µs)</th>
+                <th class="num" data-i18n="col.splits">Splits</th>
+                <th class="num" data-i18n="col.leaf">Max leaf</th>
+                <th class="num" data-i18n="col.nodes">Nodes/q</th>
+                <th class="num" data-i18n="col.edges">Edges/q</th>
+              </tr>
+            </thead>
+            <tbody id="main-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Provenance Footer Card -->
+      <section class="provenance-strip" id="provenance-strip"></section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container site-footer-inner">
+        <span data-i18n="footer.note">MoonS2 · Pure MoonBit spherical geometry &amp; adaptive spatial index · Apache-2.0</span>
+        <div class="footer-links">
+          <a href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./benchmarks.js"></script>
+</body>
+</html>

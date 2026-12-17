@@ -8,3 +8,4 @@ README_ZH.md
 .hallmark/
 .serena/
 AGENTS.md
+node_modules/
