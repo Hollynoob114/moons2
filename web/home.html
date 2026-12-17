@@ -60,7 +60,7 @@
         <div class="hero-copy">
           <p class="hero-meta mono" data-i18n="hero.meta">Pure MoonBit · Zero External Dependencies · WASM-GC / JS / WASM / Native</p>
           <h1 class="hero-title" data-i18n="hero.title">Spherical geometry and adaptive spatial indexing on S².</h1>
-          <p class="hero-desc" data-i18n="hero.desc">A clean-room MoonBit implementation inspired by Google S2 Geometry: 64-bit Hilbert cell indexing, exact BigInt + SoS predicates, antimeridian-safe covering, and an adaptive 3D bounding-box tree for closest-edge queries.</p>
+          <p class="hero-desc" data-i18n="hero.desc">MoonS2 is a clean-room MoonBit library based on the published algorithms of Google S2 Geometry. It supports 64-bit Hilbert cell IDs, exact BigInt and SoS predicates, coverings across ±180° and an adaptive 3D bounding box tree for closest-edge queries.</p>
           <div class="hero-actions">
             <a class="btn-primary" href="./" data-nav-preserve data-i18n="hero.ctaStudio">Launch 3D Studio</a>
             <a class="btn-secondary" href="./index-lab.html" data-nav-preserve data-i18n="hero.ctaLab">Open Index Lab</a>
@@ -69,14 +69,14 @@
           <dl class="hero-specs">
             <div>
               <dt data-i18n="spec.engine">WASM-GC binary</dt>
-              <dd class="mono">285.3 KiB</dd>
+              <dd class="mono">297.0 KiB</dd>
             </div>
             <div>
               <dt data-i18n="spec.tests">All-target tests</dt>
-              <dd class="mono">98 / 98 × 4</dd>
+              <dd class="mono">106 / 106 × 4</dd>
             </div>
             <div>
-              <dt data-i18n="spec.error">Max oracle error</dt>
+              <dt data-i18n="spec.error">Max angular error (M2.5)</dt>
               <dd class="mono">8.47e-16 rad</dd>
             </div>
             <div>
@@ -103,29 +103,29 @@
       <!-- Verified Engineering Evidence Strip -->
       <section class="evidence-section" aria-label="Verified M2.5 metrics">
         <div class="section-head">
-          <h2 data-i18n="ev.title">Measured &amp; independently verified (M2.5)</h2>
+          <h2 data-i18n="ev.title">M2.5 benchmark results</h2>
           <span class="section-meta mono" data-i18n="ev.scope">Snapshot 2026-12-17 · Ryzen 9 7940H · MoonBit 1.0.0-rc1</span>
         </div>
         <div class="evidence-grid">
           <article class="ev-card">
             <span class="ev-num mono">30.84</span>
-            <h3 data-i18n="ev.c1Title">Mean points tested / query</h3>
-            <p data-i18n="ev.c1Desc">In the 5,000-point local cluster where fixed L12 puts all 5,000 points into one bucket, adaptive BVH splits into 233 leaves and tests 987 points across 32 queries (specific local-cluster benchmark).</p>
+            <h3 data-i18n="ev.c1Title">Points tested per query (mean)</h3>
+            <p data-i18n="ev.c1Desc">All 5,000 points in this cluster fall in one L12 cell. The adaptive BVH split them across 233 leaves and tested 987 points over 32 queries.</p>
           </article>
           <article class="ev-card">
             <span class="ev-num mono">11,424</span>
-            <h3 data-i18n="ev.c2Title">Differential benchmark checks</h3>
-            <p data-i18n="ev.c2Desc">357 matrix rows + 72 small-set ablations verified against independent JS geometry references, plus 75,672 randomized queries and 26 source fault injections.</p>
+            <h3 data-i18n="ev.c2Title">Query results checked</h3>
+            <p data-i18n="ev.c2Desc">An independent JavaScript implementation checked 32 results for each of 357 benchmark rows. Separate tests covered 72 small-set trials, 75,672 randomized queries and 26 source mutations.</p>
           </article>
           <article class="ev-card">
             <span class="ev-num mono">1,201 → 1</span>
-            <h3 data-i18n="ev.c3Title">Adversarial counterexample fix</h3>
-            <p data-i18n="ev.c3Desc">On 1,200 distant 150° arcs plus one nearby point, great-circle axis-bound intersection cut edges tested per query from 1,201 down to 1.</p>
+            <h3 data-i18n="ev.c3Title">Edges tested per query on long arcs</h3>
+            <p data-i18n="ev.c3Desc">The sample contains 1,200 distant 150° arcs and one nearby point. Tighter bounding boxes based on great-circle extrema let the search skip all 1,200 arcs.</p>
           </article>
           <article class="ev-card">
             <span class="ev-num mono">0.240 µs</span>
             <h3 data-i18n="ev.c4Title">WASM-GC adaptive query</h3>
-            <p data-i18n="ev.c4Desc">Archived local 5,000-point closest-edge query (build 2.458 ms; 521-query break-even vs. chord² scan). Small sets ≤32 points automatically fall back to direct scan.</p>
+            <p data-i18n="ev.c4Desc">For 5,000 clustered points, the 2.458 ms build cost breaks even after 521 queries compared with a chord² scan. Sets of 32 points or fewer use a direct scan.</p>
           </article>
         </div>
       </section>
@@ -156,17 +156,17 @@
         </div>
       </section>
 
-      <!-- Real Scenarios Entry -->
+      <!-- Interactive examples -->
       <section class="scenarios-section">
         <div class="section-head">
-          <h2 data-i18n="use.title">Interactive scenarios (live MoonBit engine)</h2>
+          <h2 data-i18n="use.title">Interactive examples</h2>
           <a class="text-link" href="./index-lab.html" data-nav-preserve data-i18n="use.link">Open Index Lab →</a>
         </div>
         <div class="scenarios-grid">
           <a class="scenario-card" href="./index-lab.html?scene=guangzhou" data-nav-preserve>
             <span class="scenario-tag mono" data-i18n="use.s1Tag">Closest-Edge · Adaptive vs Fixed</span>
             <h3 data-i18n="use.s1Title">Guangzhou urban proximity search</h3>
-            <p data-i18n="use.s1Desc">Click or drag a query crosshair across demo facilities in Guangzhou to inspect top-k distances and verify adaptive vs. fixed parity.</p>
+            <p data-i18n="use.s1Desc">Move the crosshair over sample data in Guangzhou to find the nearest k facilities and compare adaptive and fixed-level results.</p>
           </a>
           <a class="scenario-card" href="./index-lab.html?scene=pacific" data-nav-preserve>
             <span class="scenario-tag mono" data-i18n="use.s2Tag">Antimeridian · Route Corridor</span>
@@ -176,16 +176,16 @@
           <a class="scenario-card" href="./index-lab.html?scene=geofence" data-nav-preserve>
             <span class="scenario-tag mono" data-i18n="use.s3Tag">Holed Polygon · Containment</span>
             <h3 data-i18n="use.s3Title">Holed maritime geofence</h3>
-            <p data-i18n="use.s3Desc">Move a live probe between outer shell, excluded interior hole, and boundary to inspect real contains_point and closest_edge responses.</p>
+            <p data-i18n="use.s3Desc">Move the probe inside the geofence, into the hole or outside the outer ring. Compare the contains_point and closest_edge results at each location.</p>
           </a>
         </div>
       </section>
 
-      <!-- Developer Quickstart (Honest local source instructions) -->
+      <!-- Local build and tests -->
       <section class="dev-section">
         <div class="section-head">
-          <h2 data-i18n="dev.title">Developer usage &amp; repository build</h2>
-          <span class="section-meta" data-i18n="dev.status">Status: source repository (not yet published to mooncakes.io)</span>
+          <h2 data-i18n="dev.title">Build and test locally</h2>
+          <span class="section-meta" data-i18n="dev.status">The examples below use the GitHub source tree, including unreleased changes.</span>
         </div>
         <div class="dev-grid">
           <div class="code-card">

@@ -1,6 +1,6 @@
-// Reusable honest MoonBit WASM-GC / JS engine client for Home and Index Lab pages.
+// Shared MoonBit engine client for Home and Index Lab.
 // Loads ./engine/moons2.wasm (preferred) with fallback to ./engine/moons2.js.
-// Never fakes results; validates ABI exports and self-tests before marking ready.
+// Validate the ABI exports and run the self-tests before marking the engine ready.
 
 export class MoonS2Client {
   constructor() {

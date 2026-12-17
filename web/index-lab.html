@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MoonS2 Index Lab &amp; Live Scenarios</title>
+  <title>MoonS2 Index Lab</title>
   <link rel="icon" href="./moons2.ico" type="image/x-icon">
-  <meta name="description" content="Interactive spatial index laboratory and live MoonBit WASM-GC spherical geometry scenarios: Guangzhou proximity search, Trans-Pacific corridor, holed geofence, and 3D BVH walkthrough.">
+  <meta name="description" content="Try a proximity search in Guangzhou, cover a trans-Pacific route, test a geofence with a hole and explore an illustrative 3D BVH traversal.">
   <script>
     (function () {
       try {
@@ -57,8 +57,8 @@
     <main class="container lab-main">
       <section class="lab-header">
         <div>
-          <h1 data-i18n="lab.title">Spatial Index Lab &amp; Live Scenarios</h1>
-          <p class="lab-lead" data-i18n="lab.lead">Live MoonBit WASM-GC / JS engine queries paired with an explicit 3D XYZ bounding-box tree walkthrough.</p>
+          <h1 data-i18n="lab.title">Spatial Index Lab</h1>
+          <p class="lab-lead" data-i18n="lab.lead">Run MoonBit queries in your browser with WASM-GC or JavaScript. The 3D walkthrough illustrates how a bounding volume hierarchy (BVH) works.</p>
         </div>
         <div class="segmented scene-tabs" role="tablist" aria-label="Lab modules">
           <button type="button" class="seg-btn" role="tab" data-scene-tab="guangzhou" aria-selected="true" aria-pressed="true" data-i18n="tab.gz">Guangzhou Proximity</button>
@@ -76,7 +76,7 @@
           <div class="stage-card">
             <div class="stage-bar">
               <span class="stage-title" data-i18n="gz.stageTitle">Zhujiang New Town · Demo Facilities (Click or drag crosshair)</span>
-              <span class="badge-tag mono" data-i18n="gz.demoTag">Demo coordinates · Live MoonBit shape_query</span>
+              <span class="badge-tag mono" data-i18n="gz.demoTag">Sample data · Live MoonBit shape_query</span>
             </div>
             <canvas id="gz-canvas" class="interactive-canvas" width="760" height="480" tabindex="0" role="img" aria-label="Interactive Guangzhou proximity query map"></canvas>
             <div class="stage-foot mono" id="gz-coords">23.1230°N, 113.3210°E</div>
@@ -84,7 +84,7 @@
 
           <aside class="side-card">
             <h2 data-i18n="gz.panelTitle">Closest-Edge Query Controls</h2>
-            <p class="side-desc" data-i18n="gz.panelDesc">Runs both adaptive=true and adaptive=false on the live MoonBit engine to verify exact distance &amp; ID parity. Points and road segments are synthetic demo fixtures.</p>
+            <p class="side-desc" data-i18n="gz.panelDesc">Compare adaptive=true and adaptive=false on sample facilities and roads. Shape and edge IDs must match, and distances must differ by less than 1e-14 radians.</p>
 
             <div class="param-block">
               <div class="param-head">
@@ -145,7 +145,7 @@
 
           <aside class="side-card">
             <h2 data-i18n="pac.panelTitle">Corridor Covering Parameters</h2>
-            <p class="side-desc" data-i18n="pac.panelDesc">Adjust corridor half-width across the ±180° International Date Line and inspect S2RegionCoverer cell count, area, and over-coverage ratio.</p>
+            <p class="side-desc" data-i18n="pac.panelDesc">Adjust the half-width of the route corridor across ±180°. Compare the S2RegionCoverer cell count, covered area and cover ratio.</p>
 
             <div class="param-block">
               <div class="param-head">
@@ -199,7 +199,7 @@
 
           <aside class="side-card">
             <h2 data-i18n="geo.panelTitle">Containment &amp; Boundary Verdict</h2>
-            <p class="side-desc" data-i18n="geo.panelDesc">Executes real MoonBit contains_point + closest_edge queries on a polygon with an interior hole. Hole points return empty contains_point and positive distance to the hole ring.</p>
+            <p class="side-desc" data-i18n="geo.panelDesc">Move the probe to compare contains_point and closest_edge results for the geofence (#0), outer ring (#1) and hole (#2). A probe inside the hole lies outside the geofence.</p>
 
             <div class="param-block">
               <span class="filter-label" data-i18n="geo.modelLabel">Vertex containment model</span>
@@ -213,7 +213,7 @@
             <div id="geo-verdict" class="verdict-card"></div>
 
             <div class="json-card">
-              <span class="filter-label" data-i18n="geo.rawJson">Live engine JSON response</span>
+              <span class="filter-label" data-i18n="geo.rawJson">Query response (JSON)</span>
               <pre id="geo-json" class="json-pre mono"></pre>
             </div>
           </aside>
@@ -223,8 +223,8 @@
       <!-- SCENE D: ADAPTIVE 3D BVH LAB -->
       <section id="panel-bvh" class="lab-panel" role="tabpanel" hidden>
         <div class="math-banner">
-          <strong data-i18n="bvh.mathTitle">Key architectural distinction:</strong>
-          <span data-i18n="bvh.mathBody">M2.5 adaptive closest-edge uses a 3D XYZ bounding-box hierarchy (BVH) — NOT S2CellId subdivision. Containment &amp; intersection still use S2 covering. The live query box below runs real MoonBit shape_query (max 256 shapes via current bridge); the 3D BVH animation is explicitly an illustrative walkthrough matching s2_edge_tree.mbt split rules until the bridge exposes step-by-step trace events.</span>
+          <strong data-i18n="bvh.mathTitle">How the index works</strong>
+          <span data-i18n="bvh.mathBody">Adaptive closest-edge queries use a 3D bounding box hierarchy (BVH) in XYZ coordinates. Containment and intersection use S2CellId coverings. The animation illustrates how a separate sample of 48 points splits along the longest axis and how the search visits nodes. To record engine events, set include_trace to true in a shape_query request with a single closest_edge query.</span>
         </div>
 
         <div class="bvh-grid">
@@ -254,7 +254,7 @@
 
           <!-- Right: Live MoonBit Engine Parity + Archive Stats + Tree Timeline -->
           <aside class="side-card">
-            <h2 data-i18n="bvh.liveTitle">Live MoonBit shape_query &amp; Archive Evidence</h2>
+            <h2 data-i18n="bvh.liveTitle">Live shape_query results and archived timings</h2>
 
             <div class="param-block">
               <span class="filter-label" data-i18n="bvh.distLabel">Dataset distribution</span>
@@ -266,7 +266,7 @@
             </div>
 
             <div class="param-block">
-              <span class="filter-label" data-i18n="bvh.shapeLabel">Live bridge sample size (limit 256)</span>
+              <span class="filter-label" data-i18n="bvh.shapeLabel">Points in the live query (up to 256)</span>
               <div class="segmented" role="group">
                 <button type="button" class="seg-btn" data-bvh-count="32" aria-pressed="false">32</button>
                 <button type="button" class="seg-btn" data-bvh-count="128" aria-pressed="false">128</button>
@@ -284,13 +284,13 @@
           </aside>
         </div>
 
-        <!-- Honest M3 Roadmap Reservation -->
+        <!-- Proposed geometry APIs -->
         <section class="roadmap-card">
           <div class="roadmap-head">
-            <h3 data-i18n="m3.title">M3 Architecture Reservation (Not yet implemented in backend)</h3>
-            <span class="badge-tag mono" data-i18n="m3.tag">Planned · Backend Pending</span>
+            <h3 data-i18n="m3.title">Polyline and polygon operations</h3>
+            <span class="badge-tag mono" data-i18n="m3.tag">API proposals</span>
           </div>
-          <p data-i18n="m3.desc">Future M3 backend milestones will add S2Polyline projection/clipping, spherical polygon boolean operations (union, intersection, difference, symmetric difference), and live bridge stats/trace export (find_closest_with_trace). These capabilities are deliberately not simulated in JS.</p>
+          <p data-i18n="m3.desc">The proposed polyline_query API covers length, point projection and clipping. The polygon_boolean proposal covers union, intersection, difference and symmetric difference on the sphere. Neither API is available in the current engine.</p>
         </section>
       </section>
     </main>

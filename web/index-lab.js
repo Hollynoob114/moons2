@@ -1,6 +1,5 @@
-// MoonS2 Index Lab & Real-World Business Scenarios
-// Strictly backed by live MoonBit WASM-GC / JS engine calls (shape_query / cover_query),
-// archived CSV metrics from ./data/m25-index.csv, and an explicitly labeled illustrative 3D BVH walkthrough.
+// MoonS2 Index Lab runs shape_query and cover_query in WASM-GC or JS.
+// The BVH animation uses a separate sample. Timings come from ./data/m25-index.csv.
 
 import { GlobeRenderer, latLngToXyz } from "./globe.js";
 import { MoonS2Client } from "./shared/engine-client.js";
@@ -15,7 +14,7 @@ import {
 const EARTH_RADIUS_KM = 6371.01;
 const DEG = Math.PI / 180;
 
-// Demo urban dataset around Zhujiang New Town / Canton Tower (explicitly labeled as demo fixtures)
+// Synthetic facilities and roads around Zhujiang New Town and Canton Tower.
 const GZ_BOUNDS = { minLat: 23.104, maxLat: 23.144, minLng: 113.304, maxLng: 113.344 };
 const GZ_SHAPES = [
   { nameEn: "Canton Tower Plaza (demo)", nameZh: "广州塔广场（演示点）", kind: "landmark", shape: { type: "point", coordinates: [113.3245, 23.1065] } },
@@ -42,13 +41,13 @@ const GZ_SHAPES = [
 // Holed geofence rings ([lng, lat], closed) matching Studio Ring Harbor
 const GEOFENCE_OUTER = [[118.0, 24.5], [129.5, 23.8], [132.0, 33.2], [121.0, 35.4], [117.2, 29.8], [118.0, 24.5]];
 const GEOFENCE_HOLE = [[122.2, 27.4], [122.8, 31.2], [127.6, 30.6], [126.8, 26.8], [122.2, 27.4]];
-// Reverse hole winding to form an independent CCW polygon for exact engine-backed ring verification
+// Reverse the hole to query it as a separate counterclockwise polygon.
 const GEOFENCE_HOLE_CCW = GEOFENCE_HOLE.slice().reverse();
 const GEOFENCE_BOUNDS = { minLat: 21.5, maxLat: 37.5, minLng: 114.5, maxLng: 134.5 };
 
 const I18N = {
   en: {
-    "doc.title": "MoonS2 Index Lab & Live Scenarios",
+    "doc.title": "MoonS2 Index Lab",
     "nav.home": "Overview",
     "nav.studio": "Studio",
     "nav.indexLab": "Index Lab",
@@ -58,16 +57,16 @@ const I18N = {
     "sheet.parchment": "Parchment",
     "proj.3d": "3D Globe",
     "proj.2d": "2D Map",
-    "lab.title": "Spatial Index Lab & Live Scenarios",
-    "lab.lead": "Live MoonBit WASM-GC / JS engine queries paired with an explicit 3D XYZ bounding-box tree walkthrough.",
+    "lab.title": "Spatial Index Lab",
+    "lab.lead": "Run MoonBit queries in your browser with WASM-GC or JavaScript. The 3D walkthrough illustrates how a bounding volume hierarchy (BVH) works.",
     "tab.gz": "Guangzhou Proximity",
     "tab.pacific": "Pacific Corridor",
     "tab.geofence": "Holed Geofence",
     "tab.bvh": "Adaptive 3D BVH Lab",
     "gz.stageTitle": "Zhujiang New Town · Demo Facilities (Click or drag crosshair)",
-    "gz.demoTag": "Demo fixtures · Live MoonBit shape_query",
+    "gz.demoTag": "Sample data · Live MoonBit shape_query",
     "gz.panelTitle": "Closest-Edge Query Controls",
-    "gz.panelDesc": "Runs both adaptive=true and adaptive=false on the live MoonBit engine to verify exact distance & ID parity. Points and road segments are synthetic demo fixtures.",
+    "gz.panelDesc": "Compare adaptive=true and adaptive=false on sample facilities and roads. Shape and edge IDs must match, and distances must differ by less than 1e-14 radians.",
     "gz.topk": "Top-K results",
     "gz.maxDist": "Max distance cap (km)",
     "gz.fixedLevel": "S2 cell level (fixed path)",
@@ -75,7 +74,7 @@ const I18N = {
     "gz.colDist": "Distance",
     "pac.stageTitle": "Beijing (PEK) → San Francisco (SFO) · Antimeridian ±180°",
     "pac.panelTitle": "Corridor Covering Parameters",
-    "pac.panelDesc": "Adjust corridor half-width across the ±180° International Date Line and inspect S2RegionCoverer cell count, area, and over-coverage ratio.",
+    "pac.panelDesc": "Adjust the half-width of the route corridor across ±180°. Compare the S2RegionCoverer cell count, covered area and cover ratio.",
     "pac.halfWidth": "Corridor half-width",
     "pac.maxCells": "Max cells",
     "pac.maxLevel": "Max S2 level",
@@ -86,11 +85,11 @@ const I18N = {
     "geo.probeHole": "Inside hole",
     "geo.probeOutside": "Outside",
     "geo.panelTitle": "Containment & Boundary Verdict",
-    "geo.panelDesc": "Executes real MoonBit contains_point + closest_edge queries on the holed polygon alongside its shell & hole rings so interior-hole exclusion and nearest-ring attribution come strictly from the engine.",
+    "geo.panelDesc": "Move the probe to compare contains_point and closest_edge results for the geofence (#0), outer ring (#1) and hole (#2). A probe inside the hole lies outside the geofence.",
     "geo.modelLabel": "Vertex containment model",
-    "geo.rawJson": "Live engine JSON response",
-    "bvh.mathTitle": "Key architectural distinction:",
-    "bvh.mathBody": "M2.5 adaptive closest-edge uses a 3D XYZ bounding-box hierarchy (BVH) — NOT S2CellId subdivision. Containment & intersection still use S2 covering. The live query box runs real MoonBit shape_query (max 256 shapes via current bridge); the 3D BVH animation is explicitly an illustrative walkthrough matching s2_edge_tree.mbt split rules until the bridge exposes step-by-step trace events.",
+    "geo.rawJson": "Query response (JSON)",
+    "bvh.mathTitle": "How the index works",
+    "bvh.mathBody": "Adaptive closest-edge queries use a 3D bounding box hierarchy (BVH) in XYZ coordinates. Containment and intersection use S2CellId coverings. The animation illustrates how a separate sample of 48 points splits along the longest axis and how the search visits nodes. To record engine events, set include_trace to true in a shape_query request with a single closest_edge query.",
     "bvh.vizTitle": "3D Unit-Sphere & XYZ AABB Tree (Drag to orbit)",
     "bvh.illustrativeTag": "Illustrative Walkthrough",
     "bvh.play": "Play",
@@ -101,21 +100,21 @@ const I18N = {
     "bvh.legQueue": "Queued",
     "bvh.legPrune": "Pruned",
     "bvh.legWin": "Winner",
-    "bvh.liveTitle": "Live MoonBit shape_query & Archive Evidence",
+    "bvh.liveTitle": "Live shape_query results and archived timings",
     "bvh.distLabel": "Dataset distribution",
-    "bvh.shapeLabel": "Live bridge sample size (limit 256)",
+    "bvh.shapeLabel": "Points in the live query (up to 256)",
     "bvh.traceLog": "Illustrative BVH traversal timeline",
     "dist.local": "Local Cluster",
     "dist.global": "Global Uniform",
     "dist.identical": "Identical",
-    "m3.title": "M3 Architecture Reservation (Not yet implemented in backend)",
-    "m3.tag": "Planned · Backend Pending",
-    "m3.desc": "Future M3 backend milestones will add S2Polyline projection/clipping, spherical polygon boolean operations (union, intersection, difference, symmetric difference), and live bridge stats/trace export (find_closest_with_trace). These capabilities are deliberately not simulated in JS.",
+    "m3.title": "Polyline and polygon operations",
+    "m3.tag": "API proposals",
+    "m3.desc": "The proposed polyline_query API covers length, point projection and clipping. The polygon_boolean proposal covers union, intersection, difference and symmetric difference on the sphere. Neither API is available in the current engine.",
     "footer.note": "MoonS2 · Pure MoonBit spherical geometry & adaptive spatial index · Apache-2.0",
     "lang.switch": "中文",
   },
   zh: {
-    "doc.title": "MoonS2 空间索引实验室与业务场景",
+    "doc.title": "MoonS2 空间索引实验室",
     "nav.home": "概览",
     "nav.studio": "工作台",
     "nav.indexLab": "索引实验室",
@@ -125,39 +124,39 @@ const I18N = {
     "sheet.parchment": "羊皮卷",
     "proj.3d": "3D 地球",
     "proj.2d": "2D 地图",
-    "lab.title": "空间索引实验室与真实业务场景",
-    "lab.lead": "由真实 MoonBit WASM-GC / JS 引擎实时计算，搭配明确标注的教学示意三维包围盒树（BVH）遍历可视化。",
+    "lab.title": "空间索引实验室",
+    "lab.lead": "在浏览器中用 WASM-GC 或 JavaScript 运行 MoonBit 查询。三维动画演示包围盒层次树（BVH）的遍历过程。",
     "tab.gz": "广州附近检索",
     "tab.pacific": "跨太平洋航线",
     "tab.geofence": "带孔电子围栏",
     "tab.bvh": "自适应 3D BVH 实验室",
     "gz.stageTitle": "广州珠江新城 · 演示设施检索（点击或拖拽十字星）",
-    "gz.demoTag": "演示点位 · 实时 MoonBit shape_query",
+    "gz.demoTag": "示例数据 · 实时 MoonBit shape_query",
     "gz.panelTitle": "最近边检索与一致性对照",
-    "gz.panelDesc": "在真实 MoonBit 引擎上同步运行 adaptive=true 与 adaptive=false，核对两者返回的距离与形状 ID 完全一致。图中设施与道路为教学演示数据。",
+    "gz.panelDesc": "图中的设施和道路均为模拟数据。比较 adaptive=true 和 adaptive=false 的结果时，形状和边的 ID 须逐项相同，角距差须小于 1e-14 弧度。",
     "gz.topk": "Top-K 返回条数",
     "gz.maxDist": "最大检索半径（km）",
     "gz.fixedLevel": "固定路径 S2 层级",
     "gz.colFacility": "命中对象（演示数据）",
     "gz.colDist": "球面距离",
-    "pac.stageTitle": "北京 (PEK) → 旧金山 (SFO) · 跨 ±180° 国际日期变更线",
+    "pac.stageTitle": "北京 (PEK) → 旧金山 (SFO) · 跨 ±180° 经线",
     "pac.panelTitle": "大圆航线走廊参数",
-    "pac.panelDesc": "动态调整大圆航线半宽，实时观察跨反子午线连续几何、覆盖单元数量、覆盖面积与覆盖倍率变化。",
+    "pac.panelDesc": "调整跨越 ±180° 经线的航线走廊半宽，查看覆盖单元数、覆盖面积和覆盖倍率的变化。",
     "pac.halfWidth": "走廊半宽",
     "pac.maxCells": "最大单元数",
     "pac.maxLevel": "最大 S2 层级",
     "pac.export": "导出航线走廊 GeoJSON",
     "pac.openStudio": "在完整 3D 工作台中打开",
     "geo.stageTitle": "带孔海湾电子围栏（点击画布移动探针）",
-    "geo.probeInside": "外壳内部",
-    "geo.probeHole": "内孔排除区",
+    "geo.probeInside": "围栏内",
+    "geo.probeHole": "孔内",
     "geo.probeOutside": "围栏外部",
     "geo.panelTitle": "包含判定与最近边界结果",
-    "geo.panelDesc": "由真实 MoonBit 引擎同时查询带孔围栏（#0）、外环（#1）与孔环（#2），内孔排除状态与最近边归属均直接由真实球面引擎裁决，零前端近似。",
+    "geo.panelDesc": "移动探针，比较带孔围栏（#0）、外环（#1）和内环（#2）的 contains_point 与 closest_edge 结果。落在孔内的点不属于围栏。",
     "geo.modelLabel": "顶点包含语义模型",
-    "geo.rawJson": "实时引擎原始 JSON 返回",
-    "bvh.mathTitle": "关键数学与架构区分：",
-    "bvh.mathBody": "M2.5 自适应最近边使用的是三维 XYZ 包围盒层次树（BVH），并非 S2CellId 层级细分；点包含与区域相交仍沿用 S2 覆盖。右侧实时查询运行真实 MoonBit shape_query（受当前桥接 256 形状上限约束）；左侧 3D 包围盒树动画为严格按 s2_edge_tree.mbt 最长轴中点分裂规则构建的教学示意，真实遍历轨迹待后端暴露统计/轨迹桥接接口后直连。",
+    "geo.rawJson": "查询结果（JSON）",
+    "bvh.mathTitle": "索引原理",
+    "bvh.mathBody": "自适应最近边查询使用三维 XYZ 包围盒层次树（BVH），包含和相交查询使用 S2 单元覆盖（S2CellId）。动画用独立的 48 个示例点演示如何沿最长轴分裂和遍历节点。要记录引擎的遍历事件，请在 shape_query 请求中只传入一条 closest_edge 查询，并将 include_trace 设为 true。",
     "bvh.vizTitle": "三维单位球面与 XYZ 包围盒树（拖拽旋转视角）",
     "bvh.illustrativeTag": "教学示意 · 非实时内部轨迹",
     "bvh.play": "播放",
@@ -168,16 +167,16 @@ const I18N = {
     "bvh.legQueue": "待访问",
     "bvh.legPrune": "已剪枝",
     "bvh.legWin": "最终命中",
-    "bvh.liveTitle": "真实引擎查询对比与归档统计",
+    "bvh.liveTitle": "实时 shape_query 结果与归档耗时",
     "bvh.distLabel": "数据分布形态",
-    "bvh.shapeLabel": "实时桥接样本规模（上限 256）",
+    "bvh.shapeLabel": "实时查询点数（上限 256）",
     "bvh.traceLog": "教学示意 BVH 遍历时间轴",
     "dist.local": "局部密集",
     "dist.global": "全球分散",
     "dist.identical": "完全重合点",
-    "m3.title": "M3 阶段扩展预留（后端尚未实现）",
-    "m3.tag": "路线图预留 · 待后端实现",
-    "m3.desc": "后续 M3 后端将实现 S2Polyline 长度/投影/裁剪、球面多边形布尔运算（交集、并集、差集、对称差）以及逐步骤遍历轨迹导出接口。当前页面遵循数据诚实原则，不在前端 JS 伪造上述核心算法。",
+    "m3.title": "折线与多边形运算",
+    "m3.tag": "接口草案",
+    "m3.desc": "polyline_query 草案涵盖折线长度、点到折线的投影和折线裁剪。polygon_boolean 草案涵盖球面多边形的并集、交集、差集和对称差。当前引擎尚未提供这两个接口。",
     "footer.note": "MoonS2 · 纯 MoonBit 球面几何与自适应空间索引 · Apache-2.0",
     "lang.switch": "EN",
   },
@@ -651,7 +650,7 @@ class IndexLabApp {
     const badge = document.getElementById("lab-engine-badge");
     const errEl = document.getElementById("lab-error");
 
-    // Load archived M2.5 CSV in parallel so BVH Lab archive callout is 100% CSV-backed (zero hardcoding)
+    // Load the archived M2.5 timings alongside the engine.
     const [res] = await Promise.all([
       this.client.init(),
       fetch("./data/m25-index.csv", { cache: "no-store" })
@@ -777,7 +776,7 @@ class IndexLabApp {
       <span class="${exactMatch ? "parity-ok" : "parity-err"}">${
         exactMatch
           ? this.lang === "zh"
-            ? `✓ adaptive 与 fixed (L${this.gzLevel}) 返回 100% 逐项一致（${rA.length} 条命中）`
+            ? `✓ 自适应索引与固定 L${this.gzLevel} 比对通过（${rA.length} 条命中）`
             : `✓ Exact parity between adaptive & fixed L${this.gzLevel} (${rA.length} hits)`
           : "Mismatch detected"
       }</span>
@@ -1042,7 +1041,7 @@ class IndexLabApp {
       .join("");
   }
 
-  // ---- SCENE C: HOLED GEOFENCE (100% engine-backed 3-shape containment & boundary attribution) ----
+  // ---- SCENE C: HOLED GEOFENCE ----
   _runGeofence() {
     document.getElementById("geo-coords").textContent = `${this.geoProbe.lat.toFixed(4)}°N, ${this.geoProbe.lng.toFixed(4)}°E`;
     if (!this.client.isReady()) {
@@ -1074,7 +1073,7 @@ class IndexLabApp {
     const hitIds = res.queries[0].shape_ids || [];
     const closestAll = res.queries[1].results || [];
     const isInside = hitIds.includes(0);
-    // Strictly engine-determined: inside outer shell (#1) AND excluded by holed polygon (#0) => inside hole!
+    // The shell (#1) includes the hole, while the geofence (#0) excludes it.
     const inHole = !isInside && hitIds.includes(1);
 
     const nearestHoled = closestAll.find((r) => r.shape_id === 0) || null;
@@ -1307,7 +1306,7 @@ class IndexLabApp {
     this.bvhData = { points: vizPoints, target: vizTarget, nodes, steps };
     this.bvhStep = steps.length - 1;
 
-    // Run REAL MoonBit shape_query comparing adaptive vs fixed L12
+    // Compare adaptive and fixed L12 queries on the same sample.
     const liveBox = document.getElementById("bvh-live-box");
     if (this.client.isReady()) {
       const q = {
@@ -1328,19 +1327,23 @@ class IndexLabApp {
           this.bvhCount <= 32
             ? `<span class="parity-warn">${
                 this.lang === "zh"
-                  ? "注：纯点 ≤32 时真实自适应路径自动回退直接线性扫描（不建树）；左图 48 点动画仅作建树机制示意。"
-                  : "Note: live adaptive path falls back to direct scan at ≤32 points (no tree built); left 48-pt animation illustrates tree splits."
+                  ? "纯点集不超过 32 个点时，自适应查询直接扫描，不建树。动画另用 48 个点作教学示意。"
+                  : "For up to 32 points, the adaptive query scans directly without building a tree. The animation uses a separate 48-point sample."
               }</span>`
             : "";
         liveBox.innerHTML = `
           <span class="${parity ? "parity-ok" : "parity-err"}">${
-            this.lang === "zh"
-              ? `✓ 实时 MoonBit 引擎（${this.bvhCount} 点）：adaptive 与 fixed L12 结果 100% 一致`
-              : `✓ Live MoonBit engine (${this.bvhCount} pts): adaptive & fixed L12 exact parity`
+            parity
+              ? this.lang === "zh"
+                ? `✓ 自适应索引与固定 L12 比对通过（${this.bvhCount} 点，角距差小于 1e-14 弧度）`
+                : `✓ Adaptive vs. fixed L12 (${this.bvhCount} points) · exact parity on IDs, distances within 1e-14 rad`
+              : this.lang === "zh"
+                ? `自适应索引与固定 L12 的查询结果不一致（${this.bvhCount} 点）`
+                : `Adaptive and fixed L12 results mismatch (${this.bvhCount} points)`
           }</span>
           <span class="mono">${
             top
-              ? `Winner: shape #${top.shape_id} · dist = ${fmtDist(top.distance_radians)} (${top.distance_radians.toExponential(3)} rad)`
+              ? `Adaptive #${top.shape_id} · ${fmtDist(top.distance_radians)} (${top.distance_radians.toExponential(3)} rad)`
               : "No hit"
           }</span>
           <span class="mono">${

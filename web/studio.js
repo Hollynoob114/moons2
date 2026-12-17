@@ -1,7 +1,6 @@
 // MoonS2 Cartographic Observatory Studio controller.
-// Live-wired to the compiled MoonBit WASM-GC engine (./engine/moons2.wasm) with
-// honest JS ESM fallback (./engine/moons2.js), strict ABI & schema validation,
-// exact 64-bit S2CellId bit verification, and validated RFC 7946 GeoJSON export.
+// Loads ./engine/moons2.wasm with ./engine/moons2.js as the ESM fallback.
+// Validates the ABI, response schema, 64-bit S2CellIds and RFC 7946 GeoJSON exports.
 
 import { GlobeRenderer, latLngToXyz, xyzToLatLng, wrapLng } from "./globe.js";
 import { syncNavLinks } from "./shared/site-shell.js";
@@ -517,7 +516,7 @@ function parseVerificationEvidence(raw) {
   return { status: "unchecked", mode, verified: null, samplesChecked, samplesPassed };
 }
 
-// B04 & M01: Honest, generation-guarded async engine loader (WASM-GC primary, JS ESM fallback).
+// Ignore stale load completions when reconnecting to WASM-GC or the JS fallback.
 class MoonS2EngineAdapter {
   constructor() {
     this.status = "loading"; // "loading" | "pending" | "wasm" | "js" | "error"
@@ -2097,7 +2096,7 @@ class MoonS2Studio {
     return null;
   }
 
-  // B05 & B06: Honest non-coerced summary metrics and explicit verification states.
+  // Keep missing metrics distinct from zero and show the reported verification state.
   // Show a single em-dash placeholder in non-ok states instead of repeating state text across all 4 cells.
   _renderSummary() {
     const setUnavailable = () => {

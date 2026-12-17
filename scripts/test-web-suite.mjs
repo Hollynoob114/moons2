@@ -154,6 +154,30 @@ try {
   await page.click('button[data-scene-tab="bvh"]');
   const bvhLive = await page.textContent("#bvh-live-box");
   assert.ok(bvhLive.includes("exact parity"), `BVH 256-pt parity failed: ${bvhLive}`);
+  // Change one fixed-index hit so the two queries disagree despite both succeeding.
+  const mismatch = await page.evaluate(async () => {
+    const { MoonS2Client } = await import("./shared/engine-client.js");
+    const original = MoonS2Client.prototype.shapeQuery;
+    MoonS2Client.prototype.shapeQuery = function (request) {
+      const response = original.call(this, request);
+      if (request.adaptive === false) response.queries[0].results[0].shape_id = -1;
+      return response;
+    };
+    try {
+      document.querySelector('[data-bvh-dist="local"]').click();
+      const box = document.getElementById("bvh-live-box");
+      const en = box.querySelector(".parity-err")?.textContent;
+      document.getElementById("lang-toggle").click();
+      const zh = box.querySelector(".parity-err")?.textContent;
+      return { en, zh };
+    } finally {
+      MoonS2Client.prototype.shapeQuery = original;
+      if (document.documentElement.lang === "zh-CN") document.getElementById("lang-toggle").click();
+    }
+  });
+  assert.match(mismatch.en, /mismatch/i);
+  assert.match(mismatch.zh, /不一致/);
+  assert.doesNotMatch(mismatch.en + mismatch.zh, /✓|exact parity/i);
   // Verify BVH archive card dynamically matches CSV (global 5000 pts: fixed12=9.754 us, build=7.776 ms)
   await page.click('button[data-bvh-dist="global"]');
   const globalArchive = await page.textContent("#bvh-archive-box");
