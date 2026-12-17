@@ -1,0 +1,8 @@
+import {
+  "hollynoob114/moons2",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/env",
+  "moonbitlang/core/math",
+}
+
+pkgtype(kind: "executable")
