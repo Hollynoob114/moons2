@@ -12,7 +12,7 @@
 - **Benchmarks** compares build cost and query time across 357 archived rows and 72 small-set trials. The figures come from recorded runs.
 - **Index Lab** runs spatial queries and illustrates the bounding box hierarchy (BVH). Its traversal timeline is illustrative. For recorded engine events, see the [trace API and examples](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md).
 
-This checkout implements a subset of S2. The [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) describes the unreleased changes to `0.1.0`. Polygon Boolean operations and polyline clipping are [proposals](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md).
+MoonS2 implements a subset of S2. Polygon Boolean operations and polyline clipping are [proposed APIs](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md). See the [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) for unreleased changes.
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/studio-en.png)
 
@@ -124,15 +124,13 @@ occupied one L12 bucket. Adaptive top-1 examined 30.84 points per query on
 average. JS took 1.221 µs versus 10.977 µs for a specialized chord scan.
 Building took 8.917 ms. A 100-point scan still won on both JS and WASM-GC.
 Run `node scripts/bench-adaptive.mjs` or add `--check-csv` to verify the
-[recorded trials](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/m25-index.csv) including Native. This is a MoonS2
-implementation of a subset of spherical queries.
+[recorded trials](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/m25-index.csv) including Native.
 
 For the same local points a second run took 0.402 µs per query. The first
 run stays in the archive. Reuse matters, especially on Native. With 1,024
 queries the local point index cost 7.824 µs per query including the build,
 against 4.348 µs for the chord scan. Run `node scripts/test-adaptive-archive.mjs`
-to exercise the archive checks. Charts, source and data links open the
-repository online. The example above works with the library alone.
+to check that the validator rejects corrupted records.
 
 ### Numerical boundaries
 
@@ -178,6 +176,8 @@ One local run of `node scripts/bench.mjs` on Node v24.19.0, AMD Ryzen 9 7940H, M
 | `S2Cap` Zero-Radius Point Cap (nullable ratio check) | `0.066 ms` | `0.141 ms` | `0.206 ms` | `4 cells` / `sound_exterior=true` | n/a |
 
 ## Reproduce locally
+
+For build and pull request guidance, see [Contributing](https://github.com/Hollynoob114/moons2/blob/HEAD/CONTRIBUTING.md).
 
 Use MoonBit `1.0.0-rc1+3c0520448` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
 

@@ -12,7 +12,7 @@
 - **Benchmarks** 将建索引耗时和查询耗时分开展示，数据来自 357 行归档记录和 72 行小集合实验。
 - **Index Lab** 可运行空间查询，并用示意时间轴讲解包围盒层次结构（BVH）。要查看引擎实际访问了哪些节点，请看[轨迹接口与回放样例](docs/M4B_TRACE.md)。
 
-本仓库实现 S2 的部分功能。[更新记录](CHANGELOG.md)列出当前 `0.1.0` 源码中尚未发包的改动。多边形布尔运算和折线裁剪还在[接口设计阶段](docs/M3_API_DRAFT.md)。
+MoonS2 实现了 S2 的部分功能。多边形布尔运算和折线裁剪还在[接口设计阶段](docs/M3_API_DRAFT.md)。尚未发布的改动见[更新记录](CHANGELOG.md)。
 
 ![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
 
@@ -119,12 +119,11 @@ test "reuse an adaptive index" {
 自适应查询最近一点平均只检查 30.84 个点。JS 查询耗时 1.221 µs，弦长全扫为
 10.977 µs，建库另需 8.917 ms。100 点时 JS 和 WASM-GC 仍是弦长全扫更快。
 运行 `node scripts/bench-adaptive.mjs` 可复测，加 `--check-csv` 可核对
-[含 Native 的原始记录](docs/m25-index.csv)。本库只实现了 S2 球面查询的一部分。
+[含 Native 的原始记录](docs/m25-index.csv)。
 
 同一批局部点的 JS 第二轮为 0.402 µs，归档保留第一轮。Native 局部点若只复用
 1,024 次，含建库每次为 7.824 µs，弦长全扫为 4.348 µs。运行
-`node scripts/test-adaptive-archive.mjs` 可执行归档变异测试。
-图片、源码、数据和报告链接指向在线仓库，运行上方示例只需库本身。
+`node scripts/test-adaptive-archive.mjs` 可检查校验器能否识别损坏的归档记录。
 
 ### 数值边界
 
@@ -165,6 +164,8 @@ test "reuse an adaptive index" {
 | `S2Cap` 零半径点球冠（可空覆盖倍率验证） | `0.066 ms` | `0.141 ms` | `0.206 ms` | `4 单元` / `sound_exterior=true` | n/a |
 
 ## 本地复验
+
+构建与提交说明见[贡献指南](CONTRIBUTING.md)。
 
 使用 MoonBit `1.0.0-rc1+3c0520448` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
 

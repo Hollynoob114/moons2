@@ -99,6 +99,7 @@ jobs:
           test -f README.mbt.md
           test -f README.md
           test -f README_ZH.md
+          test -f CONTRIBUTING.md
           diff -u README.mbt.md README.md
           node - <<'EOF'
           const fs = require("node:fs");
@@ -119,7 +120,7 @@ jobs:
           }
 
           const docs = [
-            "README.mbt.md", "README.md", "README_ZH.md", "CHANGELOG.md",
+            "README.mbt.md", "README.md", "README_ZH.md", "CHANGELOG.md", "CONTRIBUTING.md",
             "docs/M2.md", "docs/M2.5.md", "docs/M3_API_DRAFT.md",
             "docs/M4B_TRACE.md", "scripts/differential/README.md",
           ];
@@ -287,7 +288,7 @@ jobs:
             if (!files.has(local)) throw new Error("Missing packaged asset " + link);
           }
           EOF
-          if grep -E '^(AGENTS\.md$|node_modules/|web/|docs/|scripts/)' "$RUNNER_TEMP/moons2-files.txt"; then
+          if grep -E '^(AGENTS\.md$|CONTRIBUTING\.md$|\.codex/|node_modules/|web/|docs/|scripts/)' "$RUNNER_TEMP/moons2-files.txt"; then
             exit 1
           fi
 

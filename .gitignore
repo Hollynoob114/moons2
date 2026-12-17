@@ -3,6 +3,8 @@ _build/
 target/
 .mooncakes/
 .moonagent/
+/.codex/
+/AGENTS.md
 .hallmark/
 .serena/
 node_modules/
