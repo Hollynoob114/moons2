@@ -184,6 +184,9 @@ jobs:
       - name: moon test --target native --release
         run: moon test --target native --release
 
+      - name: Check the antimeridian route example
+        run: moon run examples/route --target wasm-gc
+
       - name: moon run cmd/main --target wasm-gc
         run: moon run cmd/main --target wasm-gc
 
@@ -227,6 +230,7 @@ jobs:
           node --check scripts/bench-adaptive.mjs
           node --check scripts/test-adaptive-archive.mjs
           node --check scripts/check-adaptive-bridge.mjs
+          node --check scripts/check-polyline-bridge.mjs
           node --check scripts/test-web-suite.mjs
           node --check scripts/trace-cases.mjs
           node --check scripts/bench-trace.mjs
@@ -257,6 +261,7 @@ jobs:
           sha256sum web/engine/moons2.wasm web/engine/moons2.js > /tmp/committed-engine.sha256
           (cd scripts && sh ./build-web.sh)
           node scripts/check-adaptive-bridge.mjs
+          node scripts/check-polyline-bridge.mjs
           sha256sum web/engine/moons2.wasm web/engine/moons2.js > /tmp/rebuilt-engine.sha256
           echo "Rebuilt web engine SHA-256:"
           cat /tmp/rebuilt-engine.sha256
@@ -274,7 +279,7 @@ jobs:
           moon package --list > "$RUNNER_TEMP/moons2-files.txt" 2>&1
           grep -Fxq 's2_edge_tree.mbt' "$RUNNER_TEMP/moons2-files.txt"
           grep -Fxq 's2_edge_search.mbt' "$RUNNER_TEMP/moons2-files.txt"
-          for file in LICENSE NOTICE README.mbt.md s2_edge_trace.mbt s2_shape_response.mbt; do
+          for file in LICENSE NOTICE README.mbt.md s2_edge_trace.mbt s2_shape_response.mbt s2_polyline.mbt s2_polyline_api.mbt s2_polyline_clip.mbt; do
             grep -Fxq "$file" "$RUNNER_TEMP/moons2-files.txt"
           done
           node --input-type=module - "$RUNNER_TEMP/moons2-files.txt" <<'EOF'

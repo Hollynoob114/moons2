@@ -1,4 +1,43 @@
-# M2 offline reference corpus
+# Offline geometry reference data
+
+## Spherical polylines
+
+Run `node scripts/check-polyline-bridge.mjs` from the repository root. The
+[128 frozen cases](polyline-reference.jsonl) use [Google S2 Java 2.0.0](https://github.com/google/s2-geometry-library-java)
+(Apache-2.0). The generator uses the public `S2Polyline` methods and
+`S2Polygon.intersectWithPolyline`. No Java code or dependencies are included
+in the MoonBit library or browser engines.
+
+Each line contains `[input, expected]`. Input consists of vertices, a query
+point, an interpolation fraction and closed rings. Expected fields are
+length, interpolation, projection, distance, edge index, edge fraction,
+route fraction and a list of `[vertices, start, end]` clips. The generator
+covers 64 regional routes through a shell with a hole, 32 global routes and
+16 pairs of antimeridian and polar routes. The 189 resulting fragments are
+checked in order. Counts and indices must match exactly. Unit-sphere chord
+errors, radian errors and fraction errors must be at most `2e-13`.
+
+Coincident arcs, tangencies, repeated vertices and empty paths use MoonS2
+semantics. They have separate tests. The 3,000 seeded route reversals per
+engine check a symmetry property and do not add to the reference count.
+
+To regenerate, use a Java 8 JDK with these Maven Central jars in a temporary
+classpath directory under `$DEPS` (set the variable to its absolute path).
+
+- `com.google.geometry:s2-geometry:2.0.0`
+- `com.google.guava:guava:25.1-jre`
+- `com.google.code.findbugs:jsr305:3.0.2`
+
+```sh
+javac -cp "$DEPS/*" -d "$DEPS" scripts/differential/PolylineReference.java
+java -cp "$DEPS:$DEPS/*" PolylineReference > "$DEPS/polyline-reference.jsonl"
+cmp "$DEPS/polyline-reference.jsonl" scripts/differential/polyline-reference.jsonl
+```
+
+Use `;` as the classpath separator on Windows. The checked-in file used
+Java 8u461 on Windows x64. Last-digit formatting can vary with the JDK.
+
+## M2 offline reference corpus
 
 Run `moon test scripts/differential --target wasm-gc --release` from the
 repository root, or use the normal full suite on each target. The generated
