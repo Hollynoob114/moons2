@@ -12,7 +12,7 @@
 - **Benchmarks** 将建索引耗时和查询耗时分开展示，数据来自 357 行归档记录和 72 行小集合实验。
 - **Index Lab** 可运行空间查询，并用示意时间轴讲解包围盒层次结构（BVH）。要查看引擎实际访问了哪些节点，请看[轨迹接口与回放样例](docs/M4B_TRACE.md)。
 
-MoonS2 实现了 S2 的部分功能。多边形布尔运算和折线裁剪还在[接口设计阶段](docs/M3_API_DRAFT.md)。尚未发布的改动见[更新记录](CHANGELOG.md)。
+MoonS2 实现了 S2 的部分功能。航线测量与围栏裁剪见[球面折线](#球面折线)。尚未发布的改动见[更新记录](CHANGELOG.md)。
 
 ![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
 
@@ -67,6 +67,12 @@ test "readme quickstart" {
   }
 }
 ```
+
+### 球面折线
+
+`S2Polyline` 支持测量航线、按累计弧长插值、查询最近投影和按带孔多边形裁剪。运行 `moon run examples/route --target wasm-gc`，可复现从东经 174° 到西经 174° 的赤道航线。全程 1,334.34 公里，扣除围栏外和孔内部分，剩下的两段合计 667.17 公里。
+
+`S2Polyline::from_lat_lng_degrees` 使用度制的 `(纬度, 经度)`，[`polyline_query` 接口](docs/M3_API_DRAFT.md#polyline_query)使用 `[经度, 纬度]`。航段和围栏边都沿球面短大圆弧。要排除沿边行走的片段，在 MoonBit 里传 `closed=false`，在 JSON 里传 `"boundary":"open"`。多边形之间的[布尔运算](docs/M3_API_DRAFT.md#polygon_boolean)仍处于设计阶段。
 
 ### 批量空间查询
 
@@ -131,7 +137,7 @@ test "reuse an adaptive index" {
 若需保留面界的三角函数舍入规则，直接用 `S2CellId::from_lat_lng(ll)`。
 极小球冠用 `S2Cap::from_center_angle` 构造，以 `get_radius()` 取回角半径。
 为保留平方下溢前的正半径，`S2Cap` 增加了一个私有字段。包外手写结构体字面量请改用
-`S2Cap::from_center_chord_angle(center, radius)`，两个公开字段仍可读，桥接 ABI 不变。
+`S2Cap::from_center_chord_angle(center, radius)`，两个公开字段仍可读，形状查询的调用方式不变。
 运行 `python -B scripts/audit-adaptive.py` 可检查回归测试是否捕获注入的故障。
 
 ## M2 库级审计
@@ -150,7 +156,7 @@ test "reuse an adaptive index" {
 
 ## WASM-GC 桥接实测
 
-在 AMD Ryzen 9 7940H、Node v24.19.0、MoonBit `1.0.0-rc1+3c0520448` 上运行一次 `node scripts/bench.mjs`。[引擎](docs/M4B_TRACE.md)大小为 304,171 字节（297.0 KiB，SHA-256 前缀 `f125292e9b406a6f`）。每个场景预热后计时 41 次，包含引擎调用和 JSON 序列化。结果校验、浏览器解析和绘制均不计时。
+以下为历史测量数据。在 AMD Ryzen 9 7940H、Node v24.19.0、MoonBit `1.0.0-rc1+3c0520448` 上运行一次 `node scripts/bench.mjs`。当时使用的[引擎](docs/M4B_TRACE.md)大小为 304,171 字节（297.0 KiB，SHA-256 前缀 `f125292e9b406a6f`）。每个场景预热后计时 41 次，包含引擎调用和 JSON 序列化。结果校验、浏览器解析和绘制均不计时。
 
 | 测试场景 | 中位数（Median） | P95 | 最大值（Max） | 输出与校验结论 | 覆盖倍率 |
 | :--- | :---: | :---: | :---: | :--- | :---: |
@@ -169,7 +175,7 @@ test "reuse an adaptive index" {
 
 使用 MoonBit `1.0.0-rc1+3c0520448` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
 
-完整仓库每个目标有 106 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
+完整仓库每个目标有 116 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all
@@ -181,7 +187,9 @@ moon test --target native --release
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh
+moon run examples/route --target wasm-gc
 node scripts/check-adaptive-bridge.mjs
+node scripts/check-polyline-bridge.mjs
 node scripts/bench-index.mjs --check-csv
 node scripts/bench-adaptive.mjs --check-csv
 node scripts/test-adaptive-archive.mjs
@@ -206,9 +214,10 @@ node scripts/test-web-suite.mjs
 | `s2_cap.mbt`, `s2_rect.mbt` | 球冠与跨反子午线矩形 | `r² ≥ 2` 对跖校验、稳定球面矩形面积 `Δλ · abs(sin φ₂ - sin φ₁)`（`Δλ` 为弧度经度跨度） |
 | `s2_loop.mbt`, `s2_polygon.mbt` | 球面环与带孔多边形 | `S2Point::origin()` 极点安全奇偶判定、带误差边距的 UV 单元判定、外壳/内孔/岛屿嵌套森林 |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | 单元并集与优先队列覆盖器 | 4 子节点父合并、最优优先 S2 堆调度、带预算的外部/内部/航线走廊覆盖 |
+| `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | 球面折线 | 弧长、插值、投影、围栏裁剪和 `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`297.0 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`314.3 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 

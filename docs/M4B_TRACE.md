@@ -1,6 +1,6 @@
 # M4-B | shape_query 统计与真实遍历回放
 
-`shape_query` 可以返回最近边搜索的工作量和遍历事件。引擎仍提供四个桥接导出，`version()` 返回 `0.1.0`。
+`shape_query` 可以返回最近边搜索的工作量和遍历事件。下表记录的是本页计时使用的四导出引擎。后续版本新增了 [`polyline_query`](M3_API_DRAFT.md#polyline_query)，两版的 `version()` 均返回 `0.1.0`。
 旧引擎的版本号相同，客户端应检查响应中是否存在 `stats` 和 `trace`。Index Lab 的时间轴是教学示意，实际回放数据见[三组 API 样例](m4b-trace.json)。
 
 | 引擎文件 | 字节 | SHA-256 |

@@ -6,6 +6,8 @@ These changes are available in the repository. The module and browser engines st
 
 ### Geometry and indexing
 
+- Add `S2Polyline` and [`polyline_query`](docs/M3_API_DRAFT.md#polyline_query) for arc length, interpolation, closest-point projection and clipping against spherical polygons with holes. Run the [antimeridian example](examples/route/main.mbt) or check the [Google S2 Java cases](scripts/differential/README.md).
+
 - Improve cell, cap and covering behavior near poles, face boundaries and very small radii. Preserve angular distance near antipodes with `point_to_edge_distance_radians`. See the [geometry audit](docs/M2.md) and [offline reference cases](scripts/differential/README.md).
 - Use an adaptive 3D bounding box hierarchy for nearest-edge queries, with a scan for small collections. Set `adaptive=false` to retain fixed-cell traversal. Containment and intersection still use S2 cell coverings. Compare the [measured build and query costs](docs/M2.5.md).
 - Expose `find_closest_with_stats` in MoonBit and optional `include_stats` and `include_trace` fields in `shape_query`. Trace requests accept one nearest-edge query and a bounded event count. See the [contract](docs/M4B_TRACE.md) and [replay cases](docs/m4b-trace.json).
@@ -14,7 +16,7 @@ These changes are available in the repository. The module and browser engines st
 
 - Replace external `S2Cap` struct literals with `S2Cap::from_center_chord_angle(center, radius)`. The new private field preserves tiny angular radii. To retain that precision, construct a cap with `from_center_angle` and read it with `get_radius()`.
 - `S2LatLng::to_point()` maps exact poles to the polar axis. Use `S2CellId::from_lat_lng` for the original cell assignment at seams.
-- The four browser exports are unchanged. A JSON request builds a single index for its batch and accepts up to 256 shapes. The [proposed polyline and polygon operations](docs/M3_API_DRAFT.md) remain unimplemented.
+- The new `polyline_query` export is additive. The four earlier exports keep their signatures. `shape_query` still builds a single index for its batch of up to 256 shapes. [Polygon Boolean operations](docs/M3_API_DRAFT.md#polygon_boolean) remain a proposal.
 
 ### Browser tools
 

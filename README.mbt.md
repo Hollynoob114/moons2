@@ -12,7 +12,7 @@
 - **Benchmarks** compares build cost and query time across 357 archived rows and 72 small-set trials. The figures come from recorded runs.
 - **Index Lab** runs spatial queries and illustrates the bounding box hierarchy (BVH). Its traversal timeline is illustrative. For recorded engine events, see the [trace API and examples](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md).
 
-MoonS2 implements a subset of S2. Polygon Boolean operations and polyline clipping are [proposed APIs](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md). See the [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) for unreleased changes.
+MoonS2 implements a subset of S2. See [spherical polylines](#spherical-polylines) for route operations and their boundaries. See the [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) for unreleased changes.
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/studio-en.png)
 
@@ -70,6 +70,12 @@ test "readme quickstart" {
   }
 }
 ```
+
+### Spherical polylines
+
+`S2Polyline` measures a route, interpolates a position by cumulative arc length, projects a point onto the nearest segment and clips the route against a polygon with holes. Run `moon run examples/route --target wasm-gc` for an equatorial route from 174° E to 174° W. Its two monitored sections total 667.17 km out of 1,334.34 km.
+
+MoonBit takes `(latitude, longitude)` pairs in degrees with `S2Polyline::from_lat_lng_degrees`. The [`polyline_query` bridge](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polyline_query) uses `[longitude, latitude]`. Both the route and the clipping rings follow short great-circle arcs. Use `closed=false` in MoonBit or `"boundary":"open"` in JSON to omit coincident boundary segments. Polygon Boolean operations are still [proposed](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polygon_boolean).
 
 ### Batch shape queries
 
@@ -140,7 +146,7 @@ seams. For a tiny angular cap, use `S2Cap::from_center_angle` and `get_radius()`
 A private precision field preserves a positive radius even when its square
 underflows. Replace external `S2Cap` record literals with
 `S2Cap::from_center_chord_angle(center, radius)`. Both public fields remain readable.
-The bridge ABI is unchanged. Run `python -B scripts/audit-adaptive.py` to verify
+The existing shape-query calling convention is unchanged. Run `python -B scripts/audit-adaptive.py` to verify
 that the regression tests catch injected faults.
 
 ## M2 library audit
@@ -162,7 +168,7 @@ use the angular API as squared chord lengths can underflow.
 
 ## WASM-GC bridge measurements
 
-One local run of `node scripts/bench.mjs` on Node v24.19.0, AMD Ryzen 9 7940H, MoonBit `1.0.0-rc1+3c0520448`. The [engine](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md) is 304,171 bytes (297.0 KiB, SHA-256 prefix `f125292e9b406a6f`). Each case has 41 timed samples after warmup. Times include the engine call and JSON serialization. Validation, browser parsing and rendering run outside the timed call.
+Archived run of `node scripts/bench.mjs` on Node v24.19.0, AMD Ryzen 9 7940H, MoonBit `1.0.0-rc1+3c0520448`. The [engine](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md) used for these measurements was 304,171 bytes (297.0 KiB, SHA-256 prefix `f125292e9b406a6f`). Each case has 41 timed samples after warmup. Times include the engine call and JSON serialization. Validation, browser parsing and rendering run outside the timed call.
 
 | Workload | Median | P95 | Max | Output & Verification Evidence | Cover Ratio |
 | :--- | :---: | :---: | :---: | :--- | :---: |
@@ -181,7 +187,7 @@ For build and pull request guidance, see [Contributing](https://github.com/Holly
 
 Use MoonBit `1.0.0-rc1+3c0520448` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
 
-The full repository suite has 106 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
+The full repository suite has 116 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
 
 ```sh
 moon check --deny-warn --target all
@@ -193,7 +199,9 @@ moon test --target native --release
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh
+moon run examples/route --target wasm-gc
 node scripts/check-adaptive-bridge.mjs
+node scripts/check-polyline-bridge.mjs
 node scripts/bench-index.mjs --check-csv
 node scripts/bench-adaptive.mjs --check-csv
 node scripts/test-adaptive-archive.mjs
@@ -218,9 +226,10 @@ node scripts/test-web-suite.mjs
 | `s2_cap.mbt`, `s2_rect.mbt` | Caps & antimeridian rectangles | `r² ≥ 2` antipodal cap checks, stable spherical rect area `Δλ · abs(sin φ₂ - sin φ₁)` (`Δλ` in radians) |
 | `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity, error-padded UV cell checks, nested shell/hole/island forest |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
+| `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | Spherical paths | Length, interpolation, projection, clipping and `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`297.0 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`314.3 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 

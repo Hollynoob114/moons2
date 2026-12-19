@@ -1,25 +1,75 @@
-# M3 球面几何接口草案（尚未实现）
+# 球面折线接口与多边形布尔运算草案
 
-以下 JSON 是手算的接口示例。当前引擎未导出 `polyline_query` 和 `polygon_boolean`，网站也未提供这两项操作。已实现的形状查询见 [`shape_query` 接口说明](M4B_TRACE.md)。
-
-建议沿用 JSON 字符串进出、`ok` 分支和 `[经度,纬度]` 度制，范围分别为 ±180、±90。原生坐标数组相邻点间走单位球面短大圆弧。经度 ±180 为同一点，极点忽略经度。角度和弧长用 rad，乘 6371.01 得 km，面积用 sr。拒绝非有限数、非法坐标、相邻对跖点和不合法环，错误示例为 `{"ok":false,"error_code":"InvalidInput","error":"antipodal edge"}`。输入、交点和输出各需独立预算，超限返回 `ResourceLimit`，不得静默丢片。具体上限待实测。
+`polyline_query` 已加入 JS 和 WASM-GC 引擎。网页客户端可调用 `MoonS2Client.polylineQuery(payload)`，工作台尚无专用控件。`polygon_boolean` 仍是设计草案。形状索引与遍历轨迹见 [shape_query](M4B_TRACE.md)。
 
 ## polyline_query
 
-`coordinates` 必传，`point` 和 `clip_polygon` 可选。下例在赤道上，裁剪框的两条竖边分别经过 −1° 和 2°。
+下例模拟一条东行航线穿过日界线附近的监测区。外环从东经 176° 延伸到西经 176°，中间有一个宽 2° 的豁口。航线全长约 1,334.34 公里，两段区内航线各约 333.59 公里。飞机位于北纬 1°、经度 180°，它在航线上的投影恰好落在豁口内。
 
 ```json
-{"coordinates":[[-2,0],[0,0],[4,0]],"point":[1,1],"clip_polygon":[[[-1,-2],[2,-2],[2,2],[-1,2],[-1,-2]]],"boundary":"closed"}
+{
+  "coordinates": [[174,0],[179,0],[-179,0],[-174,0]],
+  "point": [180,1],
+  "interpolate": 0.5,
+  "clip_polygon": [
+    [[176,-4],[-176,-4],[-176,4],[176,4],[176,-4]],
+    [[179,-1],[-179,-1],[-179,1],[179,1],[179,-1]]
+  ],
+  "boundary": "closed"
+}
 ```
+
+返回值按显示精度取整。直接调用引擎时请求和响应都是 JSON 字符串。
 
 ```json
-{"ok":true,"length_radians":0.10471975511965977,"length_km":667.1706070649036,"nearest":{"coordinates":[1,0],"distance_radians":0.017453292519943295,"edge_id":1,"t_edge":0.25,"t_line":0.5},"clips":[{"coordinates":[[-1,0],[0,0],[2,0]],"t_start":0.16666666666666666,"t_end":0.6666666666666666}]}
+{
+  "ok": true,
+  "length_radians": 0.20943951023932,
+  "length_km": 1334.341214129807,
+  "interpolated": [180,0],
+  "nearest": {
+    "coordinates": [180,0], "distance_radians": 0.0174532925199433,
+    "edge_id": 1, "t_edge": 0.5, "t_line": 0.5
+  },
+  "clips": [
+    {"coordinates": [[176,0],[179,0]], "t_start": 0.166666666666667, "t_end": 0.416666666666667},
+    {"coordinates": [[-179,0],[-176,0]], "t_start": 0.583333333333333, "t_end": 0.833333333333333}
+  ]
+}
 ```
 
-- `edge_id` 按输入段从 0 起，最近点限于闭短弧，垂足越界取端点。等距取最小段号再取最小局部参数。`t_edge` 为段首到投影的弧长除以段长，`t_line` 为累计弧长除以全长，均在 [0,1]。重合段用 0，保留原编号。全零长度或单点按点查询，两个参数为 0，单点 `edge_id=-1`。空线长度 0，最近点 `null`，裁剪为空。
-- 未请求的字段省略。投影针对原线。裁剪返回原方向、按全线参数排序的连续正长度片段，保留中间顶点，`t_start/end` 取原线参数。孔内排除，`closed` 默认保留共边，`open` 排除共边。切点不单独造线，开放端点用交点坐标表达片段极限，不能用端点是否列出来判断包含性。
+在仓库根目录执行 `moon run examples/route --target wasm-gc` 可运行[原生示例](../examples/route/main.mbt)。执行 `node scripts/check-polyline-bridge.mjs` 可在两个引擎上重放 [Google S2 Java 参考数据](../scripts/differential/README.md#spherical-polylines)，并检查反向航线、开闭边界、非法请求和资源上限。
+
+### 输入与单位
+
+- JSON 中每个坐标恰有两个有限数，依次为经度和纬度，范围分别是 ±180° 和 ±90°。MoonBit 的 `S2Polyline::from_lat_lng_degrees` 接收 `(纬度, 经度)`。经度 ±180° 表示同一点，极点经度无关。长度单位为弧度，换算公里采用球半径 6371.01 公里。
+- `coordinates` 必传，可为空。所有航段和围栏边均走较短的大圆弧。与 `shape_query` 中的 GeoJSON 多边形不同，围栏不会沿经纬度图上的直线加密。相邻对跖点和向量和的模不超过 3 倍双精度机器精度的点对会被拒绝。接近对跖时，微小的坐标变化就能明显改变弧线方向。
+- `point`、`interpolate`、`clip_polygon` 可单独使用，未请求时省略对应的响应字段。插值参数是累计里程占全长的比例，超出范围时取最近的端点。空线的插值和投影均为 `null`。单点和全零长度折线的插值均返回首点。
+- `clip_polygon` 由一个外环和零个或多个互不接触的内孔组成。每个环首尾须为同一点，至少有三个不同的顶点，取较小的一侧，方向不限。自交、孔越界、接触、嵌套孔以及恰好半球的歧义环都会被拒绝。`[]` 表示空区域。原生 `clip` 可直接接收已经验证的 `S2Polygon`。
+
+### 投影和裁剪
+
+- 投影始终针对原始航线。`edge_id` 从 0 开始，`t_edge` 是当前段内的弧长比例，`t_line` 是全线累计弧长比例。垂足超出短弧时取较近端点。距离相等时取最小段号，再取最小段内参数。共享顶点处两种距离公式可能有舍入差，比较时使用相对容差 `4 × 2⁻⁵²`。重合段保留原编号，局部参数为 0。全长为零时两个参数均为 0，单点的段号为 −1。
+- `clips` 按原方向和全线里程排列。计算每条短弧与各环的交点和共边区间，再对相邻切分点之间的弧段做球面中点包含测试。连续保留的弧段合并，保留原有内部顶点。`t_start`、`t_end` 都是原始航线上的比例。
+- `boundary` 默认为 `closed`，保留外环和内孔的共边。设为 `open` 时排除共边，若两个区内段只在被排除的边界点相接，返回两个片段。端点坐标表示开放区间的极限。孤立切点、空线和零长度段不会单独形成片段。
+- 判断点是否落在边界短弧上时，要求它沿归一化大圆法向的绝对分量不超过 `8 × 2⁻⁵²`，再检查短弧范围。此容差用于同一经线上的角度换算误差。极近的边界接触可能合并，输出仍受双精度弧长参数分辨率限制。
+
+### 资源上限
+
+| 项目 | 上限 |
+| --- | ---: |
+| JSON 字符串长度及嵌套深度 | 2,097,152 个 UTF-16 码元，32 层 |
+| JSON 航线坐标 | 4,096 |
+| JSON 围栏坐标，含闭合点 | 512 |
+| 裁剪时边界遍历和区间包含测试合计访问的多边形边数 | 1,048,576 |
+| 航段内部切分点总数 | 4,096 |
+| 所有输出片段的坐标总数 | 8,192 |
+
+前面三项用于请求解析，后三项也适用于原生裁剪。超限整次失败，返回 `ResourceLimit`，不会截断片段。非法输入返回 `InvalidInput`，例如 `{"ok":false,"error_code":"InvalidInput","error":"antipodal edge"}`。
 
 ## polygon_boolean
+
+以下是尚未导出的接口提案，面积单位为球面度（sr）。
 
 `a`、`b` 和上面的 `clip_polygon` 均为一组闭环，外环在前，后续是孔。支持 `union`、`intersection`、`difference`（A 减 B）、`symmetric_difference`。下例两个球面八分区只有北极点的经度写法不同。
 
@@ -34,10 +84,10 @@
 - 建议先限定为面结果。半开边界用于共享边归属，求面后闭合其边界，点接触或共边交集不生成零面积环。`delta_a_sr = area_sr − area_a_sr`。自交、孔穿壳、孔相交或外置先拒绝。大于半球的补集、全球需另定显式表示，未定前拒绝歧义请求。
 - `polygons` 为多面数组，每面按外环、内环返回球面坐标。让面内位于有向边左侧，外环逆时针、孔顺时针，闭合一次，规范起点和组件顺序。GeoJSON 另作折线细分、日界线切割、极区封口和孔重归属，非空 `geometry` 用 Polygon/MultiPolygon。面积基于球面结果计算。
 
-## 必测反例
+## 几何边界用例
 
 1. [179°,0°] 到 [−179°,0°] 长 2°，日界线投影参数 0.5。跨线孔、北极帽切图后做包含性回查，不能连出 358° 长边或丢孔。
 2. 重复点、反向折返、共享顶点等距、垂足落在延长线、近对跖与精确对跖分开测。反转非退化无并列线段后全线参数应为 `1−t`。
 3. 穿孔得到两段，切角得到零段，沿孔边按开闭模型裁决。相同面差和异或为空，互换 A/B 检查差集方向。对有孔、相离、嵌套、共边及极区案例验证并交面积和等于两输入面积和，跨 JS/WASM-GC 与独立参考交叉核验。
 
-设计参考包括 [S2Polyline 的投影与弧长参数](https://github.com/google/s2geometry/blob/master/src/s2/s2polyline.h)、[S2BooleanOperation 的边界模型](https://github.com/google/s2geometry/blob/master/src/s2/s2boolean_operation.h) 和 [RFC 7946 的日界线切割约定](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.1.9)。以上字段与退化规则是 MoonS2 提案。
+设计参考包括 [S2Polyline 的投影与弧长参数](https://github.com/google/s2geometry/blob/master/src/s2/s2polyline.h)、[S2BooleanOperation 的边界模型](https://github.com/google/s2geometry/blob/master/src/s2/s2boolean_operation.h) 和 [RFC 7946 的日界线切割约定](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.1.9)。折线的字段与退化规则由 MoonS2 定义。面布尔运算的示例和验收条件用于后续实现。
