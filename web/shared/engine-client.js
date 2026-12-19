@@ -120,6 +120,17 @@ export class MoonS2Client {
     return { ...parsed, _elapsedMs: elapsedMs };
   }
 
+  polylineQuery(payload) {
+    if (!this.isReady()) return { ok: false, error: "Engine not ready" };
+    if (typeof this.api.polyline_query !== "function") {
+      return { ok: false, error: "This engine does not support polyline_query" };
+    }
+    const t0 = performance.now();
+    const raw = this.api.polyline_query(typeof payload === "string" ? payload : JSON.stringify(payload));
+    const elapsedMs = performance.now() - t0;
+    return { ...JSON.parse(raw), _elapsedMs: elapsedMs };
+  }
+
   coverQuery(payload) {
     if (!this.isReady()) return { ok: false, error: "Engine not ready" };
     const t0 = performance.now();

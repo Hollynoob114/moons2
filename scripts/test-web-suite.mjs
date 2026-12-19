@@ -131,6 +131,35 @@ try {
   // 4. Test Index Lab & 3 Real Business Scenarios (index-lab.html)
   await page.goto(`${srv.url}index-lab.html?lang=en&scene=guangzhou`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.__MOONS2_LAB__?.getState().engineStatus === "wasm", undefined, { timeout: 10000 });
+  const probeRoute = () => page.evaluate(async () => {
+    const { MoonS2Client } = await import("./shared/engine-client.js");
+    const client = new MoonS2Client();
+    await client.init();
+    const result = client.polylineQuery({
+      coordinates: [[174,0],[179,0],[-179,0],[-174,0]], point: [180,1], interpolate: 0.5,
+      clip_polygon: [
+        [[176,-4],[-176,-4],[-176,4],[176,4],[176,-4]],
+        [[179,-1],[-179,-1],[-179,1],[179,1],[179,-1]],
+      ],
+    });
+    return { status: client.status, result };
+  });
+  const wasmUrl = "**/engine/moons2.wasm";
+  for (const backend of ["wasm", "js"]) {
+    // A truncated WASM module triggers fallback without a browser HTTP error.
+    if (backend === "js") await page.route(wasmUrl, route => route.fulfill({
+      contentType: "application/wasm", body: Buffer.from([0, 97, 115, 109]),
+    }));
+    const { status, result } = await probeRoute();
+    assert.equal(status, backend);
+    assert.equal(result.ok, true);
+    assert.equal(result.clips.length, 2);
+    assert.ok(Math.abs(result.nearest.t_line - 0.5) < 1e-12);
+    assert.ok(Math.abs(Math.abs(result.interpolated[0]) - 180) < 1e-10);
+    assert.ok(Math.abs(result.clips[1].t_end - 5 / 6) < 1e-12);
+    if (backend === "js") await page.unroute(wasmUrl);
+  }
+  console.log("Antimeridian route with a hole verified in WASM-GC and JS");
   const gzParity = await page.textContent("#gz-parity");
   assert.ok(gzParity.includes("Exact parity"), `Guangzhou parity failed: ${gzParity}`);
 
