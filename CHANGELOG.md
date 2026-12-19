@@ -6,6 +6,8 @@ These changes are available in the repository. The module and browser engines st
 
 ### Geometry and indexing
 
+- Add `S2Polygon::intersection` and the [`polygon_boolean` intersection operation](docs/M3_API_DRAFT.md#polygon_boolean). The [observation example](examples/intersection/main.mbt) clips a swath to a zone with a hole at the antimeridian.
+- Preserve meridians at boundary poles in GeoJSON and avoid cancellation in the chart orientation test for small rings.
 - Add `S2Polyline` and [`polyline_query`](docs/M3_API_DRAFT.md#polyline_query) for arc length, interpolation, closest-point projection and clipping against spherical polygons with holes. Run the [antimeridian example](examples/route/main.mbt) or check the [Google S2 Java cases](scripts/differential/README.md).
 
 - Improve cell, cap and covering behavior near poles, face boundaries and very small radii. Preserve angular distance near antipodes with `point_to_edge_distance_radians`. See the [geometry audit](docs/M2.md) and [offline reference cases](scripts/differential/README.md).
@@ -16,7 +18,7 @@ These changes are available in the repository. The module and browser engines st
 
 - Replace external `S2Cap` struct literals with `S2Cap::from_center_chord_angle(center, radius)`. The new private field preserves tiny angular radii. To retain that precision, construct a cap with `from_center_angle` and read it with `get_radius()`.
 - `S2LatLng::to_point()` maps exact poles to the polar axis. Use `S2CellId::from_lat_lng` for the original cell assignment at seams.
-- The new `polyline_query` export is additive. The four earlier exports keep their signatures. `shape_query` still builds a single index for its batch of up to 256 shapes. [Polygon Boolean operations](docs/M3_API_DRAFT.md#polygon_boolean) remain a proposal.
+- The `polyline_query` and `polygon_boolean` exports are additive. The four earlier exports keep their signatures. `shape_query` still builds a single index for its batch of up to 256 shapes. `polygon_boolean` returns `UnsupportedOperation` for union, difference and symmetric difference.
 
 ### Browser tools
 

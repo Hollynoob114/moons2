@@ -72,7 +72,13 @@ test "readme quickstart" {
 
 `S2Polyline` 支持测量航线、按累计弧长插值、查询最近投影和按带孔多边形裁剪。运行 `moon run examples/route --target wasm-gc`，可复现从东经 174° 到西经 174° 的赤道航线。全程 1,334.34 公里，扣除围栏外和孔内部分，剩下的两段合计 667.17 公里。
 
-`S2Polyline::from_lat_lng_degrees` 使用度制的 `(纬度, 经度)`，[`polyline_query` 接口](docs/M3_API_DRAFT.md#polyline_query)使用 `[经度, 纬度]`。航段和围栏边都沿球面短大圆弧。要排除沿边行走的片段，在 MoonBit 里传 `closed=false`，在 JSON 里传 `"boundary":"open"`。多边形之间的[布尔运算](docs/M3_API_DRAFT.md#polygon_boolean)仍处于设计阶段。
+`S2Polyline::from_lat_lng_degrees` 使用度制的 `(纬度, 经度)`，[`polyline_query` 接口](docs/M3_API_DRAFT.md#polyline_query)使用 `[经度, 纬度]`。航段和围栏边都沿球面短大圆弧。要排除沿边行走的片段，在 MoonBit 里传 `closed=false`，在 JSON 里传 `"boundary":"open"`。
+
+### 球面多边形交集
+
+MoonBit 使用 `a.intersection(b)`。JS 和 WASM-GC 的 [`polygon_boolean`](docs/M3_API_DRAFT.md#polygon_boolean) 支持 `"operation":"intersection"`。交集可包含多个独立区域和孔。只共边或只在顶点接触时返回空集。JSON 响应包括球面环、以球面度为单位的面积和用于绘图的 GeoJSON。并集、差集和对称差仍待实现。
+
+运行 `moon run examples/intersection --target wasm-gc` 可复现模拟卫星观测带与带孔统计区求交。剔除禁入区后，交集占观测带的 67.48%。球面上的一个带孔区域在日界线处分成两个地图多边形。
 
 ### 批量空间查询
 
@@ -175,7 +181,7 @@ test "reuse an adaptive index" {
 
 使用 MoonBit `1.0.0-rc1+3c0520448` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
 
-完整仓库每个目标有 116 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
+完整仓库每个目标有 124 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all
@@ -190,6 +196,8 @@ sh scripts/build-web.sh
 moon run examples/route --target wasm-gc
 node scripts/check-adaptive-bridge.mjs
 node scripts/check-polyline-bridge.mjs
+moon run examples/intersection --target wasm-gc
+node scripts/check-intersection-bridge.mjs
 node scripts/bench-index.mjs --check-csv
 node scripts/bench-adaptive.mjs --check-csv
 node scripts/test-adaptive-archive.mjs
@@ -214,10 +222,11 @@ node scripts/test-web-suite.mjs
 | `s2_cap.mbt`, `s2_rect.mbt` | 球冠与跨反子午线矩形 | `r² ≥ 2` 对跖校验、稳定球面矩形面积 `Δλ · abs(sin φ₂ - sin φ₁)`（`Δλ` 为弧度经度跨度） |
 | `s2_loop.mbt`, `s2_polygon.mbt` | 球面环与带孔多边形 | `S2Point::origin()` 极点安全奇偶判定、带误差边距的 UV 单元判定、外壳/内孔/岛屿嵌套森林 |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | 单元并集与优先队列覆盖器 | 4 子节点父合并、最优优先 S2 堆调度、带预算的外部/内部/航线走廊覆盖 |
+| `s2_intersection.mbt`, `s2_intersection_api.mbt` | 球面多边形交集 | 按交点切分短弧、组装有向边界和输出 `polygon_boolean` 结果 |
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | 球面折线 | 弧长、插值、投影、围栏裁剪和 `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`314.3 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.1 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 

@@ -75,7 +75,13 @@ test "readme quickstart" {
 
 `S2Polyline` measures a route, interpolates a position by cumulative arc length, projects a point onto the nearest segment and clips the route against a polygon with holes. Run `moon run examples/route --target wasm-gc` for an equatorial route from 174° E to 174° W. Its two monitored sections total 667.17 km out of 1,334.34 km.
 
-MoonBit takes `(latitude, longitude)` pairs in degrees with `S2Polyline::from_lat_lng_degrees`. The [`polyline_query` bridge](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polyline_query) uses `[longitude, latitude]`. Both the route and the clipping rings follow short great-circle arcs. Use `closed=false` in MoonBit or `"boundary":"open"` in JSON to omit coincident boundary segments. Polygon Boolean operations are still [proposed](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polygon_boolean).
+MoonBit takes `(latitude, longitude)` pairs in degrees with `S2Polyline::from_lat_lng_degrees`. The [`polyline_query` bridge](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polyline_query) uses `[longitude, latitude]`. Both the route and the clipping rings follow short great-circle arcs. Use `closed=false` in MoonBit or `"boundary":"open"` in JSON to omit coincident boundary segments.
+
+### Polygon intersection
+
+Use `a.intersection(b)` in MoonBit or [`polygon_boolean`](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polygon_boolean) with `"operation":"intersection"` in JS and WASM-GC. The result contains positive-area faces, including disconnected components and holes. Touching only at an edge or vertex gives an empty polygon. The JSON response includes spherical rings, areas in steradians and a GeoJSON feature for mapping. Union, difference and symmetric difference are pending.
+
+Run `moon run examples/intersection --target wasm-gc` to clip a synthetic satellite swath to a reporting zone with an exclusion across the antimeridian. The result covers 67.48% of the swath. The single spherical face with a hole becomes two chart polygons at the date line.
 
 ### Batch shape queries
 
@@ -187,7 +193,7 @@ For build and pull request guidance, see [Contributing](https://github.com/Holly
 
 Use MoonBit `1.0.0-rc1+3c0520448` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
 
-The full repository suite has 116 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
+The full repository suite has 124 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
 
 ```sh
 moon check --deny-warn --target all
@@ -202,6 +208,8 @@ sh scripts/build-web.sh
 moon run examples/route --target wasm-gc
 node scripts/check-adaptive-bridge.mjs
 node scripts/check-polyline-bridge.mjs
+moon run examples/intersection --target wasm-gc
+node scripts/check-intersection-bridge.mjs
 node scripts/bench-index.mjs --check-csv
 node scripts/bench-adaptive.mjs --check-csv
 node scripts/test-adaptive-archive.mjs
@@ -226,10 +234,11 @@ node scripts/test-web-suite.mjs
 | `s2_cap.mbt`, `s2_rect.mbt` | Caps & antimeridian rectangles | `r² ≥ 2` antipodal cap checks, stable spherical rect area `Δλ · abs(sin φ₂ - sin φ₁)` (`Δλ` in radians) |
 | `s2_loop.mbt`, `s2_polygon.mbt` | Spherical loops & nested polygons | `S2Point::origin()` parity, error-padded UV cell checks, nested shell/hole/island forest |
 | `s2_cell_union.mbt`, `s2_coverer.mbt` | Cell unions & priority-queue coverer | 4-sibling parent merge, best-first S2 priority heap, budgeted exterior/interior/corridor covering |
+| `s2_intersection.mbt`, `s2_intersection_api.mbt` | Polygon intersection | Split short arcs into directed pieces, assemble face boundaries and return `polygon_boolean` results |
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | Spherical paths | Length, interpolation, projection, clipping and `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`314.3 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`336.1 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 

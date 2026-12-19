@@ -1,6 +1,6 @@
-# 球面折线接口与多边形布尔运算草案
+# 球面折线与多边形交集接口
 
-`polyline_query` 已加入 JS 和 WASM-GC 引擎。网页客户端可调用 `MoonS2Client.polylineQuery(payload)`，工作台尚无专用控件。`polygon_boolean` 仍是设计草案。形状索引与遍历轨迹见 [shape_query](M4B_TRACE.md)。
+`polyline_query` 已加入 JS 和 WASM-GC 引擎。网页客户端可调用 `MoonS2Client.polylineQuery(payload)`，工作台尚无专用控件。`polygon_boolean` 当前支持求交集。形状索引与遍历轨迹见 [shape_query](M4B_TRACE.md)。
 
 ## polyline_query
 
@@ -69,25 +69,60 @@
 
 ## polygon_boolean
 
-以下是尚未导出的接口提案，面积单位为球面度（sr）。
+目前支持 `intersection`。求面交集时保留有面积的部分，只共边或只接触一个点时返回空集。并集、差集、对称差及其他未实现操作返回 `UnsupportedOperation`。
 
-`a`、`b` 和上面的 `clip_polygon` 均为一组闭环，外环在前，后续是孔。支持 `union`、`intersection`、`difference`（A 减 B）、`symmetric_difference`。下例两个球面八分区只有北极点的经度写法不同。
+### 快速验证
 
-```json
-{"operation":"difference","a":[[[0,0],[90,0],[0,90],[0,0]]],"b":[[[0,0],[90,0],[90,90],[0,0]]]}
-```
+以下两个球面八分区共用北极点。重叠扇区跨 45° 经度，从赤道延伸至北极，面积为 π/4 球面度。原生球面环用一个顶点表示北极，GeoJSON 用两条边各自的经度封口。
 
 ```json
-{"ok":true,"polygons":[],"area_a_sr":1.5707963267948966,"area_b_sr":1.5707963267948966,"area_sr":0,"delta_a_sr":-1.5707963267948966,"geojson":{"type":"Feature","geometry":null,"properties":{}}}
+{"operation":"intersection","a":[[[0,0],[90,0],[0,90],[0,0]]],"b":[[[45,0],[135,0],[0,90],[45,0]]]}
 ```
 
-- 建议先限定为面结果。半开边界用于共享边归属，求面后闭合其边界，点接触或共边交集不生成零面积环。`delta_a_sr = area_sr − area_a_sr`。自交、孔穿壳、孔相交或外置先拒绝。大于半球的补集、全球需另定显式表示，未定前拒绝歧义请求。
-- `polygons` 为多面数组，每面按外环、内环返回球面坐标。让面内位于有向边左侧，外环逆时针、孔顺时针，闭合一次，规范起点和组件顺序。GeoJSON 另作折线细分、日界线切割、极区封口和孔重归属，非空 `geometry` 用 Polygon/MultiPolygon。面积基于球面结果计算。
+下例将数值四舍五入以便阅读。
+
+```json
+{
+  "ok": true,
+  "polygons": [[[[0,90],[45,0],[90,0],[0,90]]]],
+  "area_a_sr": 1.570796326794897,
+  "area_b_sr": 1.570796326794897,
+  "area_sr": 0.785398163397448,
+  "delta_a_sr": -0.785398163397448,
+  "geojson": {
+    "type": "Feature",
+    "properties": {"kind":"s2_polygon","num_loops":1,"area_sr":0.785398163397448,"area_km2":31879129.5698743},
+    "geometry": {"type":"Polygon","coordinates":[[[90,90],[45,90],[45,0],[90,0],[90,90]]]}
+  }
+}
+```
+
+### 输入和输出
+
+- 在 MoonBit 里，`a.intersection(b)` 返回 `Result[S2Polygon, S2Error]`。接受小于半球的环，支持多个外壳和嵌套孔。空多边形有效。全球、半球和显式大面补集暂不支持。
+- `api_polygon_boolean` 和引擎导出 `polygon_boolean` 以 JSON 字符串进出。`a` 和 `b` 各自使用与 `clip_polygon` 相同的环数组。第一个闭环是外壳，后续环是严格在其内部且互不接触的孔。坐标为度制 `[经度,纬度]`，环取较小一侧，接受反向输入。`[]` 表示空区域。不能用反转环序表示全球补集。
+- `polygons` 依次列出每个连通区域的外壳和直接内孔。沿边前进时区域位于左侧，外环逆时针、内孔顺时针，各环闭合一次。每个环从球面三维向量字典序最小的顶点开始。调换输入保留结果环的顺序和起点。
+- `area_a_sr`、`area_b_sr` 和 `area_sr` 为两个输入及交集的球面面积。`delta_a_sr = area_sr - area_a_sr`。对空集，`polygons` 为 `[]` 且 `geojson.geometry` 为 `null`。
+- `geojson` 使用既有的弧线细分、日界线切割和极区封口，几何类型为 Polygon 或 MultiPolygon。显示形状受经纬度图上的细分精度限制。后续几何计算应使用球面环。跨日界线的孔可能成为两个图块外轮廓上的缺口。
+
+### 算法和限制
+
+1. 按环层级确定有向边。逐对检查两侧的边，复用原顶点处理端点接触，真正的交点用二进制精确行列式求方向，再转回单位向量。重合部分按两个端点切分。
+2. 对两侧都出现的子弧，同向保留一次，反向排除。其余子弧用球面中点判断是否在另一侧内部。接触判断沿用折线的 `8 × 2⁻⁵²` 法向容差。
+3. 检查顶点入度和出度是否一致，沿边组装简单环。按包含关系恢复孔和外环，核对环方向和面积。浮点坐标下极近的相交与贴边可能无法分辨，当前没有通用拓扑修复或用户可调的吸附半径。
+
+每个 JSON 输入多边形最多 512 个坐标，含闭合点。原生每侧最多 512 个顶点。两侧合计最多记录 4,096 次内部切分点插入，计入相邻边在同一顶点产生的重复插入。最多保留 1,024 条有向边，GeoJSON 最多 32,768 个坐标。请求和响应各限 2,097,152 个 UTF-16 码元，请求嵌套最多 32 层。
+
+`InvalidInput` 表示非法请求或环。`ResourceLimit` 表示预算超限。`TopologyError` 表示环无法闭合、方向或面积检查失败，或 GeoJSON 无法保留球面顶点。所有错误都返回 `ok: false`，不返回部分区域。
+
+### 跨日界线的应用示例
+
+运行 `moon run examples/intersection --target wasm-gc`。在[模拟观测带](../examples/intersection/main.mbt)中，统计区中心留有禁入区。球面交集保留一个外环和一个孔，面积约 0.029409 球面度，占观测带的 67.48%。运行 `node scripts/check-intersection-bridge.mjs` 可以复核两种引擎的[参考结果和精度反例](../scripts/differential/README.md#polygon-intersection)。
 
 ## 几何边界用例
 
 1. [179°,0°] 到 [−179°,0°] 长 2°，日界线投影参数 0.5。跨线孔、北极帽切图后做包含性回查，不能连出 358° 长边或丢孔。
 2. 重复点、反向折返、共享顶点等距、垂足落在延长线、近对跖与精确对跖分开测。反转非退化无并列线段后全线参数应为 `1−t`。
-3. 穿孔得到两段，切角得到零段，沿孔边按开闭模型裁决。相同面差和异或为空，互换 A/B 检查差集方向。对有孔、相离、嵌套、共边及极区案例验证并交面积和等于两输入面积和，跨 JS/WASM-GC 与独立参考交叉核验。
+3. 穿孔得到两段，切角得到零段，沿孔边按开闭模型裁决。对交集检查互换 A/B、同面求交、凹多边形分裂、共边、极区、跨日界线孔和原始顶点的方向。
 
-设计参考包括 [S2Polyline 的投影与弧长参数](https://github.com/google/s2geometry/blob/master/src/s2/s2polyline.h)、[S2BooleanOperation 的边界模型](https://github.com/google/s2geometry/blob/master/src/s2/s2boolean_operation.h) 和 [RFC 7946 的日界线切割约定](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.1.9)。折线的字段与退化规则由 MoonS2 定义。面布尔运算的示例和验收条件用于后续实现。
+设计参考包括 [S2Polyline 的投影与弧长参数](https://github.com/google/s2geometry/blob/master/src/s2/s2polyline.h)、[S2BooleanOperation 的边界模型](https://github.com/google/s2geometry/blob/master/src/s2/s2boolean_operation.h) 和 [RFC 7946 的日界线切割约定](https://www.rfc-editor.org/rfc/rfc7946.html#section-3.1.9)。折线的字段与退化规则由 MoonS2 定义。面交集只返回有面积的部分。
