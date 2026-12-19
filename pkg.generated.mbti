@@ -45,6 +45,8 @@ pub fn api_cover_query(String) -> String
 
 pub fn api_inspect_point(Double, Double, Int32) -> String
 
+pub fn api_polygon_boolean(String) -> String
+
 pub fn api_polyline_query(String) -> String
 
 pub fn api_shape_query(String) -> String
@@ -751,6 +753,7 @@ pub fn S2Polygon::from_oriented_rings(Array[Array[S2Point]]) -> Result[Self, S2E
 pub fn S2Polygon::get_cap_bound(Self) -> S2Cap
 pub fn S2Polygon::get_cell_union_bound(Self) -> Array[S2CellId]
 pub fn S2Polygon::get_rect_bound(Self) -> S2LatLngRect
+pub fn S2Polygon::intersection(Self, Self) -> Result[Self, S2Error]
 pub fn S2Polygon::is_empty(Self) -> Bool
 pub fn S2Polygon::is_full(Self) -> Bool
 pub fn S2Polygon::may_intersect(Self, S2Cell) -> Bool

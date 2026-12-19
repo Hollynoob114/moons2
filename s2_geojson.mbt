@@ -247,8 +247,28 @@ fn tessellate_loop_to_degrees(ring : S2Loop) -> Array[(Double, Double)] {
     let b = ring.vertices[(i + 1) % n]
     let la = raw_ll[i]
     let lb = raw_ll[(i + 1) % n]
+    // A pole has one chart longitude per incident meridian. Connecting
+    // both arcs to atan2(0, 0) would invent a wedge at longitude zero.
+    if is_polar_vertex(a) {
+      append_pole_edge(out, raw_ll[(i + n - 1) % n].0, lb.0, a.z)
+      if i + 1 < n {
+        out.push(lb)
+      }
+      continue
+    }
     if i == 0 {
       out.push(la)
+    }
+    if is_polar_vertex(b) {
+      continue
+    }
+    let pole = interior_meridian_pole(a, b)
+    if pole != 0.0 {
+      append_pole_edge(out, la.0, lb.0, pole)
+      if i + 1 < n {
+        out.push(lb)
+      }
+      continue
     }
     if i + 1 < n {
       tessellate_geodesic_edge_rec(a, b, la, lb, 0, out)
@@ -446,11 +466,18 @@ fn signed_area_2d(ring : Array[(Double, Double)]) -> Double {
   if n < 3 {
     return 0.0
   }
+  // Translate before taking products. Otherwise a centimetre-scale
+  // ring far from (0,0) can lose its entire area to cancellation.
+  let (x0, y0) = ring[0]
   let mut sum = 0.0
-  for i = 0; i < n; i = i + 1 {
+  let mut correction = 0.0
+  for i = 1; i + 1 < n; i = i + 1 {
     let (x1, y1) = ring[i]
-    let (x2, y2) = ring[(i + 1) % n]
-    sum = sum + (x1 * y2 - x2 * y1)
+    let (x2, y2) = ring[i + 1]
+    let term = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0) - correction
+    let next = sum + term
+    correction = next - sum - term
+    sum = next
   }
   0.5 * sum
 }
@@ -1159,8 +1186,8 @@ fn s2_loop_to_chart_rings(ring : S2Loop) -> Array[Array[(Double, Double)]] {
     VertexLoop => {
       let np : S2Point = { x: 0.0, y: 0.0, z: 1.0, }
       let sp : S2Point = { x: 0.0, y: 0.0, z: -1.0, }
-      let has_np = ring.contains_point(np)
-      let has_sp = ring.contains_point(sp)
+      let has_np = chart_contains_pole(ring, np)
+      let has_sp = chart_contains_pole(ring, sp)
       if has_np && has_sp {
         // Complement region containing both poles: World minus inverted loop (CW hole),
         // carved cleanly against unshifted [-180, 180] world boundary (R-B1).
@@ -1524,8 +1551,8 @@ pub fn polygon_to_geojson_json(polygon : S2Polygon) -> Json {
       let child = polygon.loops[j]
       match child.parent_index {
         Some(p) if p == i => {
-          let h_np = child.ring.contains_point(np)
-          let h_sp = child.ring.contains_point(sp)
+          let h_np = chart_contains_pole(child.ring, np)
+          let h_sp = chart_contains_pole(child.ring, sp)
           if h_np && h_sp {
             both_pole_holes.push(child.ring)
           } else if h_np {
@@ -1547,8 +1574,8 @@ pub fn polygon_to_geojson_json(polygon : S2Polygon) -> Json {
         _ => ()
       }
     }
-    let shell_has_np = nl.ring.is_full() || nl.ring.contains_point(np)
-    let shell_has_sp = nl.ring.is_full() || nl.ring.contains_point(sp)
+    let shell_has_np = chart_contains_pole(nl.ring, np)
+    let shell_has_sp = chart_contains_pole(nl.ring, sp)
     let clipped : Array[Array[(Double, Double)]] = if shell_has_np &&
       shell_has_sp {
       // If a direct child hole H also contains both poles (P0-4):

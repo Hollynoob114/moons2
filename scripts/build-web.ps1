@@ -124,7 +124,7 @@ import { pathToFileURL } from "node:url";
 const [wasmPath, jsPath] = process.argv.slice(2);
 
 async function verifyBackend(name, mod) {
-  for (const fn of ["version", "inspect_point", "cover_query", "shape_query", "polyline_query"]) {
+  for (const fn of ["version", "inspect_point", "cover_query", "shape_query", "polyline_query", "polygon_boolean"]) {
     if (typeof mod[fn] !== "function") {
       throw new Error(`${name}: missing export ${fn}`);
     }
@@ -167,6 +167,14 @@ async function verifyBackend(name, mod) {
   })));
   if (path.ok !== true || !(Math.abs(path.nearest.t_line - 0.5) < 1e-12)) {
     throw new Error(`${name}: unexpected polyline_query result`);
+  }
+  const octant = [[[0,0],[90,0],[0,90],[0,0]]];
+  const overlap = JSON.parse(mod.polygon_boolean(JSON.stringify({
+    operation: "intersection", a: octant, b: octant,
+  })));
+  if (overlap.ok !== true || overlap.polygons.length !== 1 ||
+      !(Math.abs(overlap.area_sr - Math.PI / 2) < 1e-12)) {
+    throw new Error(`${name}: unexpected polygon_boolean result`);
   }
   const nonAsciiErr = JSON.parse(mod.cover_query(JSON.stringify({ mode: "\u5317\u4eac\ud83e\udded" })));
   if (nonAsciiErr.ok !== false || typeof nonAsciiErr.error !== "string") {

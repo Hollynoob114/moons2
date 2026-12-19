@@ -31,3 +31,9 @@ pub fn shape_query(req_json : String) -> String {
 pub fn polyline_query(req_json : String) -> String {
   @moons2.api_polyline_query(req_json)
 }
+
+///|
+#export_name("polygon_boolean")
+pub fn polygon_boolean(req_json : String) -> String {
+  @moons2.api_polygon_boolean(req_json)
+}
