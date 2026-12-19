@@ -1,0 +1,5 @@
+import {
+  "hollynoob114/moons2",
+}
+
+pkgtype(kind: "executable")

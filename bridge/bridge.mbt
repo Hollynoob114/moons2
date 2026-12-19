@@ -25,3 +25,9 @@ pub fn cover_query(req_json : String) -> String {
 pub fn shape_query(req_json : String) -> String {
   @moons2.api_shape_query(req_json)
 }
+
+///|
+#export_name("polyline_query")
+pub fn polyline_query(req_json : String) -> String {
+  @moons2.api_polyline_query(req_json)
+}

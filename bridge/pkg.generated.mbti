@@ -6,6 +6,8 @@ pub fn cover_query(String) -> String
 
 pub fn inspect_point(Double, Double, Int32) -> String
 
+pub fn polyline_query(String) -> String
+
 pub fn shape_query(String) -> String
 
 pub fn version() -> String

@@ -45,6 +45,8 @@ pub fn api_cover_query(String) -> String
 
 pub fn api_inspect_point(Double, Double, Int32) -> String
 
+pub fn api_polyline_query(String) -> String
+
 pub fn api_shape_query(String) -> String
 
 pub fn area(S2Point, S2Point, S2Point) -> Double
@@ -754,6 +756,37 @@ pub fn S2Polygon::is_full(Self) -> Bool
 pub fn S2Polygon::may_intersect(Self, S2Cell) -> Bool
 pub fn S2Polygon::num_loops(Self) -> Int32
 pub impl S2Region for S2Polygon
+
+#derive(@debug.Debug)
+pub struct S2Polyline {
+  // private fields
+}
+pub fn S2Polyline::clip(Self, S2Polygon, closed? : Bool) -> Result[Array[S2PolylineClip], S2Error]
+pub fn S2Polyline::from_lat_lng_degrees(Array[(Double, Double)]) -> Result[Self, S2Error]
+pub fn S2Polyline::from_points(Array[S2Point]) -> Result[Self, S2Error]
+pub fn S2Polyline::interpolate(Self, Double) -> S2Point?
+pub fn S2Polyline::length_km(Self) -> Double
+pub fn S2Polyline::length_radians(Self) -> Double
+pub fn S2Polyline::num_vertices(Self) -> Int32
+pub fn S2Polyline::project(Self, S2Point) -> Result[S2PolylineProjection?, S2Error]
+pub fn S2Polyline::to_shape(Self) -> S2Shape
+pub fn S2Polyline::vertex(Self, Int32) -> S2Point
+
+#derive(Eq, @debug.Debug)
+pub struct S2PolylineClip {
+  points : Array[S2Point]
+  t_start : Double
+  t_end : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct S2PolylineProjection {
+  point : S2Point
+  distance_radians : Double
+  edge_id : Int32
+  t_edge : Double
+  t_line : Double
+}
 
 #derive(Eq, @debug.Debug)
 pub struct S2RegionCoverer {

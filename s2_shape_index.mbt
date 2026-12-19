@@ -66,9 +66,13 @@ pub fn S2Shape::point(point : S2Point) -> S2Shape {
 
 ///|
 pub fn S2Shape::polyline(points : Array[S2Point]) -> Result[S2Shape, S2Error] {
-  if points.length() == 0 {
-    return Ok(PolylineShape([]))
-  }
+  checked_polyline_vertices(points).map(vertices => PolylineShape(vertices))
+}
+
+///|
+fn checked_polyline_vertices(
+  points : Array[S2Point],
+) -> Result[Array[S2Point], S2Error] {
   let copy : Array[S2Point] = []
   for i = 0; i < points.length(); i = i + 1 {
     let p = points[i]
@@ -88,7 +92,7 @@ pub fn S2Shape::polyline(points : Array[S2Point]) -> Result[S2Shape, S2Error] {
     }
     copy.push(p)
   }
-  Ok(PolylineShape(copy))
+  Ok(copy)
 }
 
 ///|

@@ -124,7 +124,7 @@ import { pathToFileURL } from "node:url";
 const [wasmPath, jsPath] = process.argv.slice(2);
 
 async function verifyBackend(name, mod) {
-  for (const fn of ["version", "inspect_point", "cover_query", "shape_query"]) {
+  for (const fn of ["version", "inspect_point", "cover_query", "shape_query", "polyline_query"]) {
     if (typeof mod[fn] !== "function") {
       throw new Error(`${name}: missing export ${fn}`);
     }
@@ -161,6 +161,12 @@ async function verifyBackend(name, mod) {
   const shaped = JSON.parse(shapeRaw);
   if (shaped.ok !== true || shaped.shape_count !== 1 || !Array.isArray(shaped.queries)) {
     throw new Error(`${name}: unexpected shape_query payload (${shapeRaw})`);
+  }
+  const path = JSON.parse(mod.polyline_query(JSON.stringify({
+    coordinates: [[179, 0], [-179, 0]], point: [180, 1],
+  })));
+  if (path.ok !== true || !(Math.abs(path.nearest.t_line - 0.5) < 1e-12)) {
+    throw new Error(`${name}: unexpected polyline_query result`);
   }
   const nonAsciiErr = JSON.parse(mod.cover_query(JSON.stringify({ mode: "\u5317\u4eac\ud83e\udded" })));
   if (nonAsciiErr.ok !== false || typeof nonAsciiErr.error !== "string") {
