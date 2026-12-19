@@ -34,6 +34,7 @@ npx --no-install playwright install chromium
 node scripts/test-normalize-bridge.mjs
 node scripts/check-adaptive-bridge.mjs
 node scripts/check-polyline-bridge.mjs
+node scripts/check-intersection-bridge.mjs
 node scripts/smoke-studio.mjs
 node scripts/test-web-suite.mjs
 ```

@@ -37,6 +37,49 @@ cmp "$DEPS/polyline-reference.jsonl" scripts/differential/polyline-reference.jso
 Use `;` as the classpath separator on Windows. The checked-in file used
 Java 8u461 on Windows x64. Last-digit formatting can vary with the JDK.
 
+## Polygon intersection
+
+Run `node scripts/check-intersection-bridge.mjs`. The same Maven dependencies
+as the polyline generator are sufficient for [IntersectionReference.java](IntersectionReference.java).
+
+```sh
+javac -cp "$DEPS/*" -d "$DEPS" scripts/differential/IntersectionReference.java
+java -cp "$DEPS:$DEPS/*" IntersectionReference > "$DEPS/intersection-reference.jsonl"
+cmp "$DEPS/intersection-reference.jsonl" scripts/differential/intersection-reference.jsonl
+```
+
+The [177 cases](intersection-reference.jsonl) contain two input ring arrays,
+three areas (left, right, intersection) and a list of oriented output loops
+from Google S2 Java 2.0.0 `S2Polygon.initToIntersection`. Each reference loop
+consists of its depth and its vertices without a repeated closing coordinate.
+The first 144 cases use seeded angular offsets, including concave rings,
+holes, both poles and the antimeridian. The remaining cases exercise split
+components, two separate holes and a hole across the antimeridian.
+
+The test matches 1,239 vertices across 204 loops, including 36 holes.
+It allows cyclic rotation of a ring, checks direction and depth, and requires
+the same spherical ring sequence after swapping operands or reversing input
+winding. Absolute area error in steradians and vertex chord error are capped
+at `2e-13`. The boundary, tiny-ring, chart and resource tests are separate
+from this external count.
+
+### Case 19 area discrepancy
+
+The raw Java result is retained unmodified. For case 19, `getArea()` returns
+`0.0037708426014048477` sr. Triangulating its own 16 exported vertices gives
+`0.003770842612129249` sr. The independent [75-digit calculation](check-intersection-area.py)
+uses the original decimal inputs and enumerates both intersections of the
+great circles for every pair of edges. It keeps directions lying on both
+short arcs. The reference supplies the cyclic order. Each vertex must match
+a recomputed candidate to within `1e-14` in chord distance.
+
+The resulting area is `0.003770842612129255` sr. The check pins the Java
+value and uses the recomputed area for this one field. All original vertex
+and topology checks still apply. To repeat the extra calculation in an
+isolated Python environment, install `mpmath==1.3.0` and run
+`python -B scripts/differential/check-intersection-area.py`. The normal
+Node checks and the MoonBit module have no dependency on Python or Java.
+
 ## M2 offline reference corpus
 
 Run `moon test scripts/differential --target wasm-gc --release` from the
