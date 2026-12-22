@@ -4,8 +4,8 @@ THIRD-PARTY LICENSES AND NOTICES FOR WEB ENGINE ARTIFACTS
 This file accompanies the compiled browser engine distributions in this
 directory:
 
-  - web/engine/moons2.js   (MoonBit JS target build of hollynoob114/moons2/bridge)
-  - web/engine/moons2.wasm (MoonBit WASM-GC target build of hollynoob114/moons2/bridge)
+  - web/engine/moons2.js   (MoonBit JS target build of Hollynoob114/moons2/bridge)
+  - web/engine/moons2.wasm (MoonBit WASM-GC target build of Hollynoob114/moons2/bridge)
 
 MoonS2 itself (https://github.com/Hollynoob114/moons2) is licensed under the
 Apache License, Version 2.0 (see repository LICENSE).

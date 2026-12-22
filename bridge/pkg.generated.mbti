@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "hollynoob114/moons2/bridge"
+package "Hollynoob114/moons2/bridge"
 
 // Values
 pub fn cover_query(String) -> String

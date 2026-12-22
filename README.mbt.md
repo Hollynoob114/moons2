@@ -1,4 +1,4 @@
-# MoonS2 (`hollynoob114/moons2`)
+# MoonS2 (`Hollynoob114/moons2`)
 
 <p>
   <strong>English</strong> | <a href="https://github.com/Hollynoob114/moons2/blob/HEAD/README_ZH.md">简体中文</a>
@@ -6,21 +6,47 @@
 
 **Spherical geometry and spatial indexing in pure MoonBit.** Convert a coordinate to a 64-bit S2 cell, cover a route across the date line, or find the nearest edge in a collection of shapes. The library uses only `moonbitlang/core` and supports WASM-GC, JavaScript, WebAssembly and native builds.
 
-**[Website](https://hollynoob114.github.io/moons2/home.html) · [Studio](https://hollynoob114.github.io/moons2/) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html)**
+**[Website](https://hollynoob114.github.io/moons2/home.html) · [Studio](https://hollynoob114.github.io/moons2/) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html) · [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2)**
 
 - **Studio** lets you inspect Hilbert tokens and neighbors, switch between a globe and a map, and export a covering as GeoJSON. Try the Fiji preset to see how cells cross ±180°.
 - **Benchmarks** compares build cost and query time across 357 archived rows and 72 small-set trials. The figures come from recorded runs.
-- **Index Lab** runs spatial queries and illustrates the bounding box hierarchy (BVH). Its traversal timeline is illustrative. For recorded engine events, see the [trace API and examples](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md).
+- **Index Lab** compares adaptive, fixed and exhaustive searches. Replay the [events recorded by the engine](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md) to see which nodes each query visits.
+- **Geometry Lab** clips routes across the date line and shows how one spherical intersection with a hole can become two pieces on a flat map.
 
-MoonS2 implements a subset of S2. See [spherical polylines](#spherical-polylines) for route operations and their boundaries. See the [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) for unreleased changes.
+MoonS2 implements a subset of S2. See [spherical polylines](#spherical-polylines), [polygon intersection](#polygon-intersection) and the [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) for supported operations and limits.
 
 ![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/studio-en.png)
 
 ## Quick Start
 
+### Install and run
+
+Run this command in an existing MoonBit project. The module name is case-sensitive, including the owner `Hollynoob114`.
+
+```sh
+moon add Hollynoob114/moons2
+```
+
+To run the examples from source, use MoonBit `1.0.0-rc1+3c0520448` to match CI.
+
+```sh
+git clone https://github.com/Hollynoob114/moons2.git
+cd moons2
+moon run cmd/main --target wasm-gc
+moon run examples/route --target wasm-gc
+moon run examples/intersection --target wasm-gc
+```
+
 ### MoonBit Library Usage
 
-For a package in this checkout, add `"hollynoob114/moons2"` (and `"moonbitlang/core/json"` if parsing GeoJSON output) to your package's `moon.pkg` imports:
+Add these test imports to the calling package’s `moon.pkg`. Save the sample as `quickstart_test.mbt` and run `moon test quickstart_test.mbt --target wasm-gc` in that directory.
+
+```text
+import {
+  "Hollynoob114/moons2",
+  "moonbitlang/core/json",
+} for "test"
+```
 
 ```mbt check
 ///|
@@ -193,7 +219,7 @@ For build and pull request guidance, see [Contributing](https://github.com/Holly
 
 Use MoonBit `1.0.0-rc1+3c0520448` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
 
-The full repository suite has 124 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
+The full repository suite has 128 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
 
 ```sh
 moon check --deny-warn --target all
@@ -238,7 +264,7 @@ node scripts/test-web-suite.mjs
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | Spherical paths | Length, interpolation, projection, clipping and `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`336.1 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`336.8 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 

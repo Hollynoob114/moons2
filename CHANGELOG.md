@@ -1,8 +1,8 @@
 # MoonS2 changelog
 
-## Unreleased
+## 0.1.0
 
-These changes are available in the repository. The module and browser engines still report `0.1.0`.
+Use the case-sensitive module name `Hollynoob114/moons2` for installation and imports.
 
 ### Geometry and indexing
 
@@ -23,5 +23,7 @@ These changes are available in the repository. The module and browser engines st
 ### Browser tools
 
 - Keep [Studio](https://hollynoob114.github.io/moons2/) at the site root. Add a bilingual [home page](https://hollynoob114.github.io/moons2/home.html), [benchmark explorer](https://hollynoob114.github.io/moons2/benchmarks.html) and [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html).
-- Separate archived timing data from interactive queries. Index Lab illustrates BVH traversal. Use the trace API for actual engine events.
-- Build and verify the browser engines, check all four pages and deploy the tested static files from `main` through GitHub Actions.
+- Replay recorded traversal events in Index Lab and compare them with fixed-index and exhaustive queries.
+- Inspect route clipping and spherical intersections in [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html).
+- Test polar cells, empty high-level exports and ring orientation directly on serialized GeoJSON.
+- Build and verify the browser engines, check all five pages and deploy the tested static files from `main` through GitHub Actions.

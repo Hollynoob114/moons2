@@ -1,4 +1,4 @@
-name = "hollynoob114/moons2"
+name = "Hollynoob114/moons2"
 
 version = "0.1.0"
 

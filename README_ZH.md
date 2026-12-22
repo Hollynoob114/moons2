@@ -1,4 +1,4 @@
-# MoonS2 (`hollynoob114/moons2`)
+# MoonS2 (`Hollynoob114/moons2`)
 
 <p>
   <a href="./README.md">English</a> | <strong>简体中文</strong>
@@ -6,21 +6,47 @@
 
 **MoonS2 是用纯 MoonBit 编写的球面几何与空间索引库。** 可以把经纬度编码为 64 位 S2 单元，计算跨日界线航线的覆盖范围，或在一组形状中查找最近边。库只依赖 `moonbitlang/core`，支持 WASM-GC、JavaScript、WebAssembly 和 Native。
 
-**[官网](https://hollynoob114.github.io/moons2/home.html) · [Studio](https://hollynoob114.github.io/moons2/) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html)**
+**[官网](https://hollynoob114.github.io/moons2/home.html) · [Studio](https://hollynoob114.github.io/moons2/) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html) · [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2)**
 
 - **Studio** 可查看希尔伯特编码和邻居，在地球仪与平面地图之间切换，并导出 GeoJSON。试试斐济预设，观察覆盖单元如何跨过 ±180° 经线。
 - **Benchmarks** 将建索引耗时和查询耗时分开展示，数据来自 357 行归档记录和 72 行小集合实验。
-- **Index Lab** 可运行空间查询，并用示意时间轴讲解包围盒层次结构（BVH）。要查看引擎实际访问了哪些节点，请看[轨迹接口与回放样例](docs/M4B_TRACE.md)。
+- **Index Lab** 可比较自适应索引、固定索引和全扫的查询结果，并回放引擎记录的访问事件。详见[轨迹接口与回放样例](docs/M4B_TRACE.md)。
+- **Geometry Lab** 可裁剪跨日界线的航线，也可观察带孔球面多边形的交集如何在地图上分成两片。
 
-MoonS2 实现了 S2 的部分功能。航线测量与围栏裁剪见[球面折线](#球面折线)。尚未发布的改动见[更新记录](CHANGELOG.md)。
+MoonS2 实现了 S2 的部分功能。使用前请参阅[球面折线](#球面折线)、[球面多边形交集](#球面多边形交集)与[更新记录](CHANGELOG.md)。
 
 ![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
 
 ## 快速上手
 
+### 安装与运行
+
+在现有 MoonBit 项目根目录中安装。模块名区分大小写，发布账号为 `Hollynoob114`。
+
+```sh
+moon add Hollynoob114/moons2
+```
+
+也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc1+3c0520448` 验证。
+
+```sh
+git clone https://github.com/Hollynoob114/moons2.git
+cd moons2
+moon run cmd/main --target wasm-gc
+moon run examples/route --target wasm-gc
+moon run examples/intersection --target wasm-gc
+```
+
 ### MoonBit 库调用示例
 
-在本仓库内的调用包中，编辑 `moon.pkg`，引入 `"hollynoob114/moons2"`（如需解析 GeoJSON 可同时引入 `"moonbitlang/core/json"`）：
+在调用包的 `moon.pkg` 中加入以下测试依赖，把示例保存为 `quickstart_test.mbt`，在同一目录执行 `moon test quickstart_test.mbt --target wasm-gc`。
+
+```text
+import {
+  "Hollynoob114/moons2",
+  "moonbitlang/core/json",
+} for "test"
+```
 
 ```moonbit
 ///|
@@ -181,7 +207,7 @@ test "reuse an adaptive index" {
 
 使用 MoonBit `1.0.0-rc1+3c0520448` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
 
-完整仓库每个目标有 124 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
+完整仓库每个目标有 128 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all
@@ -226,7 +252,7 @@ node scripts/test-web-suite.mjs
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | 球面折线 | 弧长、插值、投影、围栏裁剪和 `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.1 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.8 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 
