@@ -1,4 +1,4 @@
-// Shared MoonBit engine client for Home and Index Lab.
+// Shared MoonBit engine client for Home, Index Lab, and Geometry Lab.
 // Loads ./engine/moons2.wasm (preferred) with fallback to ./engine/moons2.js.
 // Validate the ABI exports and run the self-tests before marking the engine ready.
 
@@ -111,38 +111,77 @@ export class MoonS2Client {
     return (this.status === "wasm" || this.status === "js") && this.api !== null;
   }
 
+  hasPolylineQuery() {
+    return this.isReady() && typeof this.api.polyline_query === "function";
+  }
+
+  hasPolygonBoolean() {
+    return this.isReady() && typeof this.api.polygon_boolean === "function";
+  }
+
   shapeQuery(payload) {
-    if (!this.isReady()) return { ok: false, error: "Engine not ready" };
+    if (!this.isReady()) return { ok: false, error_code: "EngineNotReady", error: "Engine not ready" };
     const t0 = performance.now();
-    const raw = this.api.shape_query(typeof payload === "string" ? payload : JSON.stringify(payload));
-    const elapsedMs = performance.now() - t0;
-    const parsed = JSON.parse(raw);
-    return { ...parsed, _elapsedMs: elapsedMs };
+    try {
+      const raw = this.api.shape_query(typeof payload === "string" ? payload : JSON.stringify(payload));
+      const elapsedMs = performance.now() - t0;
+      const parsed = JSON.parse(raw);
+      return { ...parsed, _elapsedMs: elapsedMs };
+    } catch (err) {
+      return { ok: false, error_code: "EngineError", error: String(err?.message || err), _elapsedMs: performance.now() - t0 };
+    }
   }
 
   polylineQuery(payload) {
-    if (!this.isReady()) return { ok: false, error: "Engine not ready" };
+    if (!this.isReady()) return { ok: false, error_code: "EngineNotReady", error: "Engine not ready" };
     if (typeof this.api.polyline_query !== "function") {
-      return { ok: false, error: "This engine does not support polyline_query" };
+      return { ok: false, error_code: "UnsupportedEngine", error: "This engine does not support polyline_query" };
     }
     const t0 = performance.now();
-    const raw = this.api.polyline_query(typeof payload === "string" ? payload : JSON.stringify(payload));
-    const elapsedMs = performance.now() - t0;
-    return { ...JSON.parse(raw), _elapsedMs: elapsedMs };
+    try {
+      const raw = this.api.polyline_query(typeof payload === "string" ? payload : JSON.stringify(payload));
+      const elapsedMs = performance.now() - t0;
+      return { ...JSON.parse(raw), _elapsedMs: elapsedMs };
+    } catch (err) {
+      return { ok: false, error_code: "EngineError", error: String(err?.message || err), _elapsedMs: performance.now() - t0 };
+    }
+  }
+
+  polygonBoolean(payload) {
+    if (!this.isReady()) return { ok: false, error_code: "EngineNotReady", error: "Engine not ready" };
+    if (typeof this.api.polygon_boolean !== "function") {
+      return { ok: false, error_code: "UnsupportedEngine", error: "This engine does not support polygon_boolean" };
+    }
+    const t0 = performance.now();
+    try {
+      const raw = this.api.polygon_boolean(typeof payload === "string" ? payload : JSON.stringify(payload));
+      const elapsedMs = performance.now() - t0;
+      return { ...JSON.parse(raw), _elapsedMs: elapsedMs };
+    } catch (err) {
+      return { ok: false, error_code: "EngineError", error: String(err?.message || err), _elapsedMs: performance.now() - t0 };
+    }
   }
 
   coverQuery(payload) {
-    if (!this.isReady()) return { ok: false, error: "Engine not ready" };
+    if (!this.isReady()) return { ok: false, error_code: "EngineNotReady", error: "Engine not ready" };
     const t0 = performance.now();
-    const raw = this.api.cover_query(typeof payload === "string" ? payload : JSON.stringify(payload));
-    const elapsedMs = performance.now() - t0;
-    const parsed = JSON.parse(raw);
-    return { ...parsed, _elapsedMs: elapsedMs };
+    try {
+      const raw = this.api.cover_query(typeof payload === "string" ? payload : JSON.stringify(payload));
+      const elapsedMs = performance.now() - t0;
+      const parsed = JSON.parse(raw);
+      return { ...parsed, _elapsedMs: elapsedMs };
+    } catch (err) {
+      return { ok: false, error_code: "EngineError", error: String(err?.message || err), _elapsedMs: performance.now() - t0 };
+    }
   }
 
   inspectPoint(lat, lng, level) {
-    if (!this.isReady()) return { ok: false, error: "Engine not ready" };
-    const raw = this.api.inspect_point(lat, lng, level);
-    return JSON.parse(raw);
+    if (!this.isReady()) return { ok: false, error_code: "EngineNotReady", error: "Engine not ready" };
+    try {
+      const raw = this.api.inspect_point(lat, lng, level);
+      return JSON.parse(raw);
+    } catch (err) {
+      return { ok: false, error_code: "EngineError", error: String(err?.message || err) };
+    }
   }
 }

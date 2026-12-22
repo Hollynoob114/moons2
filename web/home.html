@@ -39,6 +39,7 @@
           <a class="nav-link" href="./home.html" aria-current="page" data-nav-preserve data-i18n="nav.home">Overview</a>
           <a class="nav-link" href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
           <a class="nav-link" href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./geometry-lab.html" data-nav-preserve data-i18n="nav.geometry">Geometry</a>
           <a class="nav-link" href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
           <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
@@ -63,17 +64,18 @@
           <p class="hero-desc" data-i18n="hero.desc">MoonS2 is a clean-room MoonBit library based on the published algorithms of Google S2 Geometry. It supports 64-bit Hilbert cell IDs, exact BigInt and SoS predicates, coverings across ±180° and an adaptive 3D bounding box tree for closest-edge queries.</p>
           <div class="hero-actions">
             <a class="btn-primary" href="./" data-nav-preserve data-i18n="hero.ctaStudio">Launch 3D Studio</a>
+            <a class="btn-secondary" href="./geometry-lab.html" data-nav-preserve data-i18n="hero.ctaGeom">Geometry Lab (M3)</a>
             <a class="btn-secondary" href="./index-lab.html" data-nav-preserve data-i18n="hero.ctaLab">Open Index Lab</a>
             <a class="btn-secondary" href="./benchmarks.html" data-nav-preserve data-i18n="hero.ctaBench">Explore Benchmarks</a>
           </div>
           <dl class="hero-specs">
             <div>
               <dt data-i18n="spec.engine">WASM-GC binary</dt>
-              <dd class="mono">314.3 KiB</dd>
+              <dd class="mono">336.1 KiB</dd>
             </div>
             <div>
               <dt data-i18n="spec.tests">All-target tests</dt>
-              <dd class="mono">116 / 116 × 4</dd>
+              <dd class="mono">124 / 124 × 4</dd>
             </div>
             <div>
               <dt data-i18n="spec.error">Max angular error (M2.5)</dt>
@@ -150,8 +152,8 @@
             <p data-i18n="cap.3Desc">Load-driven 3D bounding-box hierarchy separate from S2 covering. Supports incremental inserts, top-k, strict distance bounds, and stable ID tie-breaking.</p>
           </article>
           <article class="cap-card">
-            <h3 data-i18n="cap.4Title">Antimeridian &amp; polar regions</h3>
-            <p data-i18n="cap.4Desc">S2Cap, wrapped S2LatLngRect, holed S2Polygon, great-circle route corridor covering, and seam-safe RFC 7946 GeoJSON import/export.</p>
+            <h3 data-i18n="cap.4Title">Spherical Boolean &amp; Polylines (M3)</h3>
+            <p data-i18n="cap.4Desc">Exact spherical polygon intersection across ±180° and poles (union/difference planned in M3c), plus geodesic polyline length, interpolation, projection, and holed clipping.</p>
           </article>
         </div>
       </section>
@@ -163,6 +165,21 @@
           <a class="text-link" href="./index-lab.html" data-nav-preserve data-i18n="use.link">Open Index Lab →</a>
         </div>
         <div class="scenarios-grid">
+          <a class="scenario-card" href="./geometry-lab.html?tool=intersection" data-nav-preserve>
+            <span class="scenario-tag mono" data-i18n="use.s4Tag">M3b · Spherical Boolean</span>
+            <h3 data-i18n="use.s4Title">Spherical polygon intersection</h3>
+            <p data-i18n="use.s4Desc">Intersect holed polygons across ±180° and the North Pole with rigid sphere shifts, verifying spherical topology vs. GeoJSON seam splits.</p>
+          </a>
+          <a class="scenario-card" href="./geometry-lab.html?tool=polyline" data-nav-preserve>
+            <span class="scenario-tag mono" data-i18n="use.s5Tag">M3a · Geodesic Polyline</span>
+            <h3 data-i18n="use.s5Title">Polyline projection &amp; holed clip</h3>
+            <p data-i18n="use.s5Desc">Measure geodesic tracks across ±180°, scrub fractional interpolation, inspect nearest-point projection, and compare closed vs. open clip boundaries.</p>
+          </a>
+          <a class="scenario-card" href="./index-lab.html?scene=bvh" data-nav-preserve>
+            <span class="scenario-tag mono" data-i18n="use.s6Tag">M4-B · Live Trace Replay</span>
+            <h3 data-i18n="use.s6Title">3D BVH &amp; S2 traversal trace</h3>
+            <p data-i18n="use.s6Desc">Step through real MoonBit closest-edge traversal events: inspect 3D bounding-box pruning, collapsed subtrees, and fixed-level S2 queues.</p>
+          </a>
           <a class="scenario-card" href="./index-lab.html?scene=guangzhou" data-nav-preserve>
             <span class="scenario-tag mono" data-i18n="use.s1Tag">Closest-Edge · Adaptive vs Fixed</span>
             <h3 data-i18n="use.s1Title">Guangzhou urban proximity search</h3>
@@ -211,7 +228,8 @@ let (hits, stats) = query.find_closest_with_stats(p).unwrap()</pre>
 cd moons2
 moon check --deny-warn --target all
 moon test --target wasm-gc --release
-node scripts/bench-adaptive.mjs --check-csv
+node scripts/check-intersection-bridge.mjs
+node scripts/check-polyline-bridge.mjs
 node scripts/serve-web.mjs   # http://127.0.0.1:4174/</pre>
           </div>
         </div>
@@ -224,6 +242,7 @@ node scripts/serve-web.mjs   # http://127.0.0.1:4174/</pre>
         <div class="footer-links">
           <a href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
           <a href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a href="./geometry-lab.html" data-nav-preserve data-i18n="nav.geometry">Geometry</a>
           <a href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
           <a href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
         </div>

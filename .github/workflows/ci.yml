@@ -305,7 +305,7 @@ jobs:
       - name: Run MoonS2 browser smoke test against freshly rebuilt engine
         run: node scripts/smoke-studio.mjs
 
-      - name: Check all four pages, benchmark data and responsive layouts
+      - name: Check all five pages, benchmark data and responsive layouts
         run: node scripts/test-web-suite.mjs
 
       - name: Stage the verified site and license notices
@@ -313,7 +313,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in index.html home.html benchmarks.html index-lab.html engine/THIRD_PARTY_LICENSES.txt; do
+          for file in index.html home.html benchmarks.html index-lab.html geometry-lab.html geometry-lab.css geometry-lab.js engine/THIRD_PARTY_LICENSES.txt; do
             test -s "web/$file"
           done
           if [[ -n "$(find web -type l -print -quit)" ]]; then

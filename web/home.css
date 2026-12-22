@@ -11,6 +11,7 @@
   flex: 1;
   padding-top: var(--space-xl);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2xl);
 }
 
@@ -78,7 +79,9 @@
 /* Live Hero Globe Stage */
 .hero-stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 420px auto;
+  min-width: 0;
   border-radius: var(--radius-card);
   border: var(--rule-hair) solid var(--color-rule);
   background: var(--globe-space);
@@ -303,4 +306,17 @@
   .hero-specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .evidence-grid, .cap-grid { grid-template-columns: minmax(0, 1fr); }
   .hero-stage { grid-template-rows: 320px auto; }
+  .hero-stage-bar .segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .hero-stage-bar .seg-btn {
+    min-width: 0;
+    padding: 4px 6px;
+    font-size: var(--text-xs);
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }

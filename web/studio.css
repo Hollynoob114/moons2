@@ -5,6 +5,7 @@
 .studio-shell {
   min-height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   background: var(--color-paper);
   color: var(--color-ink);
@@ -31,6 +32,7 @@
 .stage-pane {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 520px;
@@ -658,8 +660,8 @@
 
 .dock-sheet-section { display: none; }
 
-/* Responsive Topbar Nav wrap on narrower desktops (<= 1180px) */
-@media (max-width: 74rem) {
+/* Wrap Studio topbar nav early enough for EN/ZH + 3D/2D + 3 sheets (<= 1312px) */
+@media (max-width: 82rem) {
   .topbar-inner {
     flex-wrap: wrap;
     row-gap: 6px;
@@ -675,7 +677,10 @@
   }
 
   .site-nav::-webkit-scrollbar { display: none; }
+}
 
+/* Stack stage controls cleanly on narrower desktops (<= 1184px) */
+@media (max-width: 74rem) {
   .stage-pane {
     height: auto;
     min-height: 0;
@@ -737,6 +742,7 @@
 
 @media (max-width: 40rem) {
   .topbar-inner { padding-block: 8px; }
+  .topbar-controls { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
   .stage-pane { grid-template-rows: auto 340px auto auto; }
   .globe-canvas { height: 340px; }
 
@@ -751,7 +757,14 @@
 
   .hud-actions {
     width: 100%;
+    flex-wrap: wrap;
+    gap: 4px;
     justify-content: space-between;
+  }
+
+  .hud-btn {
+    padding: 3px 8px;
+    font-size: var(--text-xs);
   }
 
   .preset-bar {
@@ -763,6 +776,7 @@
   }
 
   .preset-chip {
+    min-width: 0;
     min-height: 30px;
     padding: 4px 6px;
     font-size: var(--text-xs);

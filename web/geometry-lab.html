@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en" data-sheet="observatory">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MoonS2 Geometry Lab — Spherical Boolean &amp; Polyline Engine</title>
+  <link rel="icon" href="./moons2.ico" type="image/x-icon">
+  <meta name="description" content="Interactive spherical polygon intersection (M3b) and spherical polyline projection, interpolation, and clipping (M3a) powered live by pure MoonBit WASM-GC and JS.">
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(location.search);
+        var sheet = params.get("sheet") || localStorage.getItem("moons2.sheet") || "observatory";
+        if (sheet === "observatory" || sheet === "cyanotype" || sheet === "parchment") {
+          document.documentElement.dataset.sheet = sheet;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./geometry-lab.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-group">
+          <a class="brand-mark" href="./home.html" data-nav-preserve aria-label="MoonS2">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5"></circle>
+              <ellipse cx="12" cy="12" rx="4.5" ry="9.5"></ellipse>
+              <line x1="2.5" y1="12" x2="21.5" y2="12"></line>
+            </svg>
+            <span class="brand-title">MoonS2</span>
+          </a>
+          <span id="geom-engine-badge" class="engine-badge" role="status" aria-live="polite" data-state="loading">Loading</span>
+        </div>
+
+        <nav class="site-nav" aria-label="Primary navigation">
+          <a class="nav-link" href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a class="nav-link" href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a class="nav-link" href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./geometry-lab.html" aria-current="page" data-nav-preserve data-i18n="nav.geometry">Geometry</a>
+          <a class="nav-link" href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="topbar-controls">
+          <div class="segmented sheet-segmented" role="group" aria-label="Cartographic sheet">
+            <button type="button" class="seg-btn" data-sheet-btn="observatory" aria-pressed="true" data-i18n="sheet.observatory">Observatory</button>
+            <button type="button" class="seg-btn" data-sheet-btn="cyanotype" aria-pressed="false" data-i18n="sheet.cyanotype">Cyanotype</button>
+            <button type="button" class="seg-btn" data-sheet-btn="parchment" aria-pressed="false" data-i18n="sheet.parchment">Parchment</button>
+          </div>
+          <button type="button" id="lang-toggle" class="btn-secondary">中文</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container geom-main">
+      <section class="geom-header">
+        <div>
+          <h1 data-i18n="geom.title">M3 Spherical Geometry Lab</h1>
+          <p class="geom-lead" data-i18n="geom.lead">Live spherical polygon intersection (M3b) and geodesic polyline measurement, projection, and clipping (M3a) executed directly by the MoonBit engine.</p>
+        </div>
+        <div class="segmented tool-tabs" role="tablist" aria-label="Geometry lab tools">
+          <button type="button" id="tab-intersection" class="seg-btn" role="tab" data-tool="intersection" aria-controls="panel-intersection" aria-selected="true" data-i18n="tab.intersection">Polygon Intersection (M3b)</button>
+          <button type="button" id="tab-polyline" class="seg-btn" role="tab" data-tool="polyline" aria-controls="panel-polyline" aria-selected="false" data-i18n="tab.polyline">Polyline Query &amp; Clip (M3a)</button>
+        </div>
+      </section>
+
+      <div id="geom-error" class="geom-alert" role="alert" hidden></div>
+
+      <!-- Tool 1: M3b Spherical Polygon Intersection -->
+      <section id="panel-intersection" class="tool-panel" role="tabpanel" aria-labelledby="tab-intersection">
+        <div class="geom-grid">
+          <div class="stage-card">
+            <div class="stage-bar">
+              <span class="stage-title" data-i18n="bool.stageTitle">Spherical Boolean Stage</span>
+              <div class="stage-bar-right">
+                <div class="segmented" role="group" aria-label="Projection view">
+                  <button type="button" class="seg-btn" data-bool-view="3d" aria-pressed="true" data-i18n="view.3d">3D Globe</button>
+                  <button type="button" class="seg-btn" data-bool-view="2d_centered" aria-pressed="false" data-i18n="view.2dCentered">2D Seam-Centered</button>
+                  <button type="button" class="seg-btn" data-bool-view="2d_geojson" aria-pressed="false" data-i18n="view.2dGeojson">2D GeoJSON (±180°)</button>
+                </div>
+                <button type="button" id="bool-view-reset" class="btn-secondary btn-xs" data-i18n="view.reset">Reset view</button>
+              </div>
+            </div>
+
+            <div class="preset-strip" role="group" aria-label="Boolean presets">
+              <button type="button" class="chip-btn" data-bool-preset="swath_seam" aria-pressed="true" data-i18n="bool.preset.swath">±180° Holed Swath</button>
+              <button type="button" class="chip-btn" data-bool-preset="polar_annulus" aria-pressed="false" data-i18n="bool.preset.polar">North Pole Annulus</button>
+              <button type="button" class="chip-btn" data-bool-preset="hole_split" aria-pressed="false" data-i18n="bool.preset.split">Hole Split (2 Parts)</button>
+              <button type="button" class="chip-btn" data-bool-preset="edge_contact" aria-pressed="false" data-i18n="bool.preset.contact">Edge Contact (Empty)</button>
+            </div>
+
+            <canvas id="bool-canvas" class="interactive-canvas" tabindex="0" role="img" aria-label="Interactive spherical polygon intersection stage"></canvas>
+
+            <div class="stage-legend-bar">
+              <div class="legend-items">
+                <label class="layer-toggle">
+                  <input id="bool-layer-a" type="checkbox" checked>
+                  <span class="swatch swatch-a" aria-hidden="true"></span>
+                  <span data-i18n="bool.layerA">Polygon A</span>
+                </label>
+                <label class="layer-toggle">
+                  <input id="bool-layer-b" type="checkbox" checked>
+                  <span class="swatch swatch-b" aria-hidden="true"></span>
+                  <span data-i18n="bool.layerB">Polygon B</span>
+                </label>
+                <label class="layer-toggle">
+                  <input id="bool-layer-res" type="checkbox" checked>
+                  <span class="swatch swatch-res" aria-hidden="true"></span>
+                  <span data-i18n="bool.layerRes">Intersection (A ∩ B)</span>
+                </label>
+              </div>
+              <span id="bool-stage-note" class="stage-note mono">Drag to rotate · Scroll to zoom</span>
+            </div>
+          </div>
+
+          <aside class="side-card">
+            <div class="side-head">
+              <h2 data-i18n="bool.sideTitle">Operation &amp; Rigid Sphere Shift</h2>
+              <span class="badge-tag mono">polygon_boolean</span>
+            </div>
+            <p id="bool-preset-desc" class="side-desc"></p>
+
+            <div class="param-block">
+              <span class="filter-label" data-i18n="bool.opLabel">Boolean operation</span>
+              <div class="segmented op-segmented" role="group" aria-label="Boolean operation">
+                <button type="button" class="seg-btn" data-bool-op="intersection" aria-pressed="true" data-i18n="bool.op.intersection">A ∩ B</button>
+                <button type="button" class="seg-btn" data-bool-op="union" aria-pressed="false" data-i18n="bool.op.union">A ∪ B (M3c)</button>
+                <button type="button" class="seg-btn" data-bool-op="difference" aria-pressed="false" data-i18n="bool.op.difference">A \ B (M3c)</button>
+                <button type="button" class="seg-btn" data-bool-op="symmetric_difference" aria-pressed="false" data-i18n="bool.op.symdiff">A △ B (M3c)</button>
+              </div>
+            </div>
+
+            <div id="bool-op-notice" class="op-notice" role="status" hidden></div>
+
+            <div class="param-pair">
+              <div class="param-block">
+                <div class="param-head">
+                  <label for="bool-shift-lng" data-i18n="bool.shiftLng">Rotate B Δlng</label>
+                  <output id="bool-shift-lng-out" class="mono">0.0°</output>
+                </div>
+                <input id="bool-shift-lng" class="range-input" type="range" min="-20" max="20" step="0.5" value="0">
+              </div>
+              <div class="param-block">
+                <div class="param-head">
+                  <label for="bool-shift-lat" data-i18n="bool.shiftLat">Tilt B Δlat</label>
+                  <output id="bool-shift-lat-out" class="mono">0.0°</output>
+                </div>
+                <input id="bool-shift-lat" class="range-input" type="range" min="-15" max="15" step="0.5" value="0">
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="bool-swap" class="btn-secondary btn-sm" data-i18n="bool.swap">Swap A ↔ B</button>
+              <button type="button" id="bool-reset" class="btn-secondary btn-sm" data-i18n="bool.reset">Reset Shift</button>
+              <button type="button" id="bool-export" class="btn-primary btn-sm" data-i18n="bool.export">Export GeoJSON</button>
+            </div>
+
+            <dl class="stat-grid stat-grid-3">
+              <div>
+                <dt data-i18n="bool.areaA">Area A</dt>
+                <dd id="bool-area-a" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="bool.areaB">Area B</dt>
+                <dd id="bool-area-b" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="bool.areaRes">A ∩ B Area</dt>
+                <dd id="bool-area-res" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="bool.deltaA">Delta A (sr)</dt>
+                <dd id="bool-delta-a" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="bool.ratioA">Retained of A</dt>
+                <dd id="bool-ratio-a" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="bool.elapsed">Engine Time</dt>
+                <dd id="bool-elapsed" class="mono">—</dd>
+              </div>
+            </dl>
+
+            <div id="bool-topology-box" class="topology-box"></div>
+
+            <div class="param-block">
+              <span class="filter-label" data-i18n="bool.probeTitle">Verify point via exported GeoJSON (live shape_query)</span>
+              <div id="bool-probe-btns" class="quick-probes"></div>
+              <div id="bool-probe-result" class="probe-result mono"></div>
+            </div>
+
+            <details class="json-details">
+              <summary data-i18n="bool.jsonTitle">Raw polygon_boolean JSON response</summary>
+              <pre id="bool-json" class="json-pre mono"></pre>
+            </details>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Tool 2: M3a Spherical Polyline Query & Clip -->
+      <section id="panel-polyline" class="tool-panel" role="tabpanel" aria-labelledby="tab-polyline" hidden>
+        <div class="geom-grid">
+          <div class="stage-card">
+            <div class="stage-bar">
+              <span class="stage-title" data-i18n="poly.stageTitle">Geodesic Polyline &amp; Clip Stage</span>
+              <div class="stage-bar-right">
+                <div class="segmented" role="group" aria-label="Polyline projection view">
+                  <button type="button" class="seg-btn" data-poly-view="3d" aria-pressed="true" data-i18n="view.3d">3D Globe</button>
+                  <button type="button" class="seg-btn" data-poly-view="2d_centered" aria-pressed="false" data-i18n="view.2dCentered">2D Seam-Centered</button>
+                </div>
+                <button type="button" id="poly-view-reset" class="btn-secondary btn-xs" data-i18n="view.reset">Reset view</button>
+              </div>
+            </div>
+
+            <div class="preset-strip" role="group" aria-label="Polyline presets">
+              <button type="button" class="chip-btn" data-poly-preset="antimeridian_hole" aria-pressed="true" data-i18n="poly.preset.seam">±180° Holed Corridor</button>
+              <button type="button" class="chip-btn" data-poly-preset="boundary_edge" aria-pressed="false" data-i18n="poly.preset.boundary">Boundary Edge (Closed vs Open)</button>
+              <button type="button" class="chip-btn" data-poly-preset="east_china" aria-pressed="false" data-i18n="poly.preset.eastChina">East China Holed Airspace</button>
+            </div>
+
+            <canvas id="poly-canvas" class="interactive-canvas" tabindex="0" role="img" aria-label="Interactive spherical polyline projection and clipping stage"></canvas>
+
+            <div class="stage-legend-bar">
+              <div class="legend-items">
+                <span class="legend-tag"><span class="swatch swatch-poly-base" aria-hidden="true"></span><span data-i18n="poly.legendBase">Source polyline</span></span>
+                <span class="legend-tag"><span class="swatch swatch-res" aria-hidden="true"></span><span data-i18n="poly.legendClips">Clipped inside</span></span>
+                <span class="legend-tag"><span class="swatch swatch-b" aria-hidden="true"></span><span data-i18n="poly.legendFence">Clip polygon</span></span>
+                <span class="legend-tag"><span class="swatch swatch-probe" aria-hidden="true"></span><span data-i18n="poly.legendProbe">Probe &amp; Foot</span></span>
+              </div>
+              <span id="poly-stage-note" class="stage-note mono">Drag to rotate · Click in 2D or slide to move probe</span>
+            </div>
+          </div>
+
+          <aside class="side-card">
+            <div class="side-head">
+              <h2 data-i18n="poly.sideTitle">Measurement, Projection &amp; Clipping</h2>
+              <span class="badge-tag mono">polyline_query</span>
+            </div>
+            <p id="poly-preset-desc" class="side-desc"></p>
+
+            <div class="param-block">
+              <div class="param-head">
+                <label for="poly-interp" data-i18n="poly.interpLabel">Fraction along geodesic (t)</label>
+                <output id="poly-interp-out" class="mono">0.50</output>
+              </div>
+              <input id="poly-interp" class="range-input" type="range" min="0" max="1" step="0.01" value="0.5">
+            </div>
+
+            <div class="param-pair">
+              <div class="param-block">
+                <div class="param-head">
+                  <label for="poly-probe-lng" data-i18n="poly.probeLng">Probe Δlng</label>
+                  <output id="poly-probe-lng-out" class="mono">0.0°</output>
+                </div>
+                <input id="poly-probe-lng" class="range-input" type="range" min="-8" max="8" step="0.25" value="0">
+              </div>
+              <div class="param-block">
+                <div class="param-head">
+                  <label for="poly-probe-lat" data-i18n="poly.probeLat">Probe Δlat</label>
+                  <output id="poly-probe-lat-out" class="mono">0.0°</output>
+                </div>
+                <input id="poly-probe-lat" class="range-input" type="range" min="-6" max="6" step="0.25" value="0">
+              </div>
+            </div>
+
+            <div class="param-block">
+              <span class="filter-label" data-i18n="poly.boundaryLabel">Clip boundary semantics</span>
+              <div class="segmented" role="group" aria-label="Clip boundary mode">
+                <button type="button" class="seg-btn" data-poly-boundary="closed" aria-pressed="true" data-i18n="poly.boundaryClosed">Closed (include edge)</button>
+                <button type="button" class="seg-btn" data-poly-boundary="open" aria-pressed="false" data-i18n="poly.boundaryOpen">Open (strict interior)</button>
+              </div>
+            </div>
+
+            <dl class="stat-grid stat-grid-3">
+              <div>
+                <dt data-i18n="poly.lengthKm">Total Length</dt>
+                <dd id="poly-length-km" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="poly.interpCoord">Interpolated</dt>
+                <dd id="poly-interp-coord" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="poly.nearestDist">Nearest Dist</dt>
+                <dd id="poly-nearest-dist" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="poly.nearestCoord">Foot Point</dt>
+                <dd id="poly-nearest-coord" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="poly.nearestParam">edge / t_line</dt>
+                <dd id="poly-nearest-param" class="mono">—</dd>
+              </div>
+              <div>
+                <dt data-i18n="poly.clipCount">Clip Segments</dt>
+                <dd id="poly-clip-count" class="mono">—</dd>
+              </div>
+            </dl>
+
+            <div class="table-wrap">
+              <table class="mini-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th class="num">t_start</th>
+                    <th class="num">t_end</th>
+                    <th data-i18n="poly.colRange">Endpoints ([lng, lat])</th>
+                  </tr>
+                </thead>
+                <tbody id="poly-clips-tbody"></tbody>
+              </table>
+            </div>
+
+            <details class="json-details">
+              <summary data-i18n="poly.jsonTitle">Raw polyline_query JSON response</summary>
+              <pre id="poly-json" class="json-pre mono"></pre>
+            </details>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container site-footer-inner">
+        <span data-i18n="footer.copy">MoonS2 · Pure MoonBit spherical geometry &amp; spatial indexing (Apache-2.0)</span>
+        <div class="footer-links">
+          <a href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
+          <a href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a href="./index-lab.html" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
+          <a href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./geometry-lab.js"></script>
+</body>
+</html>

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MoonS2 Index Lab</title>
   <link rel="icon" href="./moons2.ico" type="image/x-icon">
-  <meta name="description" content="Try a proximity search in Guangzhou, cover a trans-Pacific route, test a geofence with a hole and explore an illustrative 3D BVH traversal.">
+  <meta name="description" content="Try a proximity search in Guangzhou, cover a trans-Pacific route, test a geofence with a hole and replay live MoonBit 3D BVH and S2 traversal traces.">
   <script>
     (function () {
       try {
@@ -39,6 +39,7 @@
           <a class="nav-link" href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
           <a class="nav-link" href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
           <a class="nav-link" href="./index-lab.html" aria-current="page" data-nav-preserve data-i18n="nav.indexLab">Index Lab</a>
+          <a class="nav-link" href="./geometry-lab.html" data-nav-preserve data-i18n="nav.geometry">Geometry</a>
           <a class="nav-link" href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
           <a class="nav-link nav-link-ext" href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
@@ -58,13 +59,13 @@
       <section class="lab-header">
         <div>
           <h1 data-i18n="lab.title">Spatial Index Lab</h1>
-          <p class="lab-lead" data-i18n="lab.lead">Run MoonBit queries in your browser with WASM-GC or JavaScript. The 3D walkthrough illustrates how a bounding volume hierarchy (BVH) works.</p>
+          <p class="lab-lead" data-i18n="lab.lead">Run MoonBit queries in your browser with WASM-GC or JavaScript and replay real engine traversal stats and 3D BVH trace events.</p>
         </div>
         <div class="segmented scene-tabs" role="tablist" aria-label="Lab modules">
           <button type="button" class="seg-btn" role="tab" data-scene-tab="guangzhou" aria-selected="true" aria-pressed="true" data-i18n="tab.gz">Guangzhou Proximity</button>
           <button type="button" class="seg-btn" role="tab" data-scene-tab="pacific" aria-selected="false" aria-pressed="false" data-i18n="tab.pacific">Pacific Corridor</button>
           <button type="button" class="seg-btn" role="tab" data-scene-tab="geofence" aria-selected="false" aria-pressed="false" data-i18n="tab.geofence">Holed Geofence</button>
-          <button type="button" class="seg-btn" role="tab" data-scene-tab="bvh" aria-selected="false" aria-pressed="false" data-i18n="tab.bvh">Adaptive 3D BVH Lab</button>
+          <button type="button" class="seg-btn" role="tab" data-scene-tab="bvh" aria-selected="false" aria-pressed="false" data-i18n="tab.bvh">Live 3D BVH Trace</button>
         </div>
       </section>
 
@@ -220,21 +221,28 @@
         </div>
       </section>
 
-      <!-- SCENE D: ADAPTIVE 3D BVH LAB -->
+      <!-- SCENE D: LIVE 3D BVH & ENGINE TRACE REPLAY -->
       <section id="panel-bvh" class="lab-panel" role="tabpanel" hidden>
         <div class="math-banner">
-          <strong data-i18n="bvh.mathTitle">How the index works</strong>
-          <span data-i18n="bvh.mathBody">Adaptive closest-edge queries use a 3D bounding box hierarchy (BVH) in XYZ coordinates. Containment and intersection use S2CellId coverings. The animation illustrates how a separate sample of 48 points splits along the longest axis and how the search visits nodes. To record engine events, set include_trace to true in a shape_query request with a single closest_edge query.</span>
+          <strong data-i18n="bvh.mathTitle">Live engine trace replay:</strong>
+          <span data-i18n="bvh.mathBody">Adaptive closest-edge queries traverse a 3D XYZ bounding-box hierarchy (BVH), while fixed-level mode pops S2CellId buckets from a priority queue and small sets (≤32 points) fall back to direct scan. Every bounding box, node ID, and step below is recorded directly by MoonBit via include_stats and include_trace.</span>
         </div>
 
         <div class="bvh-grid">
-          <!-- Left: 3D Rotatable BVH Illustrative Walkthrough -->
+          <!-- Left: Live 3D Engine Trace Viewport -->
           <div class="stage-card">
             <div class="stage-bar">
-              <span class="stage-title" data-i18n="bvh.vizTitle">3D Unit-Sphere &amp; XYZ AABB Tree (Drag to orbit)</span>
-              <span class="badge-tag mono" data-i18n="bvh.illustrativeTag">Illustrative Walkthrough</span>
+              <span class="stage-title" data-i18n="bvh.vizTitle">Live 3D Engine Trace (Drag to orbit)</span>
+              <div class="stage-bar-right">
+                <div class="segmented" role="group" aria-label="3D camera framing">
+                  <button type="button" class="seg-btn btn-xs" data-bvh-view="fit" aria-pressed="true" data-i18n="bvh.viewFit">Fit Bounds</button>
+                  <button type="button" class="seg-btn btn-xs" data-bvh-view="sphere" aria-pressed="false" data-i18n="bvh.viewSphere">Unit Sphere</button>
+                </div>
+                <span id="bvh-trace-badge" class="badge-tag mono" data-i18n="bvh.liveTraceTag">Live Engine Trace</span>
+              </div>
             </div>
-            <canvas id="bvh-canvas" class="interactive-canvas" width="760" height="440" tabindex="0" role="img" aria-label="Interactive 3D unit-sphere and XYZ bounding-box tree walkthrough"></canvas>
+            <div id="bvh-trace-warnings" class="trace-warnings" hidden></div>
+            <canvas id="bvh-canvas" class="interactive-canvas" width="760" height="440" tabindex="0" role="img" aria-label="Interactive 3D viewport replaying live MoonBit BVH nodes and traversal events"></canvas>
             <div class="bvh-controls">
               <div class="bvh-playbar">
                 <button type="button" id="bvh-play" class="btn-primary btn-sm" data-i18n="bvh.play">Play</button>
@@ -249,12 +257,12 @@
                 <span><i class="dot dot-win"></i><span data-i18n="bvh.legWin">Winner</span></span>
               </div>
             </div>
-            <div class="stage-foot" id="bvh-step-note">—</div>
+            <div class="stage-foot mono" id="bvh-step-note">—</div>
           </div>
 
-          <!-- Right: Live MoonBit Engine Parity + Archive Stats + Tree Timeline -->
+          <!-- Right: Live MoonBit Stats + Parity + Archive Stats + Real Event Timeline -->
           <aside class="side-card">
-            <h2 data-i18n="bvh.liveTitle">Live shape_query results and archived timings</h2>
+            <h2 data-i18n="bvh.liveTitle">Live shape_query stats &amp; archived timings</h2>
 
             <div class="param-block">
               <span class="filter-label" data-i18n="bvh.distLabel">Dataset distribution</span>
@@ -265,32 +273,47 @@
               </div>
             </div>
 
-            <div class="param-block">
-              <span class="filter-label" data-i18n="bvh.shapeLabel">Points in the live query (up to 256)</span>
-              <div class="segmented" role="group">
-                <button type="button" class="seg-btn" data-bvh-count="32" aria-pressed="false">32</button>
-                <button type="button" class="seg-btn" data-bvh-count="128" aria-pressed="false">128</button>
-                <button type="button" class="seg-btn" data-bvh-count="256" aria-pressed="true">256</button>
+            <div class="param-pair-lab">
+              <div class="param-block">
+                <span class="filter-label" data-i18n="bvh.shapeLabel">Points (≤256)</span>
+                <div class="segmented" role="group">
+                  <button type="button" class="seg-btn" data-bvh-count="32" aria-pressed="false">32</button>
+                  <button type="button" class="seg-btn" data-bvh-count="128" aria-pressed="false">128</button>
+                  <button type="button" class="seg-btn" data-bvh-count="256" aria-pressed="true">256</button>
+                </div>
+              </div>
+
+              <div class="param-block">
+                <span class="filter-label" data-i18n="bvh.pathLabel">Trace path</span>
+                <div class="segmented" role="group">
+                  <button type="button" class="seg-btn" data-bvh-path="adaptive" aria-pressed="true" data-i18n="bvh.pathAdap">Adaptive</button>
+                  <button type="button" class="seg-btn" data-bvh-path="fixed" aria-pressed="false" data-i18n="bvh.pathFixed">Fixed L12</button>
+                </div>
               </div>
             </div>
 
+            <dl id="bvh-stats-grid" class="stat-grid stat-grid-compact"></dl>
             <div id="bvh-live-box" class="parity-box"></div>
             <div id="bvh-archive-box" class="archive-box"></div>
 
             <div class="tree-log-wrap">
-              <span class="filter-label" data-i18n="bvh.traceLog">Illustrative BVH traversal timeline</span>
+              <span class="filter-label" data-i18n="bvh.traceLog">Live engine event timeline (seq 0..N-1)</span>
               <ol id="bvh-timeline" class="trace-list mono"></ol>
             </div>
           </aside>
         </div>
 
-        <!-- Spherical geometry API coverage -->
+        <!-- M3 Spherical Geometry Operations Entry Card -->
         <section class="roadmap-card">
           <div class="roadmap-head">
-            <h3 data-i18n="m3.title">Polyline and polygon operations</h3>
-            <span class="badge-tag mono" data-i18n="m3.tag">Engine API</span>
+            <h3 data-i18n="m3.title">Spherical polyline &amp; polygon intersection (M3a / M3b)</h3>
+            <span class="badge-tag mono" data-i18n="m3.tag">Live in Engine · Intersection Supported</span>
           </div>
-          <p data-i18n="m3.desc">Use polyline_query to measure a route, interpolate a position, project a point or clip the route against a polygon with holes. Polygon Boolean operations are still in design.</p>
+          <p data-i18n="m3.desc">Both polyline_query (great-circle length, interpolation, projection, holed-polygon clipping) and polygon_boolean (operation: "intersection", returning spherical loops and display GeoJSON) are now live in WASM-GC and JS. Union, difference, and symmetric difference currently return UnsupportedOperation.</p>
+          <div class="roadmap-actions">
+            <a class="btn-primary btn-sm" href="./geometry-lab.html?tool=intersection" data-nav-preserve data-i18n="m3.openIntersection">Open Polygon Intersection Lab →</a>
+            <a class="btn-secondary btn-sm" href="./geometry-lab.html?tool=polyline" data-nav-preserve data-i18n="m3.openPolyline">Open Polyline Clipping Lab →</a>
+          </div>
         </section>
       </section>
     </main>
@@ -301,6 +324,7 @@
         <div class="footer-links">
           <a href="./home.html" data-nav-preserve data-i18n="nav.home">Overview</a>
           <a href="./" data-nav-preserve data-i18n="nav.studio">Studio</a>
+          <a href="./geometry-lab.html" data-nav-preserve data-i18n="nav.geometry">Geometry</a>
           <a href="./benchmarks.html" data-nav-preserve data-i18n="nav.benchmarks">Benchmarks</a>
           <a href="https://github.com/Hollynoob114/moons2" target="_blank" rel="noopener noreferrer">GitHub</a>
         </div>
