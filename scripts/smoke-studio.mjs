@@ -286,6 +286,18 @@ try {
       "proven_exterior",
       `Preset ${fx.id} expected proven_exterior, got ${st.verification?.status}`
     );
+    if (fx.id === "north_pole") {
+      // A vertex at the pole must not turn this L3 cell into a hemisphere.
+      const polarCell = await page.evaluate(() =>
+        window.__MOONS2_STUDIO__.getGeoJson().features.find((f) => f.properties?.token === "5ac")
+      );
+      assert.equal(polarCell?.geometry?.type, "Polygon", "missing polar cell 5ac");
+      const ring = polarCell.geometry.coordinates[0];
+      assert.ok(ring.length >= 4 && ring.every(([lng, lat]) =>
+        lng >= 90 - 1e-9 && lng <= 180 && lat >= 75 && lat <= 90
+      ), "cell 5ac escaped the NE polar quadrant");
+      assert.deepEqual(ring[0], ring.at(-1), "polar cell ring must close");
+    }
     if (fx.expectRatio) {
       assert.ok(Number.isFinite(st.coverRatio) && st.coverRatio > 0, `Preset ${fx.id} invalid coverRatio`);
     }
