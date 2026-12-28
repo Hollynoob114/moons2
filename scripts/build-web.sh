@@ -5,7 +5,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
 if [ -d "${HOME:-}/.moon/bin" ]; then
-  PATH="$HOME/.moon/bin:$PATH"
+  PATH="$PATH:$HOME/.moon/bin"
   export PATH
 fi
 

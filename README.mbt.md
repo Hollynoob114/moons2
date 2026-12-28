@@ -27,7 +27,7 @@ Run this command in an existing MoonBit project. The module name is case-sensiti
 moon add Hollynoob114/moons2
 ```
 
-To run the examples from source, use MoonBit `1.0.0-rc1+3c0520448` to match CI.
+To run the examples from source, use MoonBit `1.0.0-rc3+59b6157b9` to match CI.
 
 ```sh
 git clone https://github.com/Hollynoob114/moons2.git
@@ -217,13 +217,14 @@ Archived run of `node scripts/bench.mjs` on Node v24.19.0, AMD Ryzen 9 7940H, Mo
 
 For build and pull request guidance, see [Contributing](https://github.com/Hollynoob114/moons2/blob/HEAD/CONTRIBUTING.md).
 
-Use MoonBit `1.0.0-rc1+3c0520448` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
+Use MoonBit `1.0.0-rc3+59b6157b9` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
 
 The full repository suite has 128 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
 
 ```sh
 moon check --deny-warn --target all
 moon fmt --check
+moon build --target all --release
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
@@ -264,7 +265,7 @@ node scripts/test-web-suite.mjs
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | Spherical paths | Length, interpolation, projection, clipping and `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`336.8 KiB` WASM) |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`336.1 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 

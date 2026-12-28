@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "Hollynoob114/moons2"
 
 import {
@@ -761,9 +761,7 @@ pub fn S2Polygon::num_loops(Self) -> Int32
 pub impl S2Region for S2Polygon
 
 #derive(@debug.Debug)
-pub struct S2Polyline {
-  // private fields
-}
+type S2Polyline
 pub fn S2Polyline::clip(Self, S2Polygon, closed? : Bool) -> Result[Array[S2PolylineClip], S2Error]
 pub fn S2Polyline::from_lat_lng_degrees(Array[(Double, Double)]) -> Result[Self, S2Error]
 pub fn S2Polyline::from_points(Array[S2Point]) -> Result[Self, S2Error]

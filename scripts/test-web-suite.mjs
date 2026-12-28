@@ -77,7 +77,7 @@ try {
   const wasmBytes = fs.statSync(path.join("web", "engine", "moons2.wasm")).size;
   const wasmKiB = (wasmBytes / 1024).toFixed(1) + " KiB";
   assert.ok(heroSpecsText.includes(wasmKiB), "Home must report the actual engine size: " + wasmKiB);
-  assert.ok(heroSpecsText.includes("336.8 KiB"), `Expected updated WASM-GC size 336.8 KiB in home specs, got: ${heroSpecsText}`);
+  assert.ok(heroSpecsText.includes("336.1 KiB"), `Expected updated WASM-GC size 336.1 KiB in home specs, got: ${heroSpecsText}`);
   assert.ok(heroSpecsText.includes("128 / 128 × 4"), `Expected updated 128 / 128 × 4 test count in home specs, got: ${heroSpecsText}`);
   const installCommand = "moon add Hollynoob114/moons2@0.1.0";
   const releaseNote = page.locator('[data-i18n="dev.status"]');
@@ -712,7 +712,7 @@ try {
   await page.unroute(wasmUrl);
 
   console.log(
-    "MoonS2 Web Suite E2E PASSED (CSV SHA-256 parity, Home live globe + 336.8 KiB / 128x4 specs, Benchmarks 357+72 + break-even + missing-CSV honesty, Index Lab live BVH/Fixed/Scan trace + partial/failure/edge_id checks, Geometry Lab M3b polygon_boolean WASM/JS + M3c honesty + M3a polyline_query + polar continuity + legacy/failure degradation, 0 overflow & 0 card clip across 7 viewports x 6 views, 0 console/page errors)."
+    "MoonS2 Web Suite E2E PASSED (CSV SHA-256 parity, Home live globe + 336.1 KiB / 128x4 specs, Benchmarks 357+72 + break-even + missing-CSV honesty, Index Lab live BVH/Fixed/Scan trace + partial/failure/edge_id checks, Geometry Lab M3b polygon_boolean WASM/JS + M3c honesty + M3a polyline_query + polar continuity + legacy/failure degradation, 0 overflow & 0 card clip across 7 viewports x 6 views, 0 console/page errors)."
   );
 } finally {
   await browser.close();

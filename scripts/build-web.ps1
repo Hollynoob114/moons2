@@ -8,7 +8,7 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $scriptDir "..")).Path
 
 $moonBin = Join-Path $env:USERPROFILE ".moon\bin"
 if (Test-Path -LiteralPath $moonBin) {
-  $env:PATH = "$moonBin;$env:PATH"
+  $env:PATH = "$env:PATH;$moonBin"
 }
 
 if (-not (Get-Command moon -ErrorAction SilentlyContinue)) {

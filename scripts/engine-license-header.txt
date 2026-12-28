@@ -5,7 +5,7 @@
  * Licensed under the Apache License, Version 2.0 (see repository LICENSE).
  *
  * This compiled distribution bundles runtime and standard-library components
- * from moonbitlang/core (v1.0.0-rc1+3c0520448, Apache License 2.0,
+ * from moonbitlang/core (v1.0.0-rc3+59b6157b9, Apache License 2.0,
  * https://github.com/moonbitlang/core), including upstream-derived components
  * whose notices and license conditions are retained below. For the complete
  * third-party attribution set covering both web/engine/moons2.js and

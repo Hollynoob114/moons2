@@ -1,6 +1,6 @@
 # Contributing to MoonS2
 
-Use MoonBit `1.0.0-rc1+3c0520448` and Node.js 24.19.0 to match [CI](.github/workflows/ci.yml). Native builds require a C compiler and platform SDK. On Windows, use a developer shell with MSVC and the Windows SDK.
+Use MoonBit `1.0.0-rc3+59b6157b9` and Node.js 24.19.0 to match [CI](.github/workflows/ci.yml). Native builds require a C compiler and platform SDK. On Windows, use a developer shell with MSVC and the Windows SDK.
 
 ## Geometry changes
 
@@ -11,6 +11,7 @@ Run these checks from the repository root.
 ```sh
 moon check --deny-warn --target all
 moon fmt --check
+moon build --target all --release
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release

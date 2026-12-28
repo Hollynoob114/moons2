@@ -27,7 +27,7 @@ MoonS2 实现了 S2 的部分功能。使用前请参阅[球面折线](#球面�
 moon add Hollynoob114/moons2
 ```
 
-也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc1+3c0520448` 验证。
+也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc3+59b6157b9` 验证。
 
 ```sh
 git clone https://github.com/Hollynoob114/moons2.git
@@ -205,13 +205,14 @@ test "reuse an adaptive index" {
 
 构建与提交说明见[贡献指南](CONTRIBUTING.md)。
 
-使用 MoonBit `1.0.0-rc1+3c0520448` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
+使用 MoonBit `1.0.0-rc3+59b6157b9` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
 
 完整仓库每个目标有 128 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all
 moon fmt --check
+moon build --target all --release
 moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
@@ -252,7 +253,7 @@ node scripts/test-web-suite.mjs
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | 球面折线 | 弧长、插值、投影、围栏裁剪和 `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.8 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.1 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 

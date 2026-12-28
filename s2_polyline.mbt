@@ -2,9 +2,9 @@
 /// An ordered path of shortest great-circle arcs on the unit sphere.
 /// Prefix lengths are private so caller mutations cannot invalidate them.
 #derive(Debug)
-pub struct S2Polyline {
-  priv points : Array[S2Point]
-  priv prefix : Array[Double]
+struct S2Polyline {
+  points : Array[S2Point]
+  prefix : Array[Double]
 }
 
 ///|
