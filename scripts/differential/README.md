@@ -80,6 +80,36 @@ isolated Python environment, install `mpmath==1.3.0` and run
 `python -B scripts/differential/check-intersection-area.py`. The normal
 Node checks and the MoonBit module have no dependency on Python or Java.
 
+## Cap contacts
+
+The [public regression tests](../../cap_contact_test.mbt) cover all 24 directed
+face crossings and check the assigned leaf as well as cells on the far side
+of each seam. In [0.1.1](https://github.com/Hollynoob114/moons2/blob/v0.1.1/s2_cap.mbt)
+the direction `(6, 3, 0)` and height `0.051316701949486204` lost face 1.
+The exact threshold at `(1, 1, 0)` is `1 - 3/sqrt(10)`. Squaring the rounded
+plane distance gave `0.20000000000000004` against `0.2`, pruning a face
+containing a point the cap accepted. Version 0.1.2 bounds uncertainty before
+squaring and retests corners with the short chord of a large cap's complement.
+
+```sh
+moon test cap_contact_test.mbt --target wasm-gc --release
+python -B scripts/differential/check-cap-contacts.py --target all
+```
+
+The optional [sweep](check-cap-contacts.py) uses the [rebuild environment](#rebuild).
+It draws cell planes and raw vertices from `s2sphere` and computes its own
+contact heights at 80 decimal digits. The 7,920 witnesses use 90 cell draws
+at each of 11 levels, with one vertex and one edge point per side. The center
+coordinates are rounded to binary64 before the high-precision calculation.
+Each witness requires three outcomes.
+
+- An upward-rounded height must retain the cell for exterior covering.
+- A downward-rounded antipodal height must reject full containment.
+- A shorter cap that misses a supporting plane must reject the cell.
+
+CI runs the sweep on WASM-GC and the public regressions on all four targets.
+The sweep generates a temporary MoonBit module and leaves the frozen vectors intact.
+
 ## M2 offline reference corpus
 
 Run `moon test scripts/differential --target wasm-gc --release` from the

@@ -804,16 +804,30 @@ pub fn S2Cap::get_rect_bound(self : S2Cap) -> S2LatLngRect {
 }
 
 ///|
-/// Auxiliary intersection test assuming NO vertex of `cell` is contained in `self`.
-/// Exact Google S2 `S2Cap::Intersects(cell, vertices)` algorithm.
+// Unit centers allow 5 eps in squared norm. A raw face normal has components
+// (±1, t, 0) up to permutation, |t| <= 1. Allow 16 eps for normalization,
+// dot/cross products and the rounded chord or sine. Apply it to lengths:
+// adding eps to a squared distance would pad tiny caps by many leaf widths.
+let cap_cell_roundoff : Double = 16.0 * DBL_EPSILON
+
+///|
+/// Test a nonempty cap with the cell's unit vertices. Also used for the
+/// small complementary cap when testing containment by a large cap.
 fn S2Cap::intersects_aux(
   self : S2Cap,
   cell : S2Cell,
   vertices : FixedArray[S2Point],
 ) -> Bool {
-  // If the cap is empty or >= a hemisphere and contains no vertex, it is disjoint
-  // from the convex cell (all 4 vertices lie in the open complement < hemisphere).
-  if self.is_empty() || self.radius.length2 >= 2.0 {
+  let chord = self.radius.length2.sqrt() + cap_cell_roundoff
+  let limit = chord * chord
+  for vertex in vertices {
+    if S1ChordAngle::between_points(self.center, vertex).length2 <= limit {
+      return true
+    }
+  }
+  // With no possible vertex contact, a cap at least a hemisphere wide is
+  // disjoint. Its convex open complement contains the entire cell.
+  if self.radius.length2 >= 2.0 {
     return false
   }
   if cell.contains_point(self.center) {
@@ -823,14 +837,18 @@ fn S2Cap::intersects_aux(
   for k = 0; k < 4; k = k + 1 {
     let edge = cell.get_edge_raw(k)
     let dot = self.center.dot(edge)
-    if dot > 0.0 {
+    if dot > cap_cell_roundoff {
       continue
     }
-    if dot * dot > sin2_angle * edge.norm2() {
+    // Only reject when a lower bound on the distance to this edge plane
+    // is strictly beyond the cap. Squaring a negative bound is unsafe.
+    let separation = -dot - cap_cell_roundoff
+    if separation > 0.0 && separation * separation > sin2_angle * edge.norm2() {
       return false
     }
     let dir = edge.cross(self.center)
-    if dir.dot(vertices[k]) < 0.0 && dir.dot(vertices[(k + 1) & 3]) > 0.0 {
+    if dir.dot(vertices[k]) <= cap_cell_roundoff &&
+      dir.dot(vertices[(k + 1) & 3]) >= -cap_cell_roundoff {
       return true
     }
   }
@@ -838,45 +856,48 @@ fn S2Cap::intersects_aux(
 }
 
 ///|
-/// Returns `true` if `self` completely contains `cell`.
-/// Checks that all 4 vertices are contained AND `!self.complement().intersects_aux(cell)`
-/// to correctly reject large caps (`r2 >= 2`) that exclude an antipodal patch inside `cell`.
+fn cap_cell_vertices(cell : S2Cell) -> FixedArray[S2Point] {
+  [
+    cell.get_vertex(0),
+    cell.get_vertex(1),
+    cell.get_vertex(2),
+    cell.get_vertex(3),
+  ]
+}
+
+///|
+/// Checks all vertices. For caps larger than a hemisphere, a possible
+/// incursion by the complement also rules out an interior covering cell.
 pub fn S2Cap::contains_cell(self : S2Cap, cell : S2Cell) -> Bool {
   if self.is_empty() {
     return false
   }
-  let vertices : FixedArray[S2Point] = [
-    cell.get_vertex(0),
-    cell.get_vertex(1),
-    cell.get_vertex(2),
-    cell.get_vertex(3),
-  ]
-  for k = 0; k < 4; k = k + 1 {
-    if !self.contains_point(vertices[k]) {
+  if self.is_full() {
+    return true
+  }
+  let vertices = cap_cell_vertices(cell)
+  for vertex in vertices {
+    if !self.contains_point(vertex) {
       return false
     }
   }
+  // A rounded long chord can hide a cut at a vertex. Recheck the short
+  // chord from the antipode as well as the edges and the cell interior.
+  self.radius.length2 <= 2.0 ||
   !self.complement().intersects_aux(cell, vertices)
 }
 
 ///|
-/// Returns `true` if `self` may intersect `cell` (exact for `S2Cap`).
+/// Conservatively retains possible intersections, including edge and vertex
+/// contacts within floating-point roundoff.
 pub fn S2Cap::may_intersect(self : S2Cap, cell : S2Cell) -> Bool {
   if self.is_empty() {
     return false
   }
-  let vertices : FixedArray[S2Point] = [
-    cell.get_vertex(0),
-    cell.get_vertex(1),
-    cell.get_vertex(2),
-    cell.get_vertex(3),
-  ]
-  for k = 0; k < 4; k = k + 1 {
-    if self.contains_point(vertices[k]) {
-      return true
-    }
+  if self.radius.is_zero() {
+    return cell.contains_point(self.center)
   }
-  self.intersects_aux(cell, vertices)
+  self.intersects_aux(cell, cap_cell_vertices(cell))
 }
 
 ///|
