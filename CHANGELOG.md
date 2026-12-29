@@ -1,5 +1,9 @@
 # MoonS2 changelog
 
+## 0.1.4
+
+- Use the `UInt64` hash directly for `S2CellId` map keys. Region queries now skip ancestors already checked for the previous cell. [Index changes](https://github.com/Hollynoob114/moons2/commit/5f2a2a8cf69a9d237b3dfdb3887a92e632a6e0a9) · [Coastline measurements](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
+
 ## 0.1.3
 
 - Use correctly rounded sine and cosine when converting latitude and longitude to a cell. All four targets now select `17fffff` at (0°, 45°) on L12. Recomputing an old seam key from coordinates can select a different cell. Decode saved tokens with `S2CellId::from_token`. [736 exact boundary cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#what-a-row-means)

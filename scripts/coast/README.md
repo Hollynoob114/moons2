@@ -45,6 +45,7 @@ covers and both lookup maps before the first query.
 
 ```sh
 python -B scripts/coast/verify.py --target all
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.4.csv
 python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
 python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.2.csv
 ```
@@ -93,7 +94,7 @@ candidates. These region checks run outside the timing loop.
 
 ## Native timings
 
-Measured 2026-12-30 on Windows 11 x64, Ryzen 9 7940H, MoonS2 0.1.3,
+Measured 2026-12-30 on Windows 11 x64, Ryzen 9 7940H, MoonS2 0.1.4,
 MoonBit `1.0.0-rc3+59b6157b9` Native release, MSVC 19.44.35229,
 Go 1.27.5 (`GOMAXPROCS=1`) and
 [Go S2 `060cd74ed0c3`](https://github.com/golang/geo/commit/060cd74ed0c3).
@@ -101,20 +102,19 @@ Each entry is the median of 24 runs, followed by the full range.
 
 | Configuration | Index and query object (ms) | Warm mean per query (µs) |
 | --- | ---: | ---: |
-| MoonS2 default L12 | 6.30 [4.45, 8.48] | 5.08 [4.55, 9.48] |
-| MoonS2 L12, 8 cells | 2.99 [2.08, 3.85] | 5.60 [4.61, 10.05] |
-| MoonS2 L0 | 0.87 [0.58, 1.28] | 5.70 [4.68, 10.93] |
-| Go S2 | 3.14 [2.58, 8.56] | 7.74 [6.50, 11.78] |
+| MoonS2 default L12 | 4.87 [4.15, 7.13] | 5.14 [4.44, 9.62] |
+| MoonS2 L12, 8 cells | 2.37 [2.08, 4.23] | 5.35 [4.47, 6.75] |
+| MoonS2 L0 | 0.65 [0.60, 0.92] | 5.17 [4.36, 8.07] |
+| Go S2 | 2.71 [2.07, 3.89] | 7.15 [6.10, 10.25] |
 
-Compact L12 built faster than Go S2 in 17 of 24 paired rounds. The two
-ranges overlap. L0 built faster in 24 rounds and default L12 in one.
-The adaptive tree tested the same edges with each cover budget.
-[All 96 observations](native-0.1.3.csv)
+Go S2 built faster than default L12 in all 24 rounds. Default L12 ran
+the warmed query batch faster in 23. Compact L12 and L0 built faster
+than Go S2 in 15 and 24 rounds respectively. The compact and Go ranges
+overlap. [All 96 observations](native-0.1.4.csv)
 
-On 2026-12-29 the [0.1.2 run](native-0.1.2.csv) measured median builds of
-261.62 ms for default L12, 10.71 ms for L0 and 3.59 ms for Go S2. That
-archive contains 12 trials per configuration on the same machine.
-The new default build took 97.6% less time across these two runs.
+Earlier runs on the same machine measured median default L12 builds of
+261.62 ms in [0.1.2](native-0.1.2.csv) and 6.30 ms in [0.1.3](native-0.1.3.csv).
+Go S2 also varied across runs (3.59 ms and 3.14 ms respectively).
 
 [Line covering](../../s2_line_cover.mbt) starts from the faces touched by
 each polyline. On subdivision, each child clips the parent's surviving
@@ -123,6 +123,8 @@ the builder allocates the cell budget by child count, breaking ties in
 Hilbert order. Nearly antipodal edges use the general checked coverer.
 [Index construction](../../s2_shape_index.mbt) uses the common ancestor
 of consecutive cells to avoid registering the same shape twice in a subtree.
+Region queries skip those shared ancestors too. Each cell still checks its
+own descendants and boundary contacts.
 
 To measure locally, install Go 1.27.5 and allow the first run to fetch the
 [pinned Go module](go/go.mod). Use a new destination for each measurement.

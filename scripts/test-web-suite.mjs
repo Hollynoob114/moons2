@@ -79,7 +79,7 @@ try {
   assert.ok(heroSpecsText.includes(wasmKiB), "Home must report the actual engine size: " + wasmKiB);
   assert.ok(heroSpecsText.includes("347.7 KiB"), `Expected updated WASM-GC size 347.7 KiB in home specs, got: ${heroSpecsText}`);
   assert.ok(heroSpecsText.includes("140 / 140 × 4"), `Expected updated 140 / 140 × 4 test count in home specs, got: ${heroSpecsText}`);
-  const installCommand = "moon add Hollynoob114/moons2@0.1.3";
+  const installCommand = "moon add Hollynoob114/moons2@0.1.4";
   const moduleVersion = fs.readFileSync("moon.mod", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
   assert.equal(installCommand, `moon add Hollynoob114/moons2@${moduleVersion}`, "Home install version must match moon.mod");
   const releaseNote = page.locator('[data-i18n="dev.status"]');
@@ -709,7 +709,7 @@ try {
   await page.route(jsUrl, (route) => route.fulfill({
     contentType: "application/javascript",
     body: `
-      export function version() { return "0.1.3"; }
+      export function version() { return "0.1.4"; }
       export function inspect_point() { return JSON.stringify({ ok: true }); }
       export function cover_query() { return JSON.stringify({ ok: true, cells: [] }); }
       export function shape_query() { return JSON.stringify({ ok: true, shape_count: 1, queries: [{ type: "closest_edge", results: [] }] }); }

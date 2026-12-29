@@ -2,7 +2,7 @@
 
 `shape_query` 可以返回最近边搜索的工作量和遍历事件。[Index Lab](https://hollynoob114.github.io/moons2/index-lab.html?lang=zh&scene=bvh) 的时间轴按此次查询的 `trace.events` 逐步回放，包围盒来自 `trace.nodes`。另有[三组 API 样例](m4b-trace.json)可在 JS 和 WASM-GC 上复验。
 
-当前引擎的 `version()` 返回 `0.1.3`。客户端接入旧引擎时，应检查响应中是否存在 `stats` 和 `trace`。下表保留 2026-12-17 计时所用的四导出引擎记录，当时尚未加入 [`polyline_query`](M3_API_DRAFT.md#polyline_query) 和 [`polygon_boolean`](M3_API_DRAFT.md#polygon_boolean)。
+当前引擎的 `version()` 返回 `0.1.4`。客户端接入旧引擎时，应检查响应中是否存在 `stats` 和 `trace`。下表保留 2026-12-17 计时所用的四导出引擎记录，当时尚未加入 [`polyline_query`](M3_API_DRAFT.md#polyline_query) 和 [`polygon_boolean`](M3_API_DRAFT.md#polygon_boolean)。
 
 | 引擎文件 | 字节 | SHA-256 |
 | --- | ---: | --- |

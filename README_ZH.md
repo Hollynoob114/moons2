@@ -26,7 +26,7 @@
 在现有 MoonBit 项目根目录中安装。模块名区分大小写，发布账号为 `Hollynoob114`。
 
 ```sh
-moon add Hollynoob114/moons2@0.1.3
+moon add Hollynoob114/moons2@0.1.4
 ```
 
 也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc3+59b6157b9` 验证。
@@ -41,7 +41,7 @@ moon run examples/intersection --target wasm-gc
 
 ### 震中与海岸线
 
-2024 年的 5 级及以上地震中，有多少震中距地图上的海岸线不超过 50 公里？在这份 USGS 快照中，答案是 **1,507 个中的 324 个**。MoonS2 搜索 Natural Earth 1∶110,000,000简化海岸线上的 4,994 条大圆弧，距离以这份世界地图的线条为准。
+2024 年的 5 级及以上地震中，有多少震中距地图上的海岸线不超过 50 公里？在这份 USGS 快照中，答案是 **1,507 个中的 324 个**。MoonS2 搜索 Natural Earth 1∶110,000,000 简化海岸线上的 4,994 条大圆弧，距离以这份世界地图的线条为准。
 
 ```sh
 moon run scripts/coast --target wasm-gc --release
@@ -54,12 +54,12 @@ moon run scripts/coast --target wasm-gc --release -- --point 37.4933 137.2491
 
 | Native 发布构建，Ryzen 9 7940H | 建索引中位数 | 预热后单次查询 | 50 公里范围候选总数 |
 | --- | ---: | ---: | ---: |
-| MoonS2 默认 L12，每条线预算 32 个单元 | 6.30 ms | 5.08 µs | 711 |
-| MoonS2 L12，每条线预算 8 个单元（`--compact`） | 2.99 ms | 5.60 µs | 1,169 |
-| MoonS2 L0（`--faces`） | 0.87 ms | 5.70 µs | 39,167 |
-| Go S2 | 3.14 ms | 7.74 µs | — |
+| MoonS2 默认 L12，每条线预算 32 个单元 | 4.87 ms | 5.14 µs | 711 |
+| MoonS2 L12，每条线预算 8 个单元（`--compact`） | 2.37 ms | 5.35 µs | 1,169 |
+| MoonS2 L0（`--faces`） | 0.65 ms | 5.17 µs | 39,167 |
+| Go S2 | 2.71 ms | 7.15 µs | — |
 
-同一台机器上，默认建索引耗时从 0.1.2 的 261.62 ms 降到 0.1.3 的 6.30 ms。L12 设 `max_cells_per_shape=8` 时，24 轮里有 17 轮建索引快于 Go S2，两者的耗时区间有重叠。[Windows x64、rc3 和 Go 1.27.5 的测试方法与原始记录](scripts/coast/README.md#native-timings)
+24 轮对照中，Go S2 建索引均快于默认 L12，默认 L12 的预热后批量查询有 23 轮更快。将 L12 设为 `max_cells_per_shape=8` 后，建索引有 15 轮快于 Go S2。[Windows x64、rc3 和 Go 1.27.5 的测试方法与原始记录](scripts/coast/README.md#native-timings)
 
 只查最近边时可用 `cell_level=0`。三档配置在每一端的最近边结果逐行相同。表格最后一列统计 1,507 次球冠范围查询返回的候选海岸线总数。三档都保留了 Java 穷举得到的全部 332 组 50 公里内的震中与海岸线配对，默认配置需要进一步复核的候选最少。
 
@@ -283,7 +283,7 @@ moon test --target js --release
 moon test --target wasm --release
 moon test --target native --release
 python -B scripts/coast/verify.py --target all
-python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.4.csv
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh

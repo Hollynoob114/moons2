@@ -26,7 +26,7 @@
 Run this command in an existing MoonBit project. The module name is case-sensitive, including the owner `Hollynoob114`.
 
 ```sh
-moon add Hollynoob114/moons2@0.1.3
+moon add Hollynoob114/moons2@0.1.4
 ```
 
 To run the examples from source, use MoonBit `1.0.0-rc3+59b6157b9` to match CI.
@@ -54,12 +54,12 @@ Across all four targets, the search tested **20,307 of 7,525,958** possible poin
 
 | Native release on Ryzen 9 7940H | Median build | Warm time per query | 50 km region candidates |
 | --- | ---: | ---: | ---: |
-| MoonS2 L12, 32 cells per shape (default) | 6.30 ms | 5.08 µs | 711 |
-| MoonS2 L12, 8 cells per shape (`--compact`) | 2.99 ms | 5.60 µs | 1,169 |
-| MoonS2 L0 (`--faces`) | 0.87 ms | 5.70 µs | 39,167 |
-| Go S2 | 3.14 ms | 7.74 µs | — |
+| MoonS2 L12, 32 cells per shape (default) | 4.87 ms | 5.14 µs | 711 |
+| MoonS2 L12, 8 cells per shape (`--compact`) | 2.37 ms | 5.35 µs | 1,169 |
+| MoonS2 L0 (`--faces`) | 0.65 ms | 5.17 µs | 39,167 |
+| Go S2 | 2.71 ms | 7.15 µs | — |
 
-Default build time fell from 261.62 ms in 0.1.2 to 6.30 ms in 0.1.3 on the same machine. With `max_cells_per_shape=8`, L12 built faster than Go S2 in 17 of 24 paired rounds. Their timing ranges overlap. [Windows x64, rc3 and Go 1.27.5 protocol and raw timings](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
+Go S2 built faster than default L12 in all 24 rounds. Default L12 ran the warmed query batch faster in 23. With `max_cells_per_shape=8`, L12 built faster in 15 rounds. [Windows x64, rc3 and Go 1.27.5 protocol and raw timings](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
 
 Use `cell_level=0` for a nearest-edge-only index. All three MoonS2 settings produced identical top-1 rows on each target. For region queries, the last column counts candidate coastlines across 1,507 caps. All configurations retained all 332 event/coastline pairs within 50 km. The default leaves the fewest candidates to check.
 
@@ -293,7 +293,7 @@ moon test --target js --release
 moon test --target wasm --release
 moon test --target native --release
 python -B scripts/coast/verify.py --target all
-python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.4.csv
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh
