@@ -1,21 +1,23 @@
-# MoonS2 (`Hollynoob114/moons2`)
+# MoonS2
 
-<p>
-  <strong>English</strong> | <a href="https://github.com/Hollynoob114/moons2/blob/HEAD/README_ZH.md">简体中文</a>
-</p>
+**English** · [简体中文](https://github.com/Hollynoob114/moons2/blob/HEAD/README_ZH.md) · [Quick start](#quick-start) · [Reproduce locally](#reproduce-locally) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2) · [Changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md)
 
-**Spherical geometry and spatial indexing in pure MoonBit.** Convert a coordinate to a 64-bit S2 cell, cover a route across the date line, or find the nearest edge in a collection of shapes. The library uses only `moonbitlang/core` and supports WASM-GC, JavaScript, WebAssembly and native builds.
+**Spherical geometry and spatial indexing in pure MoonBit.** MoonS2 implements a subset of Google S2 for route clipping, region covering and nearest-edge queries.
 
-**[Website](https://hollynoob114.github.io/moons2/home.html) · [Studio](https://hollynoob114.github.io/moons2/) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html) · [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2)**
+## Highlights
 
-- **Studio** lets you inspect Hilbert tokens and neighbors, switch between a globe and a map, and export a covering as GeoJSON. Try the Fiji preset to see how cells cross ±180°.
-- **Benchmarks** compares build cost and query time across 357 archived rows and 72 small-set trials. The figures come from recorded runs.
-- **Index Lab** compares adaptive, fixed and exhaustive searches. Replay the [events recorded by the engine](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md) to see which nodes each query visits.
-- **Geometry Lab** clips routes across the date line and shows how one spherical intersection with a hole can become two pieces on a flat map.
+- **Four targets** pass [128/128 tests](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml) each on `moonc 1.0.0-rc3`. WASM-GC, JS, WASM and Native build with zero third-party dependencies.
+- **64-bit Hilbert cells** (`S2CellId`) cover regions across ±180° and the poles. [2,662 cell cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#what-a-row-means) use `s2sphere` 0.2.5, with 2,232 separate integer-grid checks at cube corners.
+- **Exact orientation** uses a floating-point filter → exact dyadic `BigInt` 3×3 determinant → 13-term Simulation of Simplicity (SoS).
+- **Route length, projection and clipping** with [`S2Polyline`](#spherical-polylines). [128 Google S2 Java 2.0.0 cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#spherical-polylines) plus 3,000 seeded reversal checks per engine (JS and WASM-GC).
+- **Polygons with holes** via [`S2Polygon::intersection`](#polygon-intersection). Across [177 Google S2 Java cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#polygon-intersection) the max absolute area error was about `1.11e-15 sr` with [case 19 recomputed at 75 digits](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#case-19-area-discrepancy).
+- **Nearest-edge search** uses an adaptive 3D BVH with [live event replay](#inspect-a-nearest-edge-search). The [2026-12-17 archive](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M2.5.md) has 357 rows and 11,424 independently checked answers, with max angular error ≈ `8.47e-16 rad`.
 
-MoonS2 implements a subset of S2. See [spherical polylines](#spherical-polylines), [polygon intersection](#polygon-intersection) and the [changelog](https://github.com/Hollynoob114/moons2/blob/HEAD/CHANGELOG.md) for supported operations and limits.
+**WASM-GC demos** · [Run all five pages offline](#reproduce-locally) · [Overview](https://hollynoob114.github.io/moons2/home.html?lang=en) · [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=en&tool=intersection) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html?lang=en&scene=bvh) · [Studio](https://hollynoob114.github.io/moons2/?lang=en) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html?lang=en)
 
-![MoonS2 3D Globe Studio — Observatory Night (Arctic North Pole S2Cap Covering)](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/studio-en.png)
+![Geometry Lab showing the same satellite swath on the globe, a close-up of its exclusion zone and the two parts of the exported GeoJSON](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/geometry-lab-en.png)
+
+[Try the ±180° Holed Swath](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=en&tool=intersection). The three views above were captured separately for the same intersection. One region with a hole retains **67.48%** of the swath (`0.029409 sr`). The probe at 180° lies in the hole. GeoJSON splits the region into two pieces at the date line.
 
 ## Quick Start
 
@@ -24,7 +26,7 @@ MoonS2 implements a subset of S2. See [spherical polylines](#spherical-polylines
 Run this command in an existing MoonBit project. The module name is case-sensitive, including the owner `Hollynoob114`.
 
 ```sh
-moon add Hollynoob114/moons2
+moon add Hollynoob114/moons2@0.1.1
 ```
 
 To run the examples from source, use MoonBit `1.0.0-rc3+59b6157b9` to match CI.
@@ -97,6 +99,10 @@ test "readme quickstart" {
 }
 ```
 
+In [Studio](https://hollynoob114.github.io/moons2/?lang=en), inspect a cell's Hilbert token and neighbors or export a covering to GeoJSON. Try **Fiji** to follow cells across ±180°.
+
+![Studio displaying an S2Cap covering around the North Pole](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/studio-en.png)
+
 ### Spherical polylines
 
 `S2Polyline` measures a route, interpolates a position by cumulative arc length, projects a point onto the nearest segment and clips the route against a polygon with holes. Run `moon run examples/route --target wasm-gc` for an equatorial route from 174° E to 174° W. Its two monitored sections total 667.17 km out of 1,334.34 km.
@@ -107,7 +113,9 @@ MoonBit takes `(latitude, longitude)` pairs in degrees with `S2Polyline::from_la
 
 Use `a.intersection(b)` in MoonBit or [`polygon_boolean`](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M3_API_DRAFT.md#polygon_boolean) with `"operation":"intersection"` in JS and WASM-GC. The result contains positive-area faces, including disconnected components and holes. Touching only at an edge or vertex gives an empty polygon. The JSON response includes spherical rings, areas in steradians and a GeoJSON feature for mapping. Union, difference and symmetric difference are pending.
 
-Run `moon run examples/intersection --target wasm-gc` to clip a synthetic satellite swath to a reporting zone with an exclusion across the antimeridian. The result covers 67.48% of the swath. The single spherical face with a hole becomes two chart polygons at the date line.
+Run `moon run examples/intersection --target wasm-gc` to clip a synthetic satellite swath to a reporting area with a central exclusion. In [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=en&tool=intersection), keep the default intersection and try all three equatorial probes. Both 178° E and 178° W fall inside. The point at 180° falls in the hole.
+
+Run `node scripts/check-intersection-bridge.mjs` to compare 1,239 vertices across 204 oriented loops, including 36 holes. The check also swaps the inputs and reverses the winding of the input rings.
 
 ### Batch shape queries
 
@@ -122,6 +130,12 @@ A JSON batch allows 256 shapes and 256 queries, with at most 8,192 positions and
 Try **Run index demo** on any of the six presets. The crosshair is inside two polygons. The dashed polygon intersects all four shapes, and the highlighted line is the nearest edge. The readout shows its distance in kilometers. Click again to clear the overlay.
 
 ### Inspect a nearest-edge search
+
+[Replay the search in Index Lab](https://hollynoob114.github.io/moons2/index-lab.html?lang=en&scene=bvh). Choose **Global Uniform**, **256**, **Adaptive** and **Unit Sphere**. Select the last of 22 events. Node N1's lower bound on squared chord distance (`0.5751`) exceeds the best value so far (`0.0941`), so the search skips that subtree.
+
+![Index Lab showing the 3D bounding boxes, the winning point and the final prune_node event](https://raw.githubusercontent.com/Hollynoob114/moons2/HEAD/docs/index-lab-en.png)
+
+The query visits **4 nodes**, tests **11 edges** and prunes **3 subtrees**. Both adaptive and fixed L12 searches return point `#55`. The [event stream](https://github.com/Hollynoob114/moons2/blob/HEAD/docs/M4B_TRACE.md) comes from this query. The archived timings use a separate 5,000-point benchmark.
 
 Set `include_stats: true` for index and search counters. For a single `closest_edge` query, set `include_trace: true` to record traversal events. Both options are off by default. The event limit is 512 by default and accepts 1–2,048 via `max_trace_events`. Check `trace.truncated` for a partial event list and `trace.nodes_complete` for a partial tree. Read final hits from `results`.
 
@@ -219,7 +233,9 @@ For build and pull request guidance, see [Contributing](https://github.com/Holly
 
 Use MoonBit `1.0.0-rc3+59b6157b9` and Node 24.19.0. Native builds also need a C toolchain. From the repository root, run `node scripts/serve-web.mjs` to try the checked-in browser engines at [localhost](http://127.0.0.1:4174/). To rebuild on Windows, replace the shell build step with `.\scripts\build-web.ps1`.
 
-The full repository suite has 128 tests per target, including README examples and frozen differential cases. The browser tests start their own servers.
+All five pages run offline without a backend or CDN. Four run MoonBit locally using WASM-GC or the JavaScript fallback. [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html?lang=en) separates build and query times for 357 archived rows and 72 small-set trials from 2026-12-17.
+
+The 128 tests per target include both README examples and the frozen differential cases. The browser tests start their own servers.
 
 ```sh
 moon check --deny-warn --target all

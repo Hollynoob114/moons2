@@ -33074,7 +33074,7 @@ function _M0FP212Hollynoob1146moons217api__shape__query(json_request) {
   }
 }
 function _M0FP312Hollynoob1146moons26bridge7version() {
-  return "0.1.0";
+  return "0.1.1";
 }
 function _M0FP312Hollynoob1146moons26bridge14inspect__point(lat, lng, level) {
   return _M0FP212Hollynoob1146moons219api__inspect__point(lat, lng, level);

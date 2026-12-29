@@ -79,7 +79,9 @@ try {
   assert.ok(heroSpecsText.includes(wasmKiB), "Home must report the actual engine size: " + wasmKiB);
   assert.ok(heroSpecsText.includes("336.1 KiB"), `Expected updated WASM-GC size 336.1 KiB in home specs, got: ${heroSpecsText}`);
   assert.ok(heroSpecsText.includes("128 / 128 × 4"), `Expected updated 128 / 128 × 4 test count in home specs, got: ${heroSpecsText}`);
-  const installCommand = "moon add Hollynoob114/moons2@0.1.0";
+  const installCommand = "moon add Hollynoob114/moons2@0.1.1";
+  const moduleVersion = fs.readFileSync("moon.mod", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  assert.equal(installCommand, `moon add Hollynoob114/moons2@${moduleVersion}`, "Home install version must match moon.mod");
   const releaseNote = page.locator('[data-i18n="dev.status"]');
   assert.ok((await releaseNote.innerText()).includes(installCommand), "English install command must match the published module");
   const scenarioCardCount = await page.$$eval(".scenarios-grid .scenario-card", (els) => els.length);
@@ -295,6 +297,16 @@ try {
   const globalArchive = await page.textContent("#bvh-archive-box");
   assert.ok(globalArchive.includes("9.754") && globalArchive.includes("7.776"), `BVH global archive mismatch with CSV: ${globalArchive}`);
 
+  // Reproduce the README's live 256-point search independently of the archived timings.
+  const globalTrace = await page.evaluate(() => window.__MOONS2_LAB__.getTraceSummary());
+  assert.equal(globalTrace.truncated, false);
+  assert.equal(globalTrace.eventCount, 22);
+  assert.equal(globalTrace.stats.nodes_visited, 4);
+  assert.equal(globalTrace.stats.edges_tested, 11);
+  assert.equal(globalTrace.stats.subtrees_pruned, 3);
+  assert.match(await page.textContent("#bvh-live-box"), /exact parity[\s\S]*Adaptive #55\b/);
+  assert.match(await page.locator("#bvh-timeline li").last().innerText(), /seq 21 · prune_node N1\b/);
+
   // Verify BVH highlighted timeline item stays strictly inside #bvh-timeline viewport across initial, reset, step, play, lang switch
   const assertBvhHighlightVisible = async (label) => {
     const geom = await page.evaluate(() => {
@@ -376,7 +388,7 @@ try {
         [[179, -3], [-179, -3], [-179, 3], [179, 3], [179, -3]],
       ],
     });
-    return { status: c.status, res };
+    return { status: c.status, version: c.version, res };
   });
   for (const backend of ["wasm", "js"]) {
     if (backend === "js") {
@@ -385,8 +397,9 @@ try {
         body: Buffer.from([0, 97, 115, 109]),
       }));
     }
-    const { status, res } = await probeBoolean();
+    const { status, version, res } = await probeBoolean();
     assert.equal(status, backend, `Expected backend ${backend}, got ${status}`);
+    assert.equal(version, moduleVersion, `${backend} engine version must match moon.mod`);
     assert.equal(res.ok, true, `polygon_boolean failed on ${backend}: ${res.error}`);
     assert.equal(res.polygons.length, 1);
     assert.equal(res.polygons[0].length, 2);
@@ -696,7 +709,7 @@ try {
   await page.route(jsUrl, (route) => route.fulfill({
     contentType: "application/javascript",
     body: `
-      export function version() { return "0.1.0"; }
+      export function version() { return "0.1.1"; }
       export function inspect_point() { return JSON.stringify({ ok: true }); }
       export function cover_query() { return JSON.stringify({ ok: true, cells: [] }); }
       export function shape_query() { return JSON.stringify({ ok: true, shape_count: 1, queries: [{ type: "closest_edge", results: [] }] }); }

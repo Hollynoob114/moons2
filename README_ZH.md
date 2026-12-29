@@ -1,21 +1,23 @@
-# MoonS2 (`Hollynoob114/moons2`)
+# MoonS2
 
-<p>
-  <a href="./README.md">English</a> | <strong>简体中文</strong>
-</p>
+[English](./README.md) · **简体中文** · [快速上手](#快速上手) · [本地复验](#本地复验) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2) · [更新记录](CHANGELOG.md)
 
-**MoonS2 是用纯 MoonBit 编写的球面几何与空间索引库。** 可以把经纬度编码为 64 位 S2 单元，计算跨日界线航线的覆盖范围，或在一组形状中查找最近边。库只依赖 `moonbitlang/core`，支持 WASM-GC、JavaScript、WebAssembly 和 Native。
+**MoonS2 是用纯 MoonBit 编写的球面几何与空间索引库**，实现了 Google S2 中的航线裁剪、区域覆盖、最近边搜索等功能。
 
-**[官网](https://hollynoob114.github.io/moons2/home.html) · [Studio](https://hollynoob114.github.io/moons2/) · [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html) · [Index Lab](https://hollynoob114.github.io/moons2/index-lab.html) · [Geometry Lab](https://hollynoob114.github.io/moons2/geometry-lab.html) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2)**
+## 核心能力与验证
 
-- **Studio** 可查看希尔伯特编码和邻居，在地球仪与平面地图之间切换，并导出 GeoJSON。试试斐济预设，观察覆盖单元如何跨过 ±180° 经线。
-- **Benchmarks** 将建索引耗时和查询耗时分开展示，数据来自 357 行归档记录和 72 行小集合实验。
-- **Index Lab** 可比较自适应索引、固定索引和全扫的查询结果，并回放引擎记录的访问事件。详见[轨迹接口与回放样例](docs/M4B_TRACE.md)。
-- **Geometry Lab** 可裁剪跨日界线的航线，也可观察带孔球面多边形的交集如何在地图上分成两片。
+- **四端构建**无需第三方依赖。在 `moonc 1.0.0-rc3` 下，WASM-GC、JS、WASM、Native 各通过 [128/128 项测试](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml)。
+- **64 位 Hilbert 单元**（`S2CellId`）支持跨 ±180° 和极区覆盖。用 `s2sphere` 0.2.5 [对照 2,662 组单元数据](scripts/differential/README.md#what-a-row-means)，另用整数网格独立核验 2,232 组立方体顶角用例。
+- **精确方向谓词**分三步求值。浮点初筛 → 二进有理数的 `BigInt` 精确 3×3 行列式 → 13 项符号扰动（SoS）。
+- **球面折线** [`S2Polyline`](#球面折线) 支持测距、投影和裁剪。对照 [Google S2 Java 2.0.0 的 128 条折线](scripts/differential/README.md#spherical-polylines)，另在 JS 和 WASM-GC 上各做 3,000 次固定种子的反转校验。
+- **带孔多边形求交** [`S2Polygon::intersection`](#球面多边形交集) 对照 [177 组 Google S2 Java 用例](scripts/differential/README.md#polygon-intersection)，最大面积绝对误差约为 `1.11e-15 sr`，[第 19 例以 75 位精度独立复算](scripts/differential/README.md#case-19-area-discrepancy)。
+- **最近边搜索**采用自适应 3D BVH，可[回放真实遍历事件](#查看最近边搜索过程)。[2026-12-17 归档](docs/M2.5.md)共 357 行基准，11,424 个结果逐项对照独立参考实现，最大角距误差约为 `8.47e-16 rad`。
 
-MoonS2 实现了 S2 的部分功能。使用前请参阅[球面折线](#球面折线)、[球面多边形交集](#球面多边形交集)与[更新记录](CHANGELOG.md)。
+**WASM-GC 交互演示** · [五个页面均可离线运行](#本地复验) · [概览](https://hollynoob114.github.io/moons2/home.html?lang=zh) · [几何实验室](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=zh&tool=intersection) · [索引实验室](https://hollynoob114.github.io/moons2/index-lab.html?lang=zh&scene=bvh) · [工作台](https://hollynoob114.github.io/moons2/?lang=zh) · [性能基准](https://hollynoob114.github.io/moons2/benchmarks.html?lang=zh)
 
-![MoonS2 3D 球面几何观测台 — 青蓝图主题（北京至旧金山跨太平洋大圆航线 S2 覆盖）](./docs/studio-zh.png)
+![几何实验室实机对照，左为跨日界线观测带，中为孔内探针，右为沿 ±180° 切开的两片 GeoJSON](./docs/geometry-lab-zh.png)
+
+[试算 ±180° 带孔观测带](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=zh&tool=intersection)。上图并排展示了同一算例在三种视图下的实机截图。交集占观测带的 **67.48%**（`0.029409 sr`），红色探针落在 180° 经线上的孔内。导出 GeoJSON 时，这个连通区域沿日界线切成两片。
 
 ## 快速上手
 
@@ -24,7 +26,7 @@ MoonS2 实现了 S2 的部分功能。使用前请参阅[球面折线](#球面�
 在现有 MoonBit 项目根目录中安装。模块名区分大小写，发布账号为 `Hollynoob114`。
 
 ```sh
-moon add Hollynoob114/moons2
+moon add Hollynoob114/moons2@0.1.1
 ```
 
 也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc3+59b6157b9` 验证。
@@ -94,6 +96,10 @@ test "readme quickstart" {
 }
 ```
 
+在[工作台](https://hollynoob114.github.io/moons2/?lang=zh)查看单元的 Hilbert 编码和邻居，或将覆盖结果导出为 GeoJSON。切换到斐济预设，可以观察覆盖单元如何跨过 ±180° 经线。
+
+![工作台展示北京至旧金山跨太平洋大圆航线的 S2 覆盖](./docs/studio-zh.png)
+
 ### 球面折线
 
 `S2Polyline` 支持测量航线、按累计弧长插值、查询最近投影和按带孔多边形裁剪。运行 `moon run examples/route --target wasm-gc`，可复现从东经 174° 到西经 174° 的赤道航线。全程 1,334.34 公里，扣除围栏外和孔内部分，剩下的两段合计 667.17 公里。
@@ -104,7 +110,9 @@ test "readme quickstart" {
 
 MoonBit 使用 `a.intersection(b)`。JS 和 WASM-GC 的 [`polygon_boolean`](docs/M3_API_DRAFT.md#polygon_boolean) 支持 `"operation":"intersection"`。交集可包含多个独立区域和孔。只共边或只在顶点接触时返回空集。JSON 响应包括球面环、以球面度为单位的面积和用于绘图的 GeoJSON。并集、差集和对称差仍待实现。
 
-运行 `moon run examples/intersection --target wasm-gc` 可复现模拟卫星观测带与带孔统计区求交。剔除禁入区后，交集占观测带的 67.48%。球面上的一个带孔区域在日界线处分成两个地图多边形。
+运行 `moon run examples/intersection --target wasm-gc`，可复现模拟卫星观测带与带孔统计区求交。在[几何实验室](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=zh&tool=intersection)保留默认交集，依次点击赤道上的三个探针。东经 178° 和西经 178° 均命中交集，180° 则落在孔内。
+
+运行 `node scripts/check-intersection-bridge.mjs` 可逐点核对 204 个有向环的 1,239 个顶点，其中 36 个环是孔。脚本还会交换两个输入的次序、反转输入环的绕向，再核对结果。
 
 ### 批量空间查询
 
@@ -119,6 +127,12 @@ MoonBit 可用 `S2ShapeIndex::from_shapes` 建一次索引供多次查询复用�
 在六个预设中任选一个，点击**运行索引演示**。十字落在两个多边形内，虚线区域与全部四个形状相交。高亮折线是最近边，面板显示距离（公里）。再次点击可清除演示图层。
 
 ### 查看最近边搜索过程
+
+[在索引实验室回放搜索](https://hollynoob114.github.io/moons2/index-lab.html?lang=zh&scene=bvh)。选择**全球分散**、**256**、**自适应**和**全球球面**，点击时间轴第 22 步。节点 N1 的弦长平方下界（`0.5751`）大于当前最优值（`0.0941`），搜索因此跳过整棵子树。
+
+![索引实验室显示三维包围盒、最近点与最后一次剪枝事件](./docs/index-lab-zh.png)
+
+这次查询访问了 **4 个节点**，检查了 **11 条边**，剪去了 **3 棵子树**。自适应和固定 L12 两种搜索都返回 `#55` 号点。[事件记录](docs/M4B_TRACE.md)来自本次查询，归档耗时卡片则取自另一组 5,000 点基准。
 
 设置 `include_stats: true` 获取建树和搜索计数。请求中只有一条 `closest_edge` 查询时，可设置 `include_trace: true` 记录遍历事件。两个开关默认关闭。事件上限默认 512，可通过 `max_trace_events` 指定 1 至 2,048。用 `trace.truncated` 判断事件是否截断，用 `trace.nodes_complete` 判断节点表是否完整。最终命中请读 `results`。
 
@@ -207,7 +221,9 @@ test "reuse an adaptive index" {
 
 使用 MoonBit `1.0.0-rc3+59b6157b9` 和 Node 24.19.0。Native 还需 C 工具链。在仓库根目录运行 `node scripts/serve-web.mjs`，即可在[本地工作台](http://127.0.0.1:4174/)试用仓库自带引擎。Windows 重建时请将下方的 shell 构建命令换成 `.\scripts\build-web.ps1`。
 
-完整仓库每个目标有 128 项测试，含 README 示例和冻结的差分用例。浏览器测试会自动开关临时服务器。
+五个页面均可离线运行，无需后端或 CDN。其中四页通过 WASM-GC 或备用 JS 引擎在本地计算。[性能基准](https://hollynoob114.github.io/moons2/benchmarks.html?lang=zh)分别展示建索引和查询的耗时，数据来自 2026-12-17 归档的 357 行主表和 72 行小集合对照。
+
+每个目标的 128 项测试包含两段 README 示例和冻结的差分用例。浏览器测试自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all

@@ -1,5 +1,11 @@
 # MoonS2 changelog
 
+## 0.1.1
+
+- Build and test all four targets with MoonBit `1.0.0-rc3+59b6157b9`. An opaque `S2Polyline` keeps its vertices and prefix lengths private and resolves warning 0102.
+- Rebuild the WASM-GC and JavaScript engines with rc3, refresh the bundled notices and verify the three recorded search traces against both engines.
+- Document the reference checks and show the antimeridian intersection and a live nearest-edge search in Geometry Lab and Index Lab.
+
 ## 0.1.0
 
 Use the case-sensitive module name `Hollynoob114/moons2` for installation and imports.
