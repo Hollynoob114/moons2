@@ -6,8 +6,8 @@
 
 ## 核心能力与验证
 
-- **四端构建**无需第三方依赖。在 `moonc 1.0.0-rc3` 下，WASM-GC、JS、WASM、Native 各通过 [136/136 项测试](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml)。
-- **64 位 Hilbert 单元**（`S2CellId`）支持跨 ±180° 和极区覆盖。用 `s2sphere` 0.2.5 [对照 2,662 组单元数据](scripts/differential/README.md#what-a-row-means)，另用整数网格独立核验 2,232 组立方体顶角用例。
+- **四端构建**无需第三方依赖。在 `moonc 1.0.0-rc3` 下，WASM-GC、JS、WASM、Native 各通过 [140/140 项测试](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml)。
+- **四端 Cell ID 一致**。用 [736 组面界与相邻浮点输入](scripts/differential/README.md#what-a-row-means)逐项核对 L30 编码，每组只接受一个结果。另有 2,662 组 `s2sphere` 对照和 2,232 组立方体顶角整数网格检查。
 - **精确方向谓词**分三步求值。浮点初筛 → 二进有理数的 `BigInt` 精确 3×3 行列式 → 13 项符号扰动（SoS）。
 - **球面折线** [`S2Polyline`](#球面折线) 支持测距、投影和裁剪。对照 [Google S2 Java 2.0.0 的 128 条折线](scripts/differential/README.md#spherical-polylines)，另在 JS 和 WASM-GC 上各做 3,000 次固定种子的反转校验。
 - **带孔多边形求交** [`S2Polygon::intersection`](#球面多边形交集) 对照 [177 组 Google S2 Java 用例](scripts/differential/README.md#polygon-intersection)，最大面积绝对误差约为 `1.11e-15 sr`，[第 19 例以 75 位精度独立复算](scripts/differential/README.md#case-19-area-discrepancy)。
@@ -26,7 +26,7 @@
 在现有 MoonBit 项目根目录中安装。模块名区分大小写，发布账号为 `Hollynoob114`。
 
 ```sh
-moon add Hollynoob114/moons2@0.1.2
+moon add Hollynoob114/moons2@0.1.3
 ```
 
 也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc3+59b6157b9` 验证。
@@ -50,15 +50,18 @@ moon run scripts/coast --target wasm-gc --release -- --point 37.4933 137.2491
 
 第一条记录 `us6000m0xj` 距第 67 号海岸线的第 27 号线段 **46.56 公里**。可把两个数字换成自己的纬度、经度，单位为度。仓库已带齐离线运行所需的数据。
 
-四端各检查了 **20,307 / 7,525,958** 个点边组合。Google S2 Java 穷举同一批几何数据，1,507 次查询的线段编号都在可接受答案中，包括 890 次并列。最大角距绝对误差为 `2.22e-16 rad`。[数据来源、独立答案与验证命令](scripts/coast/README.md)
+四端各检查了 **20,307 / 7,525,958** 个点边组合。Google S2 Java 穷举同一批几何数据，1,507 次查询的线段编号都在可接受答案中，包括 890 次并列。最大角距绝对误差为 `2.55e-16 rad`。[数据来源、独立答案与验证命令](scripts/coast/README.md)
 
-| Native 发布构建，Ryzen 9 7940H | 建索引耗时中位数 | 预热后每次查询耗时中位数 |
-| --- | ---: | ---: |
-| MoonS2 默认 L12 | 261.62 ms | 9.00 µs |
-| MoonS2 L0 | 10.71 ms | 8.12 µs |
-| Go S2 | 3.59 ms | 8.78 µs |
+| Native 发布构建，Ryzen 9 7940H | 建索引中位数 | 预热后单次查询 | 50 公里范围候选总数 |
+| --- | ---: | ---: | ---: |
+| MoonS2 默认 L12，每条线预算 32 个单元 | 6.30 ms | 5.08 µs | 711 |
+| MoonS2 L12，每条线预算 8 个单元（`--compact`） | 2.99 ms | 5.60 µs | 1,169 |
+| MoonS2 L0（`--faces`） | 0.87 ms | 5.70 µs | 39,167 |
+| Go S2 | 3.14 ms | 7.74 µs | — |
 
-只查最近边时，`cell_level=0` 让这个案例的建索引耗时中位数下降了 **95.9%**，每一端的两种配置逐行输出相同。最近边查询使用独立的三维包围盒树。包含与相交查询还会用到单元覆盖，L0 可能增加候选数量。每种配置各跑 12 轮，预热后查询的耗时区间有重叠。[Windows x64、rc3 和 Go 1.27.5 的测试方法与原始记录](scripts/coast/README.md#native-timings)
+同一台机器上，默认建索引耗时从 0.1.2 的 261.62 ms 降到 0.1.3 的 6.30 ms。L12 设 `max_cells_per_shape=8` 时，24 轮里有 17 轮建索引快于 Go S2，两者的耗时区间有重叠。[Windows x64、rc3 和 Go 1.27.5 的测试方法与原始记录](scripts/coast/README.md#native-timings)
+
+只查最近边时可用 `cell_level=0`。三档配置在每一端的最近边结果逐行相同。表格最后一列统计 1,507 次球冠范围查询返回的候选海岸线总数。三档都保留了 Java 穷举得到的全部 332 组 50 公里内的震中与海岸线配对，默认配置需要进一步复核的候选最少。
 
 ### MoonBit 库调用示例
 
@@ -224,7 +227,9 @@ test "reuse an adaptive index" {
 
 ### 数值边界
 
-立方体两个面共享一条边，接缝上的同一方向可能落入相邻的两个单元。本次 rc3 实测中，`(0°, 45°)` 的 L12 编码在 JS 上为 `17fffff`，在 Windows Native 上为 `3d55555`。跨端存取时，建议在生成端保存 `id.to_token()`，读取端用 `S2CellId::from_token` 解码。`S2CellId::from_lat_lng(ll)` 沿用三角函数的面界归属规则。几何计算时，`S2LatLng::to_point()` 将纬度恰为 ±π/2 的位置转为极轴。
+四端输入 `(0°, 45°)` 都得到 L12 编码 `17fffff`。经度增加到下一个可表示的浮点数 `45.00000000000001°` 时，编码变为 `3d55555`。从 0.1.3 起，投影使用 `moonbitlang/core` 中按 binary64 正确舍入的正弦和余弦。同一 XYZ 向量的分量绝对值恰好相等时，S2 按 `z`、`y`、`x` 的优先级选面，例如 `(1, 1, 0)` 归入 y 面。[边界验证方法](scripts/differential/README.md#what-a-row-means)
+
+读取旧版本已保存的键时，用 `S2CellId::from_token` 解码。用原始经纬度重新计算面界点时，键值可能变化。几何计算时，`S2LatLng::to_point()` 将纬度恰为 ±π/2 的位置转为极轴。
 
 球冠中心方向为 `(6, 3, 0)`、高度为 `0.051316701949486204` 时，球冠触及 `(1, 1, 0)` 方向的接缝。0.1.2 在外覆盖中保留可能接触边或顶点的单元，生成内覆盖时还会检查补集球冠。[回归反例与 7,920 组临界输入](scripts/differential/README.md#cap-contacts)
 
@@ -267,7 +272,7 @@ test "reuse an adaptive index" {
 
 五个页面均可离线运行，无需后端或 CDN。其中四页通过 WASM-GC 或备用 JS 引擎在本地计算。[性能基准](https://hollynoob114.github.io/moons2/benchmarks.html?lang=zh)分别展示建索引和查询的耗时，数据来自 2026-12-17 归档的 357 行主表和 72 行小集合对照。
 
-仓库每个目标运行 136 项测试，含三段 README 示例。Mooncakes 发布包带有 131 项测试，另 5 项差分测试位于仓库的 `scripts/differential/` 目录中。海岸线验证与计时归档检查使用 Python 3.10+ 标准库。浏览器测试自动开关临时服务器。
+仓库每个目标运行 140 项测试，含三段 README 示例。Mooncakes 发布包带有 134 项测试，另 6 项差分测试位于仓库的 `scripts/differential/` 目录中。海岸线验证与计时归档检查使用 Python 3.10+ 标准库。浏览器测试自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all
@@ -278,7 +283,7 @@ moon test --target js --release
 moon test --target wasm --release
 moon test --target native --release
 python -B scripts/coast/verify.py --target all
-python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.2.csv
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh
@@ -314,8 +319,8 @@ node scripts/test-web-suite.mjs
 | `s2_intersection.mbt`, `s2_intersection_api.mbt` | 球面多边形交集 | 按交点切分短弧、组装有向边界和输出 `polygon_boolean` 结果 |
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | 球面折线 | 弧长、插值、投影、围栏裁剪和 `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
-| `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.3 KiB` WASM） |
+| `s2_shape_index.mbt`, `s2_line_cover.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`347.7 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 

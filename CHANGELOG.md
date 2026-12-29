@@ -1,5 +1,11 @@
 # MoonS2 changelog
 
+## 0.1.3
+
+- Use correctly rounded sine and cosine when converting latitude and longitude to a cell. All four targets now select `17fffff` at (0°, 45°) on L12. Recomputing an old seam key from coordinates can select a different cell. Decode saved tokens with `S2CellId::from_token`. [736 exact boundary cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#what-a-row-means)
+- Speed up eager polyline indexing by carrying clipped chord intervals into child cells and registering only new ancestors in Hilbert order. Default L12 construction in the coastline example fell from 261.62 ms to 6.30 ms across two runs on the same machine. [Implementation](https://github.com/Hollynoob114/moons2/blob/HEAD/s2_line_cover.mbt)
+- Add a compact L12 configuration to the coastline benchmark. All three MoonS2 configurations retain all 332 event/coastline pairs within 50 km in an independent Google S2 Java scan. [Native timings and verification](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
+
 ## 0.1.2
 
 - Fix a missed cell at a cap's first contact with an edge or corner. Check the complementary cap before admitting a cell to an interior covering. [Fix 2dda415](https://github.com/Hollynoob114/moons2/commit/2dda415d680e77395274f1ee1ed0686d4748772b) · [Regression cases and 7,920 generated contacts](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#cap-contacts)

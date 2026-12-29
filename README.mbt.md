@@ -6,8 +6,8 @@
 
 ## Highlights
 
-- **Four targets** pass [136/136 tests](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml) each on `moonc 1.0.0-rc3`. WASM-GC, JS, WASM and Native build with zero third-party dependencies.
-- **64-bit Hilbert cells** (`S2CellId`) cover regions across ±180° and the poles. [2,662 cell cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#what-a-row-means) use `s2sphere` 0.2.5, with 2,232 separate integer-grid checks at cube corners.
+- **Four targets** pass [140/140 tests](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml) each on `moonc 1.0.0-rc3`. WASM-GC, JS, WASM and Native build with zero third-party dependencies.
+- **Stable Cell IDs** across all four targets. [736 degree inputs at cube seams and adjacent values](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#what-a-row-means) each require one exact L30 token. The tests also cover 2,662 `s2sphere` cases and 2,232 integer-grid checks at cube corners.
 - **Exact orientation** uses a floating-point filter → exact dyadic `BigInt` 3×3 determinant → 13-term Simulation of Simplicity (SoS).
 - **Route length, projection and clipping** with [`S2Polyline`](#spherical-polylines). [128 Google S2 Java 2.0.0 cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#spherical-polylines) plus 3,000 seeded reversal checks per engine (JS and WASM-GC).
 - **Polygons with holes** via [`S2Polygon::intersection`](#polygon-intersection). Across [177 Google S2 Java cases](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#polygon-intersection) the max absolute area error was about `1.11e-15 sr` with [case 19 recomputed at 75 digits](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#case-19-area-discrepancy).
@@ -26,7 +26,7 @@
 Run this command in an existing MoonBit project. The module name is case-sensitive, including the owner `Hollynoob114`.
 
 ```sh
-moon add Hollynoob114/moons2@0.1.2
+moon add Hollynoob114/moons2@0.1.3
 ```
 
 To run the examples from source, use MoonBit `1.0.0-rc3+59b6157b9` to match CI.
@@ -50,15 +50,18 @@ moon run scripts/coast --target wasm-gc --release -- --point 37.4933 137.2491
 
 The first event, `us6000m0xj`, is **46.56 km** from segment 27 of coastline 67. Replace the two numbers with any latitude and longitude in degrees. The checkout includes the data for offline use.
 
-Across all four targets, the search tested **20,307 of 7,525,958** possible point-edge pairs. Google S2 Java exhaustively checked the same geometry. All 1,507 segment IDs matched an accepted answer, including 890 ties. Maximum absolute distance error was `2.22e-16 rad`. [Source data, independent answers and verification](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md)
+Across all four targets, the search tested **20,307 of 7,525,958** possible point-edge pairs. Google S2 Java exhaustively checked the same geometry. All 1,507 segment IDs matched an accepted answer, including 890 ties. Maximum absolute distance error was `2.55e-16 rad`. [Source data, independent answers and verification](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md)
 
-| Native release on Ryzen 9 7940H | Median build | Median warm time per query |
-| --- | ---: | ---: |
-| MoonS2 default L12 | 261.62 ms | 9.00 µs |
-| MoonS2 L0 | 10.71 ms | 8.12 µs |
-| Go S2 | 3.59 ms | 8.78 µs |
+| Native release on Ryzen 9 7940H | Median build | Warm time per query | 50 km region candidates |
+| --- | ---: | ---: | ---: |
+| MoonS2 L12, 32 cells per shape (default) | 6.30 ms | 5.08 µs | 711 |
+| MoonS2 L12, 8 cells per shape (`--compact`) | 2.99 ms | 5.60 µs | 1,169 |
+| MoonS2 L0 (`--faces`) | 0.87 ms | 5.70 µs | 39,167 |
+| Go S2 | 3.14 ms | 7.74 µs | — |
 
-For a nearest-edge-only workload, `cell_level=0` cut median build time by **95.9%** here. Both levels returned identical rows on each target. The adaptive 3D tree handles nearest-edge queries. Containment and intersection also use cell covers, so L0 can increase their candidate counts. Warm timing ranges overlap across the 12 runs per configuration. [Windows x64, rc3 and Go 1.27.5 protocol and raw timings](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
+Default build time fell from 261.62 ms in 0.1.2 to 6.30 ms in 0.1.3 on the same machine. With `max_cells_per_shape=8`, L12 built faster than Go S2 in 17 of 24 paired rounds. Their timing ranges overlap. [Windows x64, rc3 and Go 1.27.5 protocol and raw timings](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
+
+Use `cell_level=0` for a nearest-edge-only index. All three MoonS2 settings produced identical top-1 rows on each target. For region queries, the last column counts candidate coastlines across 1,507 caps. All configurations retained all 332 event/coastline pairs within 50 km. The default leaves the fewest candidates to check.
 
 ### MoonBit Library Usage
 
@@ -231,7 +234,9 @@ to check that the validator rejects corrupted records.
 
 ### Numerical boundaries
 
-On a shared cube edge, two face assignments can represent the same direction. At `(0°, 45°)` the L12 token was `17fffff` on JS and `3d55555` on Windows Native in the rc3 run. For a stable cross-target key, store `id.to_token()` on the producing system and decode with `S2CellId::from_token` on the reader. `S2CellId::from_lat_lng(ll)` follows trigonometric cell assignment. For geometry, `S2LatLng::to_point()` maps latitude exactly ±π/2 to the polar axis.
+On all four targets, `(0°, 45°)` gives L12 token `17fffff`. The next larger representable longitude, `45.00000000000001°`, gives `3d55555`. Since 0.1.3 the projection uses correctly rounded sine and cosine from `moonbitlang/core` for the same binary64 angles. Exact XYZ ties retain S2’s axis order (`z`, then `y`, then `x`). For example, `(1, 1, 0)` selects the y face. [Reproduce the boundary checks](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#what-a-row-means)
+
+When reading a stored key from an older release, use `S2CellId::from_token`. Recomputing from coordinates at a seam can change the key. For geometry, `S2LatLng::to_point()` maps latitude exactly ±π/2 to the polar axis.
 
 A cap centered along `(6, 3, 0)` with height `0.051316701949486204` reaches the seam at `(1, 1, 0)`. Version 0.1.2 keeps possible edge and corner contacts during exterior covering and checks the complementary cap before accepting an interior cell. [Regression tests and 7,920 generated contacts](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#cap-contacts)
 
@@ -277,7 +282,7 @@ Use MoonBit `1.0.0-rc3+59b6157b9` and Node 24.19.0. Native builds also need a C 
 
 All five pages run offline without a backend or CDN. Four run MoonBit locally using WASM-GC or the JavaScript fallback. [Benchmarks](https://hollynoob114.github.io/moons2/benchmarks.html?lang=en) separates build and query times for 357 archived rows and 72 small-set trials from 2026-12-17.
 
-The repository runs 136 tests per target, including the three README examples. The Mooncakes archive contains 131 tests. The five additional tests live in `scripts/differential/`. The coastline and timing checks use the Python 3.10+ standard library. The browser tests start their own servers.
+The repository runs 140 tests per target, including the three README examples. The Mooncakes archive contains 134 tests. The six additional tests live in `scripts/differential/`. The coastline and timing checks use the Python 3.10+ standard library. The browser tests start their own servers.
 
 ```sh
 moon check --deny-warn --target all
@@ -288,7 +293,7 @@ moon test --target js --release
 moon test --target wasm --release
 moon test --target native --release
 python -B scripts/coast/verify.py --target all
-python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.2.csv
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh
@@ -324,8 +329,8 @@ node scripts/test-web-suite.mjs
 | `s2_intersection.mbt`, `s2_intersection_api.mbt` | Polygon intersection | Split short arcs into directed pieces, assemble face boundaries and return `polygon_boolean` results |
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | Spherical paths | Length, interpolation, projection, clipping and `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON & Studio JSON API | Antimeridian & polar GeoJSON I/O, strict `api_inspect_point`, `api_cover_query`, and batch `api_shape_query` with sound verification evidence |
-| `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
-| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`336.3 KiB` WASM) |
+| `s2_shape_index.mbt`, `s2_line_cover.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | Batch spatial index and queries | Stable shape IDs for point, polyline, polygon, containment, intersection, and closest-edge queries |
+| `bridge/` | Foreign library (`wasm-gc` / `js`) | `#export_name` bindings (`use-js-builtin-string`), staged & ABI-verified into `web/engine/moons2.{wasm,js}` (`347.7 KiB` WASM) |
 | `cmd/main/` | Runnable CLI showcase | Demonstrates token encode & checked decode, verified 7-neighbor corner, Fiji `±180°` covering, Beijing cap, and GeoJSON |
 | `web/` | **MoonS2 3D Globe Studio** | Zero-CDN offline 3D/2D canvas observatory, 3 sheets, 64-bit bit inspector, instant `EN / 中文`, validated GeoJSON export |
 

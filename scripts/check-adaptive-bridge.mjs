@@ -12,6 +12,15 @@ const { instance } = await WebAssembly.instantiate(
   { builtins: ["js-string"], importedStringConstants: "_" }
 );
 for (const [target, engine] of [["js", js], ["wasm-gc", instance.exports]]) {
+  for (const [lat, lng, token] of [
+    [0, 44.99999999999999, "17fffff"],
+    [0, 45, "17fffff"],
+    [0, 45.00000000000001, "3d55555"],
+    [35.264389682754654, 45, "4000001"],
+  ]) {
+    const cell = JSON.parse(engine.inspect_point(lat, lng, 12));
+    assert.equal(cell.token, token, target + " cell at " + lat + ", " + lng);
+  }
   const near = 179.9999995;
   const shapes = Array.from({length: 256}, (_, i) => ({
     type: "point", coordinates: [i < 255 ? 180 : near, 0]
