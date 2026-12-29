@@ -102,94 +102,91 @@ fn wedge_intersects(
 }
 
 ///|
-/// Clips 1D interval `[t_min, t_max]` against linear inequality `f0 + t*(f1 - f0) >= 0`.
-fn clip_linear_ge_zero(
-  f0 : Double,
-  f1 : Double,
-  t_min : Double,
-  t_max : Double,
-) -> (Double, Double, Bool) {
-  if f0 < 0.0 && f1 < 0.0 {
-    return (t_min, t_max, false)
+/// Clip the chord (1 - t) * a + t * b against the closed half-spaces of
+/// a cell. For positive face depth the radial projection of the chord is
+/// the minor arc. Keep the original endpoints when descending the tree.
+#valtype
+priv struct ArcRange {
+  lo : Double
+  hi : Double
+}
+
+///|
+const CELL_UV_PADDING : Double = 32.0 * DBL_EPSILON
+
+///|
+/// Intersect with the half-space whose signed distances at t=0,1 are a,b.
+#inline
+fn ArcRange::clip(self : ArcRange, a : Double, b : Double) -> ArcRange {
+  if a < 0.0 {
+    if b < 0.0 {
+      return { lo: 1.0, hi: 0.0, }
+    }
+    let t = -a / (b - a)
+    if t > self.lo {
+      return { lo: t, hi: self.hi, }
+    }
+  } else if b < 0.0 {
+    let t = -a / (b - a)
+    if t < self.hi {
+      return { lo: self.lo, hi: t, }
+    }
   }
-  if f0 >= 0.0 && f1 >= 0.0 {
-    return (t_min, t_max, true)
+  self
+}
+
+///|
+fn ArcRange::overlaps(self : ArcRange) -> Bool {
+  self.lo <= self.hi + 16.0 * DBL_EPSILON
+}
+
+///|
+/// Exclude the back of the cube face, including intervals at zero depth.
+fn ArcRange::visible(self : ArcRange, wa : Double, wb : Double) -> Bool {
+  if !self.overlaps() {
+    return false
   }
-  let denom = f1 - f0
-  if denom == 0.0 {
-    return (t_min, t_max, f0 >= 0.0)
+  if wa > 0.0 && wb > 0.0 {
+    return true
   }
-  let t_cross = -f0 / denom
-  if f0 < 0.0 {
-    let lo = if t_cross > t_min { t_cross } else { t_min }
-    (lo, t_max, lo <= t_max + 16.0 * DBL_EPSILON)
-  } else {
-    let hi = if t_cross < t_max { t_cross } else { t_max }
-    (t_min, hi, t_min <= hi + 16.0 * DBL_EPSILON)
-  }
+  let mid = 0.5 * (self.lo + self.hi)
+  (1.0 - mid) * wa + mid * wb > 0.0
+}
+
+///|
+fn clip_face_rect(
+  a : S2Point,
+  b : S2Point,
+  u_min : Double,
+  u_max : Double,
+  v_min : Double,
+  v_max : Double,
+) -> ArcRange {
+  let u0 = u_min - CELL_UV_PADDING
+  let u1 = u_max + CELL_UV_PADDING
+  let v0 = v_min - CELL_UV_PADDING
+  let v1 = v_max + CELL_UV_PADDING
+  ArcRange::{ lo: 0.0, hi: 1.0, }
+  .clip(a.z, b.z)
+  .clip(a.x - u0 * a.z, b.x - u0 * b.z)
+  .clip(u1 * a.z - a.x, u1 * b.z - b.x)
+  .clip(a.y - v0 * a.z, b.y - v0 * b.z)
+  .clip(v1 * a.z - a.y, v1 * b.z - b.y)
 }
 
 ///|
 /// Conservative closed face-UV edge-vs-cell intersection test matching Google S2
-/// `s2loop.cc` / `s2edge_clipping.cc`: tests whether the minor geodesic arc
-/// `(a, b)` intersects or touches the closed error-expanded `(u, v)` rectangle
-/// of `cell` on `cell.face`.
+/// (s2loop.cc / s2edge_clipping.cc).
 fn edge_intersects_padded_cell(a : S2Point, b : S2Point, cell : S2Cell) -> Bool {
   let pa = face_xyz_to_uvw(cell.face, a)
   let pb = face_xyz_to_uvw(cell.face, b)
-  // Minor arc cannot enter positive face half-space w > 0 if both endpoints have w <= 0.
   if pa.z <= 0.0 && pb.z <= 0.0 {
     return false
   }
-  let uv_pad = 32.0 * DBL_EPSILON
-  let u_lo = cell.uv.u.lo - uv_pad
-  let u_hi = cell.uv.u.hi + uv_pad
-  let v_lo = cell.uv.v.lo - uv_pad
-  let v_hi = cell.uv.v.hi + uv_pad
-  let (t0, t1, ok0) = clip_linear_ge_zero(pa.z, pb.z, 0.0, 1.0)
-  if !ok0 {
-    return false
-  }
-  let (t0, t1, ok1) = clip_linear_ge_zero(
-    pa.x - u_lo * pa.z,
-    pb.x - u_lo * pb.z,
-    t0,
-    t1,
+  clip_face_rect(pa, pb, cell.uv.u.lo, cell.uv.u.hi, cell.uv.v.lo, cell.uv.v.hi).visible(
+    pa.z,
+    pb.z,
   )
-  if !ok1 {
-    return false
-  }
-  let (t0, t1, ok2) = clip_linear_ge_zero(
-    u_hi * pa.z - pa.x,
-    u_hi * pb.z - pb.x,
-    t0,
-    t1,
-  )
-  if !ok2 {
-    return false
-  }
-  let (t0, t1, ok3) = clip_linear_ge_zero(
-    pa.y - v_lo * pa.z,
-    pb.y - v_lo * pb.z,
-    t0,
-    t1,
-  )
-  if !ok3 {
-    return false
-  }
-  let (t0, t1, ok4) = clip_linear_ge_zero(
-    v_hi * pa.z - pa.y,
-    v_hi * pb.z - pb.y,
-    t0,
-    t1,
-  )
-  if !ok4 {
-    return false
-  }
-  // Confirm the clipped interval actually lies in the positive face half-space w > 0.
-  let t_mid = Double::max(0.0, Double::min(1.0, 0.5 * (t0 + t1)))
-  let z_mid = (1.0 - t_mid) * pa.z + t_mid * pb.z
-  z_mid > 0.0
 }
 
 ///|

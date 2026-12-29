@@ -105,6 +105,12 @@ def mutations(dst):
                                             "else { self.indexed + 1 }, self.blocks.length())")]),
         ("descendants", white, "s2_shape_index.mbt", [
             ("collect_bucket(self.descendant_buckets.get(cell), seen)", "collect_bucket(None, seen)")]),
+        ("ancestor-gap", white, "s2_shape_index.mbt", [
+            ("level > shared;", "level > shared + 1;")]),
+        ("line-budget", white, "s2_line_cover.mbt", [
+            ("extra / (n - 1)", "extra / n")]),
+        ("line-seam", white, "s2_line_cover.mbt", [
+            ("if east { u - pad } else { u + pad }", "if east { u + pad } else { u - pad }")]),
         ("tail", black, search, [
             ("else { self.indexed }, self.blocks.length())", "else { self.indexed }, if linear { self.blocks.length() } else { self.indexed })")]),
         ("sagitta", white, tree, [("pad = Double::max(pad, extra)", "pad = Double::max(pad, 0.0)")]),

@@ -262,6 +262,76 @@ test "adaptive mixed query objects see added holes, vertices and both ancestor d
 }
 
 ///|
+test "indexed line covers match checked best-first refinement, including ties" {
+  for face in 0..<NUM_FACES {
+    fn point(u : Double, v : Double) -> S2Point {
+      face_uv_to_xyz(face, u, v).normalize()
+    }
+    let corner = point(1, 1)
+    let center = point(0, 0)
+    for
+      path in [
+        [corner, corner],
+        [point(1, -1), corner, point(-1, 1)],
+        [point(1.0 + 1.0e-15, -0.5), point(1.0 - 1.0e-15, 0.75)],
+        [point(-0.75, 0), center, point(0.75, 0)],
+        [point(0.25, 0.3), point(2, -1), point(0.25, 0.31), point(-2, 2)],
+        [center, face_uv_to_xyz((face + 1) % 6, 0, 0), center.neg()],
+      ] {
+      let shape = S2Shape::polyline(path).unwrap()
+      for level in [0, 1, 5, 12, 30] {
+        for budget in [1, 3, 4, 7, 16, 32] {
+          let coverer = S2RegionCoverer::new(
+            CovererOptions::default(max_level=level, max_cells=budget),
+          ).unwrap()
+          let reference = coverer.get_covering_checked(shape).unwrap()
+          assert_eq(index_line_cover(path, level, budget), Some(reference))
+        }
+      }
+    }
+  }
+}
+
+///|
+test "batch and live indexes post each id exactly once at every strict ancestor" {
+  let p = S2Point::from_raw(1, 0, 0)
+  let line = S2Shape::polyline([
+    p,
+    S2Point::from_raw(0, 1, 0),
+    S2Point::from_raw(0, 0, 1),
+    p,
+  ]).unwrap()
+  let near = S2Shape::polyline([p, S2Point::new(-1, 1.0e-10, 0).unwrap()]).unwrap()
+  let shapes = [line, S2Shape::point(p), near, line]
+  for level in [0, 12, 30] {
+    let batch = S2ShapeIndex::from_shapes(shapes, cell_level=level).unwrap()
+    let live = S2ShapeIndex::from_shapes([], cell_level=level, adaptive=false).unwrap()
+    for shape in shapes {
+      live.add(shape).unwrap()
+    }
+    let direct : Map[S2CellId, Array[Int32]] = Map([])
+    let ancestors : Map[S2CellId, Array[Int32]] = Map([])
+    for id, cover in batch.shape_cells {
+      for cell in cover {
+        direct.get_or_init(cell, () => []).push(id)
+        for depth in 0..<cell.level() {
+          let bucket = ancestors.get_or_init(cell.parent(depth), () => [])
+          if !bucket.contains(id) {
+            bucket.push(id)
+          }
+        }
+      }
+    }
+    for index in [batch, live] {
+      assert_eq(index.shape_cells, batch.shape_cells)
+      assert_true(index.covering_buckets == direct)
+      assert_true(index.descendant_buckets == ancestors)
+      assert_eq(index.candidate_shape_ids_for_point(p), [0, 1, 2, 3])
+    }
+  }
+}
+
+///|
 test "single and multiple vertex corridors respect tiny and right radii" {
   let a = S2Point::from_raw(1, 0, 0)
   let b = S2Point::from_raw(0, 1, 0)

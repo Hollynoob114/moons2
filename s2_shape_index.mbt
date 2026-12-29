@@ -284,6 +284,11 @@ fn S2ShapeIndex::shape_cell_cover(
       Ok([self.point_owner(p)])
     }
     PolylineShape(_) | PolygonShape(_) => {
+      if shape is PolylineShape(points) &&
+        index_line_cover(points, self.cell_level, self.max_cells_per_shape)
+        is Some(cover) {
+        return Ok(cover)
+      }
       // One shared cell budget across all segments, including disjoint
       // portions on different faces. Each refinement clips individual arcs.
       let coverer = match
@@ -330,35 +335,33 @@ pub fn S2ShapeIndex::new(
 }
 
 ///|
-/// Insertions are sequential, so the only possible duplicate is the last ID.
-/// Returning false also lets a second branch stop at a shared ancestor.
-fn register_shape_id(
-  buckets : Map[S2CellId, Array[Int32]],
-  cell : S2CellId,
-  id : Int32,
-) -> Bool {
-  let ids = buckets.get_or_init(cell, () => [])
-  if ids.last() == Some(id) {
-    return false
+/// Normalized covers are in Hilbert order. All descendants of an
+/// ancestor are consecutive, so the previous cell tells us where to stop.
+fn S2ShapeIndex::register_cover(
+  self : S2ShapeIndex,
+  shape_id : Int32,
+  cells : Array[S2CellId],
+) -> Unit {
+  let mut previous = S2CellId::none()
+  for cell in cells {
+    self.covering_buckets
+    .get_or_init(cell, () => Array(capacity=1))
+    .push(shape_id)
+    let shared = cell.common_ancestor_level(previous).unwrap_or(-1)
+    for level = cell.level() - 1; level > shared; level = level - 1 {
+      self.descendant_buckets
+      .get_or_init(cell.parent(level), () => Array(capacity=1))
+      .push(shape_id)
+    }
+    previous = cell
   }
-  ids.push(id)
-  true
 }
 
 ///|
-pub fn S2ShapeIndex::add(
+fn S2ShapeIndex::append_shape(
   self : S2ShapeIndex,
   shape : S2Shape,
-) -> Result[Unit, S2Error] {
-  self.insert_shape(shape, false)
-}
-
-///|
-fn S2ShapeIndex::insert_shape(
-  self : S2ShapeIndex,
-  shape : S2Shape,
-  batch : Bool,
-) -> Result[Unit, S2Error] {
+) -> Result[Array[S2CellId], S2Error] {
   let cells = match self.shape_cell_cover(shape) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -368,21 +371,22 @@ fn S2ShapeIndex::insert_shape(
   self.shape_cells.push(cells)
   if self.nearest is Some(tree) {
     tree.append_shape(shape_id, shape)
-    if !batch {
-      tree.seal(false)
-    }
   }
-  for cell in cells {
-    ignore(register_shape_id(self.covering_buckets, cell, shape_id))
-    for level = cell.level() - 1; level >= 0; level = level - 1 {
-      if !register_shape_id(
-          self.descendant_buckets,
-          cell.parent(level),
-          shape_id,
-        ) {
-        break
-      }
-    }
+  Ok(cells)
+}
+
+///|
+pub fn S2ShapeIndex::add(
+  self : S2ShapeIndex,
+  shape : S2Shape,
+) -> Result[Unit, S2Error] {
+  let id = self.shapes.length()
+  match self.append_shape(shape) {
+    Err(e) => return Err(e)
+    Ok(cells) => self.register_cover(id, cells)
+  }
+  if self.nearest is Some(tree) {
+    tree.seal(false)
   }
   Ok(())
 }
@@ -401,11 +405,31 @@ pub fn S2ShapeIndex::from_shapes(
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  for i = 0; i < shapes.length(); i = i + 1 {
-    match index.insert_shape(shapes[i], true) {
-      Ok(_) => ()
+  // Size the maps from the covers we actually built. A hint is bounded
+  // even for a dense batch of coincident shapes or a huge caller budget.
+  // Six faces at L8 already exceed the default output limit.
+  let limit = if cell_level < 8 {
+    NUM_FACES << (2 * cell_level)
+  } else {
+    DEFAULT_COVERER_MAX_OUTPUT_CELLS
+  }
+  let mut slots = 0
+  for shape in shapes {
+    match index.append_shape(shape) {
+      Ok(cells) => slots = Int32::min(limit, slots + cells.length())
       Err(e) => return Err(e)
     }
+  }
+  let index = S2ShapeIndex::{
+    ..index,
+    covering_buckets: Map([], capacity=slots),
+    descendant_buckets: Map(
+      [],
+      capacity=if cell_level == 0 { 0 } else { slots },
+    ),
+  }
+  for id, cells in index.shape_cells {
+    index.register_cover(id, cells)
   }
   if index.nearest is Some(tree) {
     tree.seal(true)

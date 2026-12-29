@@ -47,6 +47,7 @@ pub(all) struct S1Interval {
 ///|
 /// A 3D point on (or direction vector in) `R^3`; geometric operations treat
 /// normalized instances as points on the unit sphere `S^2`.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct S2Point {
   x : Double
@@ -66,6 +67,7 @@ pub(all) struct S2LatLng {
 /// A 64-bit unsigned S2 Hilbert cell identifier:
 /// 3-bit cube face (`0..5`) + up to 60-bit Hilbert curve position + sentinel LSB.
 /// Uses canonical unsigned `UInt64` ordering and hashing.
+#valtype
 #derive(Eq, Compare, Hash, Debug)
 pub(all) struct S2CellId {
   value : UInt64
