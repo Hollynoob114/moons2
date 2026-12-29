@@ -446,7 +446,7 @@ pub fn S2Cell::get_vertex_raw(Self, Int32) -> S2Point
 pub fn S2Cell::may_intersect(Self, Self) -> Bool
 pub impl S2Region for S2Cell
 
-#derive(Compare, Eq, Hash, @debug.Debug)
+#derive(Compare, Eq, @debug.Debug)
 pub(all) struct S2CellId {
   value : UInt64
 }
@@ -510,6 +510,7 @@ pub fn S2CellId::to_point(Self) -> S2Point
 pub fn S2CellId::to_point_raw(Self) -> S2Point
 pub fn S2CellId::to_token(Self) -> String
 pub fn S2CellId::vertex_neighbors(Self, Int32) -> Array[Self]
+pub impl Hash for S2CellId
 
 #derive(Eq, @debug.Debug)
 pub(all) struct S2CellUnion {

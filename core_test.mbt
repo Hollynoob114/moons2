@@ -51,6 +51,7 @@ fn verify_cell_vector(
   let id = leaf.parent(level)
   assert_true(id.is_valid())
   assert_eq(id.value, expected_id)
+  assert_eq(Hash::hash(id), Hash::hash(expected_id))
   assert_eq(id.to_token(), expected_token)
   assert_eq(id.face(), expected_face)
   assert_eq(id.level(), level)

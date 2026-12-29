@@ -470,8 +470,9 @@ fn collect_covering_ancestors(
   index : S2ShapeIndex,
   cell : S2CellId,
   seen : Map[Int32, Unit],
+  shared_level~ : Int32 = -1,
 ) -> Unit {
-  for level = cell.level(); level >= 0; level = level - 1 {
+  for level = cell.level(); level > shared_level; level = level - 1 {
     collect_bucket(index.covering_buckets.get(cell.parent(level)), seen)
   }
 }
@@ -527,9 +528,13 @@ pub fn[R : S2Region] S2ShapeIndex::candidate_shape_ids(
       }
     Err(_) => region.get_cell_union_bound()
   }
-  for i = 0; i < covering.length(); i = i + 1 {
-    let cell = covering[i]
-    collect_covering_ancestors(self, cell, seen)
+  // The previous cell already contributed every shared ancestor.
+  // Descendant and boundary contacts still belong to the current cell.
+  let mut previous = S2CellId::none()
+  for cell in covering {
+    let shared_level = cell.common_ancestor_level(previous).unwrap_or(-1)
+    collect_covering_ancestors(self, cell, seen, shared_level~)
+    previous = cell
     collect_bucket(self.descendant_buckets.get(cell), seen)
     if !self.contacts.is_empty() {
       let key = if cell.level() > self.cell_level {

@@ -68,9 +68,20 @@ pub(all) struct S2LatLng {
 /// 3-bit cube face (`0..5`) + up to 60-bit Hilbert curve position + sentinel LSB.
 /// Uses canonical unsigned `UInt64` ordering and hashing.
 #valtype
-#derive(Eq, Compare, Hash, Debug)
+#derive(Eq, Compare, Debug)
 pub(all) struct S2CellId {
   value : UInt64
+}
+
+///|
+/// Reuse the scalar hash for map lookups without allocating a Hasher per cell.
+pub impl Hash for S2CellId with fn hash(self) {
+  self.value.hash()
+}
+
+///|
+pub impl Hash for S2CellId with fn hash_combine(self, hasher) {
+  Hash::hash_combine(self.value, hasher)
 }
 
 ///|
