@@ -10,15 +10,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from verify import HERE, ROOT, check_rows, reference
+from verify import HERE, INDEX_ARGS, ROOT, check_rows, reference
 
-MODES = ("MoonS2-L12", "MoonS2-L0", "Go-S2")
+LEGACY_MODES = ("MoonS2-L12", "MoonS2-L0", "Go-S2")
+MODES = (*INDEX_ARGS, "Go-S2")
 HEADER = ["round", "position", "mode", "build_us", "batch_us", "queries", "checksum"]
 
 
-def schedule():
-    # Every mode runs first, second and third equally often.
-    for block, order in enumerate(list(itertools.permutations(MODES)) * 2, start=1):
+def schedule(modes):
+    # Balance every launch position. The 0.1.2 archive used six orders twice.
+    orders = list(itertools.permutations(modes))
+    if modes == LEGACY_MODES:
+        orders *= 2
+    for block, order in enumerate(orders, start=1):
         for position, mode in enumerate(order, start=1):
             yield str(block), str(position), mode
 
@@ -33,13 +37,14 @@ def measure(answers, temp):
              and item["package"] == "Hollynoob114/moons2/scripts/coast"]
     go = temp / ("coast-go.exe" if os.name == "nt" else "coast-go")
     subprocess.run(["go", "build", "-mod=readonly", "-o", go, "."], cwd=HERE / "go", check=True)
-    commands = {"MoonS2-L12": [moon], "MoonS2-L0": [moon, "--faces"], "Go-S2": [go]}
+    commands = {name: [moon, *flags] for name, flags in INDEX_ARGS.items()}
+    commands["Go-S2"] = [go]
     env = dict(os.environ, GOMAXPROCS="1")
     for mode, cmd in commands.items():
         output = subprocess.check_output([*cmd, "--rows"], cwd=HERE, env=env, text=True)
         check_rows(mode, output, answers, stats=mode != "Go-S2")
     records = []
-    for block, position, mode in schedule():
+    for block, position, mode in schedule(MODES):
         output = subprocess.check_output(
             [*commands[mode], "--bench"], cwd=HERE, env=env, text=True
         )
@@ -47,10 +52,10 @@ def measure(answers, temp):
     return records
 
 
-def summarize(records, answers):
+def summarize(records, answers, modes=MODES):
     # One warm-up pass and 30 timed passes contribute to the checksum.
     expected = 31 * math.fsum(distance for distance, _ in answers.values())
-    for row, slot in zip(records, schedule(), strict=True):
+    for row, slot in zip(records, schedule(modes), strict=True):
         block, position, mode, build, batch, count, checksum = row
         if (block, position, mode) != slot or int(count) != 30 * len(answers):
             raise ValueError(f"Unexpected schedule or query count at {slot}")
@@ -58,7 +63,7 @@ def summarize(records, answers):
             raise ValueError(f"Invalid clock or checksum at {slot}")
         if abs(float(checksum) - expected) > 1e-7:
             raise ValueError(f"Wrong distance sum at {slot}")
-    for mode in MODES:
+    for mode in modes:
         sample = [row for row in records if row[2] == mode]
         build = [float(r[3]) / 1000 for r in sample]
         warm = [float(r[4]) / int(r[5]) for r in sample]
@@ -79,7 +84,9 @@ def main():
             rows = csv.reader(f)
             if next(rows, None) != HEADER:
                 raise ValueError("Incorrect CSV header")
-            summarize(list(rows), answers)
+            records = list(rows)
+            modes = LEGACY_MODES if {r[2] for r in records} == set(LEGACY_MODES) else MODES
+            summarize(records, answers, modes)
         return
     if args.output.exists():
         parser.error("Choose a new output file to preserve previous measurements")

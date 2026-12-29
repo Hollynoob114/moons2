@@ -42,15 +42,40 @@ fn report(name : String, result : @moons2.S2ClosestEdgeResult) -> Unit {
 }
 
 ///|
+/// Count region candidates separately from the timed nearest-edge queries.
+fn report_candidates(
+  index : @moons2.S2ShapeIndex,
+  events : Array[(String, @moons2.S2Point)],
+) -> Unit {
+  let radius = @moons2.S1Angle::from_radians(
+    50000.0 / @moons2.EARTH_RADIUS_METERS,
+  )
+  for (id, p) in events {
+    let cap = @moons2.S2Cap::from_center_angle(p, radius)
+    let lines = index.candidate_shape_ids(cap).map(i => i.to_string()).join(",")
+    println("\{id}\t\{lines}")
+  }
+}
+
+///|
 fn main {
   let args = @env.args()
   let level = if args.contains("--faces") { 0 } else { 12 }
+  let budget = if args.contains("--compact") { 8 } else { 32 }
   let shapes = try! coastlines()
   let events = if args.contains("--point") { [] } else { try! epicenters() }
   let start = @bench.monotonic_clock_start()
-  let index = @moons2.S2ShapeIndex::from_shapes(shapes, cell_level=level).unwrap()
+  let index = @moons2.S2ShapeIndex::from_shapes(
+    shapes,
+    cell_level=level,
+    max_cells_per_shape=budget,
+  ).unwrap()
   let query = @moons2.S2ClosestEdgeQuery::new(index)
   let build_us = @bench.monotonic_clock_end(start)
+  if args.contains("--candidates") {
+    report_candidates(index, events)
+    return
+  }
   if args.search("--point") is Some(i) {
     guard i + 2 < args.length() else { abort("Usage: --point LAT LNG") }
     let p = try! point(args[i + 1], args[i + 2])

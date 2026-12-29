@@ -9,11 +9,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TARGETS = ("wasm-gc", "js", "wasm", "native")
+INDEX_ARGS = {
+    "MoonS2-L12": [],
+    "MoonS2-L12-8": ["--compact"],
+    "MoonS2-L0": ["--faces"],
+}
 TOLERANCE = 1e-12
 SHA256 = {
     "shore.tsv": "2f3f8f18e4203d39fe8f173e74f419eb5f0b70acc45b4f2b15daec354c305222",
     "events.tsv": "ab248630515717c110d554f7c988bc6fe36566357689d541f1ea02f315c8d5f9",
     "java.tsv": "3c6d1446bd46ff9dd40759c1523c09c310d6f6b5e09ff08db9cd8704fd2f19ad",
+    "nearby.tsv": "2175a134760e3b6c9bf0e52cc51eecadd9a0af7e92282fa5551680a74303dcb1",
 }
 
 
@@ -64,13 +70,45 @@ def check_rows(name, output, answers, *, stats=True):
     return sum(tested)
 
 
+def nearby_lines(answers):
+    nearby = {}
+    for row in (HERE / "data/nearby.tsv").read_text(encoding="utf8").splitlines():
+        event, ids = row.split("\t")
+        nearby[event] = set(map(int, ids.split(",")))
+    if len(nearby) != 324 or sum(map(len, nearby.values())) != 332:
+        raise ValueError("Incomplete 50 km reference")
+    for key, (distance, _) in answers.items():
+        if (distance * 6371010 <= 50000) != (key in nearby):
+            raise ValueError(f"Inconsistent reference distance for {key}")
+    return nearby
+
+
+def check_candidates(name, output, answers, nearby):
+    total = 0
+    for event, row in zip(answers, output.splitlines(), strict=True):
+        key, field = row.split("\t")
+        ids = list(map(int, field.split(","))) if field else []
+        if key != event or ids != sorted(set(ids)) or any(i not in range(134) for i in ids):
+            raise ValueError(f"{name}: invalid candidate row {row}")
+        missing = nearby.get(event, set()).difference(ids)
+        if missing:
+            raise ValueError(f"{name}: missed coastlines {missing} within 50 km of {event}")
+        total += len(ids)
+    print(f"  {name}: {total} region candidates, all 332 event/coastline pairs retained")
+
+
 def verify(target, answers):
     cmd = ["moon", "run", "scripts/coast", "--target", target, "--release", "--"]
     normal = subprocess.check_output([*cmd, "--rows"], cwd=ROOT, text=True)
-    faces = subprocess.check_output([*cmd, "--rows", "--faces"], cwd=ROOT, text=True)
     tested = check_rows(f"{target} L12", normal, answers)
-    if normal != faces:
-        raise ValueError(f"{target}: L0 and L12 results or traversal counts differ")
+    nearby = nearby_lines(answers)
+    for name, flags in INDEX_ARGS.items():
+        if flags:
+            rows = subprocess.check_output([*cmd, "--rows", *flags], cwd=ROOT, text=True)
+            if normal != rows:
+                raise ValueError(f"{target} {name}: results or traversal counts differ from L12")
+        regions = subprocess.check_output([*cmd, "--candidates", *flags], cwd=ROOT, text=True)
+        check_candidates(f"{target} {name}", regions, answers, nearby)
     summary = subprocess.check_output(cmd, cwd=ROOT, text=True)
     expected = (
         "us6000m0xj 46.56 km coastline 67 segment 27 "
@@ -84,7 +122,7 @@ def verify(target, answers):
     )
     if sample.split() != "Point 46.56 km coastline 67 segment 27".split():
         raise ValueError(f"{target}: unexpected point result {sample!r}")
-    print(f"  {target} L0 matches L12 row for row, point lookup OK")
+    print(f"  {target}: all three top-1 runs agree row for row, point lookup OK")
 
 
 if __name__ == "__main__":

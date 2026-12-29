@@ -14,6 +14,7 @@ embeds two local TSVs so the example runs offline, including on WASM-GC.
 ```sh
 moon run scripts/coast --target wasm-gc --release
 moon run scripts/coast --target wasm-gc --release -- --point 37.4933 137.2491
+moon run scripts/coast --target wasm-gc --release -- --compact
 ```
 
 ```text
@@ -35,18 +36,24 @@ for the whole batch. `find_closest_with_stats` returns a hit and traversal
 counters. The [library example](../../README.md#moonbit-library-usage) uses
 three adjacent segments from line 67.
 
+The default L12 cover has a soft budget of 32 cells per coastline.
+`--compact` calls `S2ShapeIndex::from_shapes(shapes, cell_level=12, max_cells_per_shape=8)`.
+`--faces` uses `cell_level=0`. All three build the nearest-edge tree, cell
+covers and both lookup maps before the first query.
+
 ## Verification
 
 ```sh
 python -B scripts/coast/verify.py --target all
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
 python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.2.csv
 ```
 
-Both checks use the Python 3.10+ standard library. Running all four targets
+These checks use the Python 3.10+ standard library. Running all four targets
 also requires Node.js and a native C toolchain. Omit `--target all` for WASM-GC
 only. The [checker](verify.py) verifies input hashes, ordered event IDs,
 the nearest segment, its distance, the batch summary and individual lookup.
-It compares L12 and L0 outputs line by line, including search counters.
+It compares all three top-1 outputs line by line, including search counters.
 
 [Google S2 Java 2.0.0](https://github.com/google/s2-geometry-library-java)
 evaluated all 1,507 × 4,994 = 7,525,958 point-edge pairs using
@@ -58,33 +65,64 @@ accepted set even in a tie. Its distance must agree within `1e-12 rad`.
 
 | Local run | Accepted IDs | Maximum absolute angular error | Edges tested |
 | --- | ---: | ---: | ---: |
-| MoonS2 L12 and L0, each of WASM-GC, JS, WASM, Native | 1,507/1,507 | 2.22e-16 rad | 20,307 |
+| MoonS2, each configuration on WASM-GC, JS, WASM and Native | 1,507/1,507 | 2.55e-16 rad | 20,307 |
 | Go S2, Native | 1,507/1,507 | 2.86e-16 rad | — |
 
 MoonS2 tested 0.270% of the exhaustive point-edge pairs, with median 12,
 95th percentile 35 and maximum 52 edges per query. These counts measure
-work inside the search. The following measurements include elapsed time.
+work inside the search.
+
+### How much does a coarser cover cost?
+
+Run `--candidates` to query a 50 km spherical cap at every epicenter.
+The independent [Java scan](CoastReference.java) found [332 qualifying
+event/coastline pairs](data/nearby.tsv) across 324 events. This includes
+coastlines beyond the nearest one. Every configuration retained all 332
+pairs on all four targets. A candidate still requires an exact distance test.
+
+| Configuration | Region candidates over 1,507 caps | True pairs retained |
+| --- | ---: | ---: |
+| L12, 32 cells per shape (default) | 711 | 332/332 |
+| L12, 8 cells per shape (`--compact`) | 1,169 | 332/332 |
+| L0 (`--faces`) | 39,167 | 332/332 |
+
+L0 suits a nearest-edge workload. The compact L12 setting reduced the
+number of region candidates by 97.0% relative to L0 in this dataset.
+For repeated containment and intersection queries, the default prunes more
+candidates. These region checks run outside the timing loop.
 
 ## Native timings
 
-Measured 2026-12-29 on Windows 11 x64, Ryzen 9 7940H, MoonS2 0.1.2,
+Measured 2026-12-30 on Windows 11 x64, Ryzen 9 7940H, MoonS2 0.1.3,
 MoonBit `1.0.0-rc3+59b6157b9` Native release, MSVC 19.44.35229,
 Go 1.27.5 (`GOMAXPROCS=1`) and
 [Go S2 `060cd74ed0c3`](https://github.com/golang/geo/commit/060cd74ed0c3).
-Each entry is the median of 12 runs, followed by the full range.
+Each entry is the median of 24 runs, followed by the full range.
 
 | Configuration | Index and query object (ms) | Warm mean per query (µs) |
 | --- | ---: | ---: |
-| MoonS2 default L12 | 261.62 [215.72, 325.24] | 9.00 [7.25, 15.19] |
-| MoonS2 L0 | 10.71 [7.47, 22.79] | 8.12 [7.54, 15.52] |
-| Go S2 | 3.59 [2.61, 4.78] | 8.78 [6.84, 10.03] |
+| MoonS2 default L12 | 6.30 [4.45, 8.48] | 5.08 [4.55, 9.48] |
+| MoonS2 L12, 8 cells | 2.99 [2.08, 3.85] | 5.60 [4.61, 10.05] |
+| MoonS2 L0 | 0.87 [0.58, 1.28] | 5.70 [4.68, 10.93] |
+| Go S2 | 3.14 [2.58, 8.56] | 7.74 [6.50, 11.78] |
 
-For a nearest-edge-only index, `cell_level=0` reduced MoonS2's median build
-time by **95.9%** here. The default adaptive search uses a separate 3D
-bounding-box tree. Region containment and intersection queries also use
-cell covers, where a coarser level can increase candidate counts. Go S2
-had the lowest build time. Warm times overlap and L0 was faster than Go
-in 5 of the 12 paired rounds. [All 36 observations](native-0.1.2.csv)
+Compact L12 built faster than Go S2 in 17 of 24 paired rounds. The two
+ranges overlap. L0 built faster in 24 rounds and default L12 in one.
+The adaptive tree tested the same edges with each cover budget.
+[All 96 observations](native-0.1.3.csv)
+
+On 2026-12-29 the [0.1.2 run](native-0.1.2.csv) measured median builds of
+261.62 ms for default L12, 10.71 ms for L0 and 3.59 ms for Go S2. That
+archive contains 12 trials per configuration on the same machine.
+The new default build took 97.6% less time across these two runs.
+
+[Line covering](../../s2_line_cover.mbt) starts from the faces touched by
+each polyline. On subdivision, each child clips the parent's surviving
+chord intervals against just the two new dividing planes. At each level
+the builder allocates the cell budget by child count, breaking ties in
+Hilbert order. Nearly antipodal edges use the general checked coverer.
+[Index construction](../../s2_shape_index.mbt) uses the common ancestor
+of consecutive cells to avoid registering the same shape twice in a subtree.
 
 To measure locally, install Go 1.27.5 and allow the first run to fetch the
 [pinned Go module](go/go.mod). Use a new destination for each measurement.
@@ -94,8 +132,8 @@ python -B scripts/coast/benchmark.py --output _build/my-coast.csv
 ```
 
 The [driver](benchmark.py) checks all three result sets before timing. It
-launches a fresh process per observation and cycles through all six launch
-orders twice. Both [MoonBit](measure.mbt) and [Go](go/main.go) time index
+launches a fresh process per observation and uses all 24 launch orders once.
+Both [MoonBit](main.mbt) and [Go](go/main.go) time index
 construction after coordinate conversion. Each warms up for 1,507 top-1
 queries, then times 30 passes (45,210 queries). The checksum includes the
 warm-up. Parsing, process startup, output and reference checks run outside
@@ -127,6 +165,7 @@ the classpath separator on Windows. Last-digit formatting may vary by JDK.
 
 ```sh
 javac -cp "$DEPS/*" -d "$DEPS" scripts/coast/CoastReference.java
-java -cp "$DEPS:$DEPS/*" CoastReference "$DEPS/java.tsv"
+java -cp "$DEPS:$DEPS/*" CoastReference "$DEPS/java.tsv" "$DEPS/nearby.tsv"
 git diff --no-index scripts/coast/data/java.tsv "$DEPS/java.tsv"
+git diff --no-index scripts/coast/data/nearby.tsv "$DEPS/nearby.tsv"
 ```

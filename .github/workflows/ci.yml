@@ -199,6 +199,7 @@ jobs:
         run: |
           python3 -B scripts/coast/verify.py --target all
           python3 -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.2.csv
+          python3 -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.3.csv
 
       - name: moon run cmd/main --target wasm-gc
         run: moon run cmd/main --target wasm-gc
