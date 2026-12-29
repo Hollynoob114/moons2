@@ -3,5 +3,6 @@ import {
   "moonbitlang/core/double",
   "moonbitlang/core/json",
   "moonbitlang/core/math",
+  "moonbitlang/core/math/correctly_rounded",
   "moonbitlang/core/priority_queue",
 }

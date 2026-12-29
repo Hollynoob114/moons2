@@ -41,7 +41,7 @@ test "upstream cells: XYZ, edge order and unique same-level neighborhood" {
 }
 
 ///|
-test "upstream degrees: exact IDs except independently bracketed face ties" {
+test "upstream degrees: any difference from frozen XYZ must be a bracketed face tie" {
   let mut changed = 0
   let mut count = 0
   for line in cells_data.split("\n") {
@@ -64,7 +64,25 @@ test "upstream degrees: exact IDs except independently bracketed face ties" {
     }
     count += 1
   }
-  println("M2 degrees: \{changed} alternate seam IDs / \{count}")
+  assert_eq(count, 2662)
+  assert_eq(changed, 72)
+}
+
+///|
+test "rounded degree projection: one exact leaf per seam and adjacent input" {
+  let mut count = 0
+  for line in seams_data.split("\n") {
+    let row = line.split(" ").to_array()
+    let ll = @moons2.S2LatLng::from_degrees(binary64(row[0]), binary64(row[1]))
+    let expected = @moons2.S2CellId::from_token(row[2].to_owned()).unwrap()
+    let leaf = @moons2.S2CellId::from_lat_lng(ll)
+    if leaf != expected {
+      fail("seam row \{count}: \{line}, got \{leaf.to_token()}")
+    }
+    assert_eq(@moons2.S2CellId::from_point(ll.to_point()), expected)
+    count += 1
+  }
+  assert_eq(count, 736)
 }
 
 ///|

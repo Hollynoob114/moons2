@@ -46,15 +46,17 @@ pub fn S2LatLng::to_point(self : S2LatLng) -> S2Point {
 }
 
 ///|
-/// Preserve S2's trigonometric rounding for discrete cell assignment.
+/// A one-ulp change in sin or cos can select a different cube face or leaf.
+/// Round each function of the original binary64 angles the same way on
+/// every target. Keep the existing XYZ tie rule and full grid resolution.
 fn S2LatLng::cell_direction(self : S2LatLng) -> S2Point {
   let phi = self.lat.radians
   let theta = self.lng.radians
-  let cos_phi = @math.cos(phi)
+  let cos_phi = @correctly_rounded.cos(phi)
   {
-    x: @math.cos(theta) * cos_phi,
-    y: @math.sin(theta) * cos_phi,
-    z: @math.sin(phi),
+    x: @correctly_rounded.cos(theta) * cos_phi,
+    y: @correctly_rounded.sin(theta) * cos_phi,
+    z: @correctly_rounded.sin(phi),
   }
 }
 

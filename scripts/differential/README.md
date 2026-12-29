@@ -133,7 +133,9 @@ python -B scripts/differential/generate.py
 
 The generator never imports or runs MoonS2. Reference data has LF endings.
 The checked-in file SHA-256 is
-`e9384cacf022b852555b23b5b5fcdc1c8750939d15ee8fc864e78529b6223e81`.
+`be1d2a20b66ae84ea576c0ef7ca361d6841ef28fd2e27a38e0c199b354d17599`.
+The original cells, polygons and caps still form the byte-identical prefix
+with SHA-256 `e9384cacf022b852555b23b5b5fcdc1c8750939d15ee8fc864e78529b6223e81`.
 Changing Python's math library can change the last bits. Investigate a failed
 byte comparison before accepting a regenerated file. The frozen data uses
 binary64 hex for the five cell input scalars to eliminate decimal parser drift.
@@ -153,10 +155,22 @@ binary64 hex for the five cell input scalars to eliminate decimal parser drift.
   select the incident face obtained by moving the other component one
   binary64 step past the largest. No arbitrary adjacent-cell tolerance.
   At (45°, 0°), level 0, the frozen x and z are both
-  `3fe6a09e667f3bcd`. The reference token is `5`, the bracketed alternative
-  is `1`. This is a reproducible rounding case. Different libm implementations
-  need not select the same number of alternate IDs. On the same runtime,
-  `from_lat_lng(ll)` and `from_point(ll.to_point())` must agree at L30.
+  `3fe6a09e667f3bcd` and give token `5`. The rounded degree projection gives
+  token `1`. Exactly 72 rows differ from the frozen XYZ projection on each
+  target. The seam fixture below requires the specific leaf for each
+  degree pair in this grid.
+* **Degree seams** — 23 latitudes × 32 longitudes give 736 exact L30
+  tokens, including both signs of the cube corners, the antimeridian,
+  the poles and the adjacent representable degrees on either side of 45°.
+  The generator converts degrees to binary64 radians first, evaluates
+  sine and cosine by Taylor series at 100 decimal digits, then rounds
+  each to binary64 before multiplying coordinates. `s2sphere` converts
+  those XYZ values to a leaf. Both `from_lat_lng(ll)` and
+  `from_point(ll.to_point())` must equal that one leaf on all four targets.
+  At latitude zero, longitude 45° gives L12 `17fffff` and the next larger
+  binary64 longitude gives `3d55555`. An exact XYZ tie `(1, 1, 0)` also gives
+  `3d55555`. The packaged JS and WASM-GC bridges check these degree
+  transitions through `inspect_point`.
 * **Cube corners** — [integer grid tests](grid_test.mbt) independently
   rotate and encode Hilbert coordinates. At each of the four vertices
   enumerate incident face grids. Two consecutive shared vertices identify

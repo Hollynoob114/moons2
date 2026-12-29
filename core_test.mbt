@@ -67,6 +67,39 @@ fn verify_cell_vector(
 // ============================================================================
 
 ///|
+test "cube face ownership is stable through degrees, points, cells and JSON" {
+  for
+    (lat, lng, token) in [
+      (0.0, 44.99999999999999, "17ffffffffffffff"),
+      (0.0, 45.0, "17ffffffffffffff"),
+      (0.0, 45.00000000000001, "3d55555555555555"),
+      (45.0, 0.0, "12aaaaaaaaaaaaab"),
+      (35.264389682754654, 45.0, "4000000000000001"),
+      (0.0, -135.0, "9d55555555555555"),
+      (0.0, 135.0, "32aaaaaaaaaaaaab"),
+      (0.0, -180.0, "7000000000000001"),
+      (0.0, 180.0, "6fffffffffffffff"),
+    ] {
+    let ll = @moons2.S2LatLng::from_degrees(lat, lng)
+    let expected = @moons2.S2CellId::from_token(token).unwrap()
+    assert_eq(@moons2.S2CellId::from_lat_lng(ll), expected)
+    assert_eq(@moons2.S2CellId::from_point(ll.to_point()), expected)
+    assert_eq(@moons2.S2Cell::from_lat_lng(ll).id, expected)
+    match @json.parse(@moons2.api_inspect_point(lat, lng, 12)) {
+      Object(m) =>
+        assert_eq(
+          m.get("token"),
+          Some(Json::string(expected.parent(12).to_token())),
+        )
+      _ => fail("expected a cell inspection result")
+    }
+  }
+  // An exact XYZ tie still belongs to the y face.
+  let raw = @moons2.S2Point::from_raw(1.0, 1.0, 0.0)
+  assert_eq(@moons2.S2CellId::from_point(raw).parent(12).to_token(), "3d55555")
+}
+
+///|
 test "golden vectors: Googleplex (37.4219999, -122.0840575)" {
   let leaf = @moons2.S2CellId::from_lat_lng(
     @moons2.S2LatLng::from_degrees(37.4219999, -122.0840575),
