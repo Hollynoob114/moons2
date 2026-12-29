@@ -1,0 +1,4 @@
+github.com/golang/geo v0.0.0-20261211040659-060cd74ed0c3 h1:RsRf0nnJqQLOXgodWdtrc9yg7bnwQVrxn0hdu73ujm0=
+github.com/golang/geo v0.0.0-20261211040659-060cd74ed0c3/go.mod h1:bJozU6ZRa8d29WpXkTQZ42lWCOJ+SC3XA8sXnLqA5IU=
+github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
+github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=

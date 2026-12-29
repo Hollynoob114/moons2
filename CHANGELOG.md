@@ -1,5 +1,11 @@
 # MoonS2 changelog
 
+## 0.1.2
+
+- Fix a missed cell at a cap's first contact with an edge or corner. Check the complementary cap before admitting a cell to an interior covering. [Fix 2dda415](https://github.com/Hollynoob114/moons2/commit/2dda415d680e77395274f1ee1ed0686d4748772b) · [Regression cases and 7,920 generated contacts](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/differential/README.md#cap-contacts)
+- Add an offline nearest-coastline example for 1,507 USGS epicenters, with individual point lookup, Google S2 Java answers and four-target verification. [Run the example](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md)
+- Compare native L12 and L0 index construction and warmed queries with Go S2 on the same 4,994 edges. [Measurements and reproduction steps](https://github.com/Hollynoob114/moons2/blob/HEAD/scripts/coast/README.md#native-timings)
+
 ## 0.1.1
 
 - Build and test all four targets with MoonBit `1.0.0-rc3+59b6157b9`. An opaque `S2Polyline` keeps its vertices and prefix lengths private and resolves warning 0102.

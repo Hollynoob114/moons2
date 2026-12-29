@@ -10,6 +10,15 @@ MoonS2 is a clean-room MoonBit implementation inspired by the published
 algorithms and spherical spatial indexing design of Google S2 Geometry
 (https://github.com/google/s2geometry, Apache License 2.0).
 
+Coastline Example Data
+----------------------
+Coastline coordinates are derived from Natural Earth, 1:110m Coastline.
+https://www.naturalearthdata.com/about/terms-of-use/
+Earthquake identifiers and epicenter coordinates are from the USGS
+Earthquake Catalog. Credit: U.S. Geological Survey.
+https://earthquake.usgs.gov/fdsnws/event/1/
+The source snapshot and extraction steps are documented in scripts/coast/README.md.
+
 Compiled Web Engine Distributions (`web/engine/moons2.js` and `web/engine/moons2.wasm`)
 ---------------------------------------------------------------------------------------
 The prebuilt browser engine artifacts distributed in `web/engine/moons2.js` and

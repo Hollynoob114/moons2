@@ -1,17 +1,17 @@
 # MoonS2
 
-[English](./README.md) · **简体中文** · [快速上手](#快速上手) · [本地复验](#本地复验) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2) · [更新记录](CHANGELOG.md)
+[English](./README.md) · **简体中文** · [快速上手](#快速上手) · [海岸线实测](#震中与海岸线) · [本地复验](#本地复验) · [Mooncakes](https://mooncakes.io/docs/Hollynoob114/moons2) · [更新记录](CHANGELOG.md)
 
-**MoonS2 是用纯 MoonBit 编写的球面几何与空间索引库**，实现了 Google S2 中的航线裁剪、区域覆盖、最近边搜索等功能。
+**MoonS2 是用纯 MoonBit 编写的球面几何与空间索引库。** 它实现了 Google S2 的一部分功能，可裁剪跨日界线航线、计算带孔区域交集，也可在 [4,994 条海岸线段上查找距震中最近的一段](#震中与海岸线)。
 
 ## 核心能力与验证
 
-- **四端构建**无需第三方依赖。在 `moonc 1.0.0-rc3` 下，WASM-GC、JS、WASM、Native 各通过 [128/128 项测试](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml)。
+- **四端构建**无需第三方依赖。在 `moonc 1.0.0-rc3` 下，WASM-GC、JS、WASM、Native 各通过 [136/136 项测试](https://github.com/Hollynoob114/moons2/actions/workflows/ci.yml)。
 - **64 位 Hilbert 单元**（`S2CellId`）支持跨 ±180° 和极区覆盖。用 `s2sphere` 0.2.5 [对照 2,662 组单元数据](scripts/differential/README.md#what-a-row-means)，另用整数网格独立核验 2,232 组立方体顶角用例。
 - **精确方向谓词**分三步求值。浮点初筛 → 二进有理数的 `BigInt` 精确 3×3 行列式 → 13 项符号扰动（SoS）。
 - **球面折线** [`S2Polyline`](#球面折线) 支持测距、投影和裁剪。对照 [Google S2 Java 2.0.0 的 128 条折线](scripts/differential/README.md#spherical-polylines)，另在 JS 和 WASM-GC 上各做 3,000 次固定种子的反转校验。
 - **带孔多边形求交** [`S2Polygon::intersection`](#球面多边形交集) 对照 [177 组 Google S2 Java 用例](scripts/differential/README.md#polygon-intersection)，最大面积绝对误差约为 `1.11e-15 sr`，[第 19 例以 75 位精度独立复算](scripts/differential/README.md#case-19-area-discrepancy)。
-- **最近边搜索**采用自适应 3D BVH，可[回放真实遍历事件](#查看最近边搜索过程)。[2026-12-17 归档](docs/M2.5.md)共 357 行基准，11,424 个结果逐项对照独立参考实现，最大角距误差约为 `8.47e-16 rad`。
+- **最近边搜索**采用自适应 3D BVH，可[回放真实遍历事件](#查看最近边搜索过程)。[1,507 个震中](#震中与海岸线)逐项通过 Java 穷举核验。[2026-12-17 归档](docs/M2.5.md)共 357 行基准，11,424 个结果逐项对照独立参考实现，最大角距误差约为 `8.47e-16 rad`。
 
 **WASM-GC 交互演示** · [五个页面均可离线运行](#本地复验) · [概览](https://hollynoob114.github.io/moons2/home.html?lang=zh) · [几何实验室](https://hollynoob114.github.io/moons2/geometry-lab.html?lang=zh&tool=intersection) · [索引实验室](https://hollynoob114.github.io/moons2/index-lab.html?lang=zh&scene=bvh) · [工作台](https://hollynoob114.github.io/moons2/?lang=zh) · [性能基准](https://hollynoob114.github.io/moons2/benchmarks.html?lang=zh)
 
@@ -26,7 +26,7 @@
 在现有 MoonBit 项目根目录中安装。模块名区分大小写，发布账号为 `Hollynoob114`。
 
 ```sh
-moon add Hollynoob114/moons2@0.1.1
+moon add Hollynoob114/moons2@0.1.2
 ```
 
 也可以从源码运行示例。本仓库使用 MoonBit `1.0.0-rc3+59b6157b9` 验证。
@@ -39,9 +39,30 @@ moon run examples/route --target wasm-gc
 moon run examples/intersection --target wasm-gc
 ```
 
+### 震中与海岸线
+
+2024 年的 5 级及以上地震中，有多少震中距地图上的海岸线不超过 50 公里？在这份 USGS 快照中，答案是 **1,507 个中的 324 个**。MoonS2 搜索 Natural Earth 1∶110,000,000简化海岸线上的 4,994 条大圆弧，距离以这份世界地图的线条为准。
+
+```sh
+moon run scripts/coast --target wasm-gc --release
+moon run scripts/coast --target wasm-gc --release -- --point 37.4933 137.2491
+```
+
+第一条记录 `us6000m0xj` 距第 67 号海岸线的第 27 号线段 **46.56 公里**。可把两个数字换成自己的纬度、经度，单位为度。仓库已带齐离线运行所需的数据。
+
+四端各检查了 **20,307 / 7,525,958** 个点边组合。Google S2 Java 穷举同一批几何数据，1,507 次查询的线段编号都在可接受答案中，包括 890 次并列。最大角距绝对误差为 `2.22e-16 rad`。[数据来源、独立答案与验证命令](scripts/coast/README.md)
+
+| Native 发布构建，Ryzen 9 7940H | 建索引耗时中位数 | 预热后每次查询耗时中位数 |
+| --- | ---: | ---: |
+| MoonS2 默认 L12 | 261.62 ms | 9.00 µs |
+| MoonS2 L0 | 10.71 ms | 8.12 µs |
+| Go S2 | 3.59 ms | 8.78 µs |
+
+只查最近边时，`cell_level=0` 让这个案例的建索引耗时中位数下降了 **95.9%**，每一端的两种配置逐行输出相同。最近边查询使用独立的三维包围盒树。包含与相交查询还会用到单元覆盖，L0 可能增加候选数量。每种配置各跑 12 轮，预热后查询的耗时区间有重叠。[Windows x64、rc3 和 Go 1.27.5 的测试方法与原始记录](scripts/coast/README.md#native-timings)
+
 ### MoonBit 库调用示例
 
-在调用包的 `moon.pkg` 中加入以下测试依赖，把示例保存为 `quickstart_test.mbt`，在同一目录执行 `moon test quickstart_test.mbt --target wasm-gc`。
+在调用包的 `moon.pkg` 中加入以下测试依赖，把下方任意一段或两段测试保存为 `quickstart_test.mbt`，在同一目录执行 `moon test quickstart_test.mbt --target wasm-gc`。
 
 ```text
 import {
@@ -49,6 +70,30 @@ import {
   "moonbitlang/core/json",
 } for "test"
 ```
+
+取上面第 67 号海岸线的第 26 至 28 号线段。第 27 号线段在这个三段样本中的编号为 1。坐标顺序为 `(纬度, 经度)`，单位为度。
+
+```moonbit
+///|
+test "nearest coastline to USGS event us6000m0xj" {
+  let vertices = [
+    (35.527134, 135.677538),
+    (37.304984, 136.723831),
+    (36.827391, 137.390612),
+    (37.827485, 138.857602),
+  ].map(p => @moons2.S2LatLng::from_degrees(p.0, p.1).to_point())
+  let coast = @moons2.S2Shape::polyline(vertices).unwrap()
+  let index = @moons2.S2ShapeIndex::from_shapes([coast], cell_level=0).unwrap()
+  let query = @moons2.S2ClosestEdgeQuery::new(index)
+  let p = @moons2.S2LatLng::from_degrees(37.4933, 137.2491).to_point()
+  let hit = query.find_closest(p, max_results=1).unwrap()[0]
+  let km = hit.distance_radians() * @moons2.EARTH_RADIUS_METERS / 1000.0
+  assert_eq(hit.edge_id(), 1)
+  assert_true((km - 46.56).abs() < 0.005)
+}
+```
+
+### 单元编码与跨日界线覆盖
 
 ```moonbit
 ///|
@@ -128,7 +173,7 @@ MoonBit 可用 `S2ShapeIndex::from_shapes` 建一次索引供多次查询复用�
 
 ### 查看最近边搜索过程
 
-[在索引实验室回放搜索](https://hollynoob114.github.io/moons2/index-lab.html?lang=zh&scene=bvh)。选择**全球分散**、**256**、**自适应**和**全球球面**，点击时间轴第 22 步。节点 N1 的弦长平方下界（`0.5751`）大于当前最优值（`0.0941`），搜索因此跳过整棵子树。
+[打开索引实验室，先选择「全球分散」](https://hollynoob114.github.io/moons2/index-lab.html?lang=zh&scene=bvh)。确认点数为 **256**、模式为**自适应**、视图为**全球球面**，点击时间轴第 22 步。节点 N1 的弦长平方下界（`0.5751`）大于当前最优值（`0.0941`），搜索因此跳过整棵子树。
 
 ![索引实验室显示三维包围盒、最近点与最后一次剪枝事件](./docs/index-lab-zh.png)
 
@@ -179,12 +224,11 @@ test "reuse an adaptive index" {
 
 ### 数值边界
 
-几何计算时，`S2LatLng::to_point()` 只把纬度恰为 ±π/2 的位置转为极轴。
-若需保留面界的三角函数舍入规则，直接用 `S2CellId::from_lat_lng(ll)`。
-极小球冠用 `S2Cap::from_center_angle` 构造，以 `get_radius()` 取回角半径。
-为保留平方下溢前的正半径，`S2Cap` 增加了一个私有字段。包外手写结构体字面量请改用
-`S2Cap::from_center_chord_angle(center, radius)`，两个公开字段仍可读，形状查询的调用方式不变。
-运行 `python -B scripts/audit-adaptive.py` 可检查回归测试是否捕获注入的故障。
+立方体两个面共享一条边，接缝上的同一方向可能落入相邻的两个单元。本次 rc3 实测中，`(0°, 45°)` 的 L12 编码在 JS 上为 `17fffff`，在 Windows Native 上为 `3d55555`。跨端存取时，建议在生成端保存 `id.to_token()`，读取端用 `S2CellId::from_token` 解码。`S2CellId::from_lat_lng(ll)` 沿用三角函数的面界归属规则。几何计算时，`S2LatLng::to_point()` 将纬度恰为 ±π/2 的位置转为极轴。
+
+球冠中心方向为 `(6, 3, 0)`、高度为 `0.051316701949486204` 时，球冠触及 `(1, 1, 0)` 方向的接缝。0.1.2 在外覆盖中保留可能接触边或顶点的单元，生成内覆盖时还会检查补集球冠。[回归反例与 7,920 组临界输入](scripts/differential/README.md#cap-contacts)
+
+极小球冠用 `S2Cap::from_center_angle` 构造，以 `get_radius()` 取回角半径。`S2Cap` 的私有字段保留平方下溢前的正半径。包外手写结构体字面量请改用 `S2Cap::from_center_chord_angle(center, radius)`，两个公开字段仍可读。运行 `python -B scripts/audit-adaptive.py` 可检查回归测试是否捕获注入的故障。
 
 ## M2 库级审计
 
@@ -223,7 +267,7 @@ test "reuse an adaptive index" {
 
 五个页面均可离线运行，无需后端或 CDN。其中四页通过 WASM-GC 或备用 JS 引擎在本地计算。[性能基准](https://hollynoob114.github.io/moons2/benchmarks.html?lang=zh)分别展示建索引和查询的耗时，数据来自 2026-12-17 归档的 357 行主表和 72 行小集合对照。
 
-每个目标的 128 项测试包含两段 README 示例和冻结的差分用例。浏览器测试自动开关临时服务器。
+仓库每个目标运行 136 项测试，含三段 README 示例。Mooncakes 发布包带有 131 项测试，另 5 项差分测试位于仓库的 `scripts/differential/` 目录中。海岸线验证与计时归档检查使用 Python 3.10+ 标准库。浏览器测试自动开关临时服务器。
 
 ```sh
 moon check --deny-warn --target all
@@ -233,6 +277,8 @@ moon test --target wasm-gc --release
 moon test --target js --release
 moon test --target wasm --release
 moon test --target native --release
+python -B scripts/coast/verify.py --target all
+python -B scripts/coast/benchmark.py --check-csv scripts/coast/native-0.1.2.csv
 moon run cmd/main --target wasm-gc
 
 sh scripts/build-web.sh
@@ -269,7 +315,7 @@ node scripts/test-web-suite.mjs
 | `s2_polyline.mbt`, `s2_polyline_clip.mbt`, `s2_polyline_api.mbt` | 球面折线 | 弧长、插值、投影、围栏裁剪和 `api_polyline_query` |
 | `s2_geojson.mbt`, `s2_api.mbt` | RFC 7946 GeoJSON 与工作台 API | 跨接缝与极区 GeoJSON 读写、严格校验 `api_inspect_point`、`api_cover_query`、批量 `api_shape_query` |
 | `s2_shape_index.mbt`, `s2_edge_tree.mbt`, `s2_edge_search.mbt`, `s2_edge_trace.mbt`, `s2_shape_response.mbt` | 批量空间索引与查询 | 稳定形状 ID，支持点、折线、多边形、包含、相交和最近边查询 |
-| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.1 KiB` WASM） |
+| `bridge/` | 跨语言导出库（`wasm-gc` / `js`） | 基于 `use-js-builtin-string` 的 `#export_name` 导出，经脚本暂存与 ABI 校验输出至 `web/engine/moons2.{wasm,js}`（`336.3 KiB` WASM） |
 | `cmd/main/` | 可运行 CLI 演示程序 | 演示 Token 编解码往返校验、顶角 7 邻域断言、斐济 `±180°` 覆盖、北京球冠覆盖与 GeoJSON 预览 |
 | `web/` | **MoonS2 3D 球面几何观测台** | 离线 3D/2D 画布、三套制图主题、64 位位检视器、一键 `中文 / EN` 切换、已校验 GeoJSON 导出 |
 

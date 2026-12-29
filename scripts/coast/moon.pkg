@@ -1,0 +1,26 @@
+import {
+  "Hollynoob114/moons2",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+pkgtype(kind: "executable")
+
+rule(
+  name: "shore",
+  command: "moon tool embed --text --name shore_tsv -i $input -o $output",
+)
+
+dev_build(rule: "shore", input: "data/shore.tsv", output: "shore_generated.mbt")
+
+rule(
+  name: "events",
+  command: "moon tool embed --text --name events_tsv -i $input -o $output",
+)
+
+dev_build(
+  rule: "events",
+  input: "data/events.tsv",
+  output: "events_generated.mbt",
+)
